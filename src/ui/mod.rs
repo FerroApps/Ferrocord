@@ -1,6 +1,7 @@
 //! Views: pure functions `&App -> Element<Message>`.
 
 pub mod anim_image;
+pub mod channel_admin;
 pub mod chat;
 pub mod clock;
 pub mod context_menu;
@@ -8,6 +9,7 @@ pub mod cosmetics;
 pub mod embeds;
 pub mod emoji_font;
 pub mod frame_stats;
+pub mod friends;
 pub mod icons;
 pub mod lightbox;
 pub mod login;
@@ -19,7 +21,9 @@ pub mod popups;
 pub mod profile;
 pub mod rail;
 pub mod reactions;
+pub mod roles;
 pub mod search;
+pub mod server_settings;
 pub mod servers;
 pub mod settings;
 pub mod sidebar;
@@ -103,11 +107,16 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(servers::add_server(app).unwrap_or_else(empty));
     layers.push(servers::folder_dialog(app).unwrap_or_else(empty));
     layers.push(reactions::dialog(app).unwrap_or_else(empty));
+    layers.push(friends::switcher(app).unwrap_or_else(empty));
     layers.push(if app.settings_open {
         settings::view(app)
     } else {
         empty()
     });
+    layers.push(server_settings::screen(app).unwrap_or_else(empty));
+    layers.push(server_settings::dialog(app).unwrap_or_else(empty));
+    layers.push(channel_admin::view(app).unwrap_or_else(empty));
+    layers.push(roles::dialog(app).unwrap_or_else(empty));
     layers.push(match &app.pending_link {
         Some(url) => leave_dialog(t, url),
         None => empty(),
@@ -122,9 +131,11 @@ pub fn view(app: &App) -> El<'_> {
 }
 
 /// Base content + discover page + popup slots + voice user menu + incoming
-/// call + add-server dialog + folder dialog + reactions dialog + settings +
-/// link dialog + image viewer + full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 5 + 1 + 1;
+/// call + add-server dialog + folder dialog + reactions dialog +
+/// conversation switcher + settings + server settings + admin dialog +
+/// channel dialog + role/member dialog + link dialog + image viewer +
+/// full-screen video.
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {
