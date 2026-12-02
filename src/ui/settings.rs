@@ -1063,7 +1063,7 @@ fn notifications(app: &App) -> El<'_> {
 }
 
 /// The shortcuts Ferrocord handles (not editable).
-fn keybinds_list() -> [(&'static str, &'static str); 6] {
+fn keybinds_list() -> [(&'static str, &'static str); 7] {
     [
         ("Enter", tr("Send the message")),
         ("Shift + Enter", tr("New line in the message")),
@@ -1073,6 +1073,7 @@ fn keybinds_list() -> [(&'static str, &'static str); 6] {
             tr("Close a menu, dialog or these settings; cancel a reply or edit"),
         ),
         ("Ctrl + V", tr("Paste text, images or files")),
+        ("Ctrl + K", tr("Find or start a conversation")),
         (
             tr("Right click"),
             tr("Context menu of a message, user, channel or server"),

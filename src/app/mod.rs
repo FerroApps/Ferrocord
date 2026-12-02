@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod anim;
 mod background;
+pub mod channel_admin;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
@@ -11,8 +12,10 @@ pub mod embeds;
 pub mod emoji;
 pub mod features;
 pub mod folders;
+pub mod friends;
 pub mod gif_anim;
 pub mod gifs;
+pub mod guild_admin;
 pub mod images;
 pub mod input;
 pub mod jump;
@@ -25,11 +28,14 @@ pub mod members;
 pub mod message;
 pub mod nitro;
 pub mod notify;
+mod opener;
 pub mod panels;
+pub mod permissions;
 pub mod plugins;
 pub mod profile;
 pub mod rail;
 pub mod reactions;
+pub mod role_admin;
 pub mod search;
 pub mod servers;
 pub mod settings;
@@ -142,6 +148,8 @@ pub struct App {
     /// Right-click menu of a user or channel.
     pub ctx_menu: Option<context::CtxMenu>,
     pub emoji_picker: Option<OpenPicker>,
+    /// Recently used emoji (picker section, quick reactions).
+    pub recent_emoji: emoji::Recent,
     pub gif_picker: Option<gifs::GifPicker>,
     /// Decoded GIF picker stills, keyed by the GIF's page URL (own small
     /// LRU so they never push avatars and messages out).
@@ -173,6 +181,14 @@ pub struct App {
     /// Channel-header popovers (bell, pins, inbox).
     pub panels: features::Panels,
     pub server_dialog: Option<servers::ServerDialog>,
+    /// Server administration dialogs and the Server Settings screen.
+    pub admin: guild_admin::Admin,
+    /// Create / edit / delete channel dialog.
+    pub channel_dialog: Option<channel_admin::ChannelDialog>,
+    /// Member roles / moderation dialog.
+    pub member_dialog: Option<role_admin::MemberDialog>,
+    /// Friends page, Message Requests and the conversation switcher.
+    pub friends: friends::FriendsState,
     pub discover: Option<servers::DiscoverState>,
     /// Server rail interaction (folders, drag and drop, menus).
     pub rail: rail::RailUi,
@@ -262,6 +278,7 @@ impl App {
         });
 
         let prefs = Prefs::load(&store);
+        let recent_emoji = emoji::Recent::load(&store);
         let local_settings = settings::LocalSettings::load(&store);
         // The UI language is known before the first view is built.
         crate::i18n::apply(local_settings.language);
@@ -301,6 +318,7 @@ impl App {
             menu: None,
             ctx_menu: None,
             emoji_picker: None,
+            recent_emoji,
             gif_picker: None,
             gif_thumbs: images::ImageCache::new(gifs::THUMB_BUDGET),
             gif_favorites: gifs::Favorites::default(),
@@ -325,6 +343,10 @@ impl App {
             search: search::SearchState::default(),
             panels: features::Panels::default(),
             server_dialog: None,
+            admin: guild_admin::Admin::default(),
+            channel_dialog: None,
+            member_dialog: None,
+            friends: friends::FriendsState::default(),
             discover: None,
             rail: rail::RailUi::default(),
             pending_select: None,
@@ -454,6 +476,11 @@ impl App {
     fn boot_mock(&mut self) {
         let ready = mock::ready();
         self.chat.load_ready(&ready);
+        // Game Night members (the mock user owns it): Alice plays.
+        self.chat.member_roles.insert(
+            (mock::GUILD_GAMES, Snowflake(2)),
+            vec![mock::ROLE_GAMES_PLAYERS],
+        );
         let me = ready.me.as_ref().map(|u| u.id);
         let _ = self.voice.apply(&Event::Ready(Box::new(ready.clone())), me);
         for c in ready.channels.iter().filter(|c| c.kind.is_textual()) {
@@ -486,6 +513,7 @@ impl App {
                 .insert(mock::gif_page_url(i + 1), handle, size);
         }
         self.gif_favorites.list = Some(mock::gif_favorites());
+        self.recent_emoji = mock::recent_emoji();
         let (w, h, px) = mock::mock_image(400, 225);
         self.images.insert(
             "mock://image/1".into(),
@@ -687,7 +715,11 @@ impl App {
                     ));
                     let guild = self.chat.guild(mock::GUILD_RUST);
                     self.emoji_picker = Some(OpenPicker {
-                        picker: emoji::EmojiPicker::open(emoji::PickerTarget::Composer, guild),
+                        picker: emoji::EmojiPicker::open(
+                            emoji::PickerTarget::Composer,
+                            guild,
+                            false,
+                        ),
                         at: iced::Point::new(1000.0, 725.0),
                     });
                 }
@@ -723,6 +755,19 @@ impl App {
                     user: mock::user(1),
                 };
                 self.mock_voice_screen(s);
+            }
+            Some(
+                s @ (ScreenshotScreen::Friends
+                | ScreenshotScreen::FriendsPending
+                | ScreenshotScreen::FriendsAdd
+                | ScreenshotScreen::MessageRequests
+                | ScreenshotScreen::Switcher),
+            ) => {
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Home(None);
+                self.mock_friends_screen(s);
             }
             Some(ScreenshotScreen::ProfileDm) => {
                 self.auth = AuthState::LoggedIn {
@@ -805,6 +850,7 @@ impl App {
             let mut picker = emoji::EmojiPicker::open(
                 emoji::PickerTarget::Composer,
                 self.chat.guild(mock::GUILD_RUST),
+                false,
             );
             picker.section = emoji::Section::Server(mock::GUILD_ICED);
             picker.locked = emoji::find_custom(&self.chat.guilds, Snowflake(1003))
@@ -813,6 +859,28 @@ impl App {
                 picker,
                 at: iced::Point::new(1000.0, 752.0),
             });
+        }
+        if screen == Some(ScreenshotScreen::EmojiRecent) {
+            // The reaction picker opens on the recently used emoji.
+            let target = self
+                .chat
+                .messages
+                .get(&mock::CH_GENERAL)
+                .and_then(|w| w.messages.back())
+                .map(|m| emoji::PickerTarget::Reaction {
+                    channel: mock::CH_GENERAL,
+                    message: m.id,
+                });
+            if let Some(target) = target {
+                self.emoji_picker = Some(actions::OpenPicker {
+                    picker: emoji::EmojiPicker::open(
+                        target,
+                        self.chat.guild(mock::GUILD_RUST),
+                        !self.recent_emoji.is_empty(),
+                    ),
+                    at: iced::Point::new(640.0, 300.0),
+                });
+            }
         }
         if screen == Some(ScreenshotScreen::StickersLocked) {
             self.sticker_picker = Some(stickers::StickerPicker {
@@ -824,6 +892,32 @@ impl App {
         if screen == Some(ScreenshotScreen::Panel) {
             // After the member list: it carries our own (online) presence.
             self.chat.my_status = Presence::Dnd;
+        }
+    }
+
+    /// Sets up the Friends / Message Requests / switcher screenshots.
+    fn mock_friends_screen(&mut self, s: ScreenshotScreen) {
+        use friends::{AddStatus, FriendsTab, HomePage, Switcher};
+        let f = &mut self.friends;
+        match s {
+            ScreenshotScreen::FriendsPending => f.tab = FriendsTab::Pending,
+            ScreenshotScreen::FriendsAdd => {
+                f.tab = FriendsTab::AddFriend;
+                f.add_status = Some(AddStatus::Sent("zed_dev".into()));
+            }
+            ScreenshotScreen::MessageRequests => {
+                f.page = HomePage::Requests;
+                for c in [mock::DM_REQUEST, mock::DM_SPAM] {
+                    let w = self.chat.messages.entry(c).or_default();
+                    for m in mock::history(c) {
+                        w.upsert(m);
+                    }
+                }
+            }
+            ScreenshotScreen::Switcher => {
+                f.switcher = Some(Switcher { query: "a".into() });
+            }
+            _ => {}
         }
     }
 
@@ -933,6 +1027,113 @@ impl App {
             S::SearchFilters => {
                 let _ = self.update_ui(Ui::SearchChanged("from:alice has:link".into()));
                 let _ = self.update_ui(Ui::SubmitSearch);
+            }
+            S::ServerMenu | S::ServerSettings | S::ServerInvite | S::DeleteServer => {
+                // Game Night is owned by the mock user.
+                let g = mock::GUILD_GAMES;
+                self.view = View::Guild {
+                    guild: g,
+                    channel: self.chat.default_channel(g),
+                };
+                use guild_admin::{AdminDone, AdminUi};
+                match s {
+                    S::ServerMenu => {
+                        let _ = self.update_admin(AdminUi::ToggleMenu(g));
+                    }
+                    S::ServerInvite => {
+                        let _ = self.update_admin(AdminUi::OpenInvite(g));
+                        let _ = self.on_admin_done(AdminDone::Invite {
+                            guild: g,
+                            result: Ok("ferro-mock".into()),
+                        });
+                    }
+                    _ => {
+                        let _ = self.update_admin(AdminUi::OpenSettings(g));
+                        if s == S::ServerSettings {
+                            let _ =
+                                self.update_admin(AdminUi::NameChanged("Game Night LAN".into()));
+                        } else {
+                            let _ = self.update_admin(AdminUi::AskDelete);
+                            let _ = self.update_admin(AdminUi::DeleteTyped("Game Night".into()));
+                        }
+                    }
+                }
+            }
+            S::ChannelMenu | S::CreateChannel | S::EditChannel => {
+                let g = mock::GUILD_GAMES;
+                let help = Snowflake(412);
+                self.view = View::Guild {
+                    guild: g,
+                    channel: Some(Snowflake(411)),
+                };
+                use channel_admin::ChannelUi;
+                match s {
+                    S::ChannelMenu => {
+                        self.ctx_menu = Some(context::CtxMenu {
+                            target: context::CtxTarget::Channel(help),
+                            at: iced::Point::new(200.0, 150.0),
+                        });
+                    }
+                    S::CreateChannel => {
+                        let _ = self.update_channel_admin(ChannelUi::OpenCreate {
+                            guild: g,
+                            parent: Some(Snowflake(410)),
+                            category: false,
+                        });
+                        let _ =
+                            self.update_channel_admin(ChannelUi::CreateName("Game Plans".into()));
+                    }
+                    _ => {
+                        let _ = self.update_channel_admin(ChannelUi::OpenEdit(help));
+                        let _ = self.update_channel_admin(ChannelUi::EditTopic(
+                            "Stuck on a level? Ask here.".into(),
+                        ));
+                    }
+                }
+            }
+            S::ServerRoles | S::MemberMenu | S::MemberRoles | S::BanMember => {
+                let g = mock::GUILD_GAMES;
+                let alice = Snowflake(2);
+                self.view = View::Guild {
+                    guild: g,
+                    channel: self.chat.default_channel(g),
+                };
+                use role_admin::{ModKind, RoleUi};
+                match s {
+                    S::ServerRoles => {
+                        let _ = self.update_admin(guild_admin::AdminUi::OpenSettings(g));
+                        let _ = self.update_roles(RoleUi::Page(role_admin::SettingsPage::Roles));
+                        let _ = self.update_roles(RoleUi::Select(mock::ROLE_GAMES_MODS));
+                        let _ =
+                            self.update_roles(RoleUi::Permission(permissions::BAN_MEMBERS, true));
+                    }
+                    S::MemberMenu => {
+                        self.ctx_menu = Some(context::CtxMenu {
+                            target: context::CtxTarget::User {
+                                user: alice,
+                                guild: Some(g),
+                            },
+                            at: iced::Point::new(700.0, 150.0),
+                        });
+                    }
+                    S::MemberRoles => {
+                        let _ = self.update_roles(RoleUi::OpenMemberRoles {
+                            guild: g,
+                            user: alice,
+                        });
+                    }
+                    _ => {
+                        let _ = self.update_roles(RoleUi::OpenModeration {
+                            guild: g,
+                            user: alice,
+                            kind: ModKind::Ban,
+                        });
+                        let _ = self.update_roles(RoleUi::Reason("Spamming invites".into()));
+                    }
+                }
+            }
+            S::LeaveServer => {
+                let _ = self.update_admin(guild_admin::AdminUi::AskLeave(mock::GUILD_RUST));
             }
             _ => {}
         }
@@ -1188,11 +1389,15 @@ impl App {
                 if !(url.starts_with("https://") || url.starts_with("http://")) || self.cfg.mock {
                     return Task::none();
                 }
-                Task::perform(open_url(url), |_| Message::Done(Done::Ignored))
+                Task::perform(opener::open(url), |_| Message::Done(Done::Ignored))
             }
             Ui::Logout => self.logout(),
             Ui::Voice(v) => self.update_voice(v),
             Ui::Settings(s) => self.update_settings(s),
+            Ui::Admin(a) => self.update_admin(a),
+            Ui::Channel(c) => self.update_channel_admin(c),
+            Ui::Roles(r) => self.update_roles(r),
+            Ui::Friends(f) => self.update_friends(f),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
                 if f && let Some(c) = self.open_channel() {
@@ -1438,6 +1643,8 @@ impl App {
             self.toast = Some(tr("Messages can be at most 2000 characters.").into());
             return Task::none();
         }
+        // Emoji written in the message count as used (also in a caption).
+        self.note_emoji(emoji::used_in(&content));
         if !self.draft.is_empty() {
             // Files go as a multipart upload; the text is the caption.
             return self.start_upload(c, content);
@@ -1688,7 +1895,12 @@ impl App {
             tasks.push(self.sync_members());
             tasks.push(self.load_user_settings());
         }
-        if matches!(ev, Event::MessageCreate(_) | Event::MemberList(_)) {
+        // Link previews arrive in a MESSAGE_UPDATE a few seconds after the
+        // message itself (Discord unfurls the URL), so their thumbnails are
+        // fetched then rather than whenever the next message comes in.
+        if matches!(ev, Event::MessageCreate(_) | Event::MemberList(_))
+            || matches!(ev, Event::MessageUpdate(p) if update_brings_media(&p))
+        {
             tasks.push(self.request_images());
         }
         for fx in effects {
@@ -1776,6 +1988,7 @@ impl App {
             }
             Done::Voice(d) => self.on_voice_done(d),
             Done::Settings(d) => self.on_settings_done(*d),
+            Done::Friends(d) => self.on_friends_done(*d),
             Done::ScreenshotReady => iced::window::latest()
                 .and_then(iced::window::screenshot)
                 .map(|s| Message::Done(Done::Screenshot(s))),
@@ -2064,6 +2277,9 @@ impl App {
             Done::Invite { generation, result } => self.on_invite(generation, result),
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),
+            Done::Admin(d) => self.on_admin_done(d),
+            Done::Channel(d) => self.on_channel_done(d),
+            Done::Roles(d) => self.on_roles_done(d),
             Done::IconPicked(r) => self.on_icon_picked(r),
             Done::DiscoverCategories(r) => {
                 if let (Some(d), Ok(c)) = (self.discover.as_mut(), r) {
@@ -2258,6 +2474,21 @@ impl App {
                         .filter_map(Clip::from_attachment)
                         .filter_map(|c| c.poster),
                 );
+            }
+        }
+        // Recent custom emoji: the picker's section and the quick reactions
+        // of the hover bar.
+        {
+            let access = self.nitro_access();
+            let recent = emoji::recent_shown(&self.recent_emoji, &self.chat.guilds, &access);
+            let n = match &self.emoji_picker {
+                Some(o) if o.picker.section == emoji::Section::Recent => recent.len(),
+                _ => emoji::QUICK_REACTIONS,
+            };
+            for item in recent.into_iter().take(n) {
+                if let emoji::RecentItem::Custom(_, e, _) = item {
+                    urls.push(emoji_url(&self.cfg.cdn_url, e.id));
+                }
             }
         }
         if let Some(open) = &self.emoji_picker {
@@ -2539,6 +2770,14 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
         }) if modifiers.command() && c.as_str().eq_ignore_ascii_case("v") => {
             Some(Message::Ui(Ui::Paste))
         }
+        // Ctrl+K: "Find or start a conversation".
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Character(c),
+            modifiers,
+            ..
+        }) if modifiers.command() && !modifiers.shift() && c.as_str().eq_ignore_ascii_case("k") => {
+            Some(Message::Ui(Ui::Friends(friends::FriendsUi::OpenSwitcher)))
+        }
         // Ctrl+Q quits, like the official client on Linux and Windows.
         iced::Event::Keyboard(Key::KeyPressed {
             key: K::Character(c),
@@ -2663,32 +2902,11 @@ fn notify(n: state::Notification, mock: bool, sound: bool) -> Task<Message> {
     )
 }
 
-async fn open_url(url: String) {
-    let _ = tokio::task::spawn_blocking(move || {
-        #[cfg(target_os = "linux")]
-        let cmd = "xdg-open";
-        #[cfg(target_os = "macos")]
-        let cmd = "open";
-        #[cfg(target_os = "windows")]
-        let cmd = "explorer";
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-        let cmd = "xdg-open";
-        // Wait for the opener so it is reaped (xdg-open/open return as soon
-        // as the browser has been handed the URL).
-        match std::process::Command::new(cmd)
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
-            Ok(mut child) => {
-                let _ = child.wait();
-            }
-            Err(e) => tracing::warn!(error = %e, "could not launch URL opener"),
-        }
-    })
-    .await;
+/// Whether a MESSAGE_UPDATE carries media to fetch: new embeds (link
+/// previews, Twitter/X photos) or attachments.
+fn update_brings_media(p: &crate::net::model::MessagePatch) -> bool {
+    p.embeds.as_ref().is_some_and(|e| !e.is_empty())
+        || p.attachments.as_ref().is_some_and(|a| !a.is_empty())
 }
 
 fn save_png(path: &std::path::Path, shot: &iced::window::Screenshot) -> crate::error::Result<()> {
@@ -2704,6 +2922,27 @@ fn save_png(path: &std::path::Path, shot: &iced::window::Screenshot) -> crate::e
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_preview_updates_fetch_their_media() {
+        use crate::net::model::{Embed, MessagePatch};
+        let edit = MessagePatch {
+            content: Some("edited".into()),
+            edited: true,
+            ..Default::default()
+        };
+        assert!(!update_brings_media(&edit));
+        let cleared = MessagePatch {
+            embeds: Some(vec![]),
+            ..Default::default()
+        };
+        assert!(!update_brings_media(&cleared));
+        let unfurled = MessagePatch {
+            embeds: Some(vec![Embed::default()]),
+            ..Default::default()
+        };
+        assert!(update_brings_media(&unfurled));
+    }
 
     #[test]
     fn ctrl_q_quits() {
