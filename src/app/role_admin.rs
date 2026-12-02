@@ -11,6 +11,7 @@ use iced::Task;
 use super::guild_admin::admin_error_text;
 use super::permissions::{self, ALL, MANAGE_ROLES};
 use super::{App, Done, Message};
+use crate::i18n::{tr, trf};
 use crate::net::Event;
 use crate::net::model::*;
 use crate::net::rest::guild::{ModAction, RoleEdit};
@@ -496,8 +497,9 @@ impl App {
         };
         if !f.can_save() {
             if !f.name_ok() {
-                f.error = Some(format!(
-                    "The role name must be 1 to {ROLE_NAME_MAX} characters long."
+                f.error = Some(trf(
+                    tr("The role name must be 1 to {ROLE_NAME_MAX} characters long."),
+                    &[("ROLE_NAME_MAX", &ROLE_NAME_MAX)],
                 ));
             }
             return Task::none();
@@ -635,10 +637,10 @@ impl App {
         f.error = None;
         let (g, u, action) = (f.guild, f.user, f.action(remove_timeout));
         let done = match (&action, remove_timeout) {
-            (ModAction::Kick { .. }, _) => "kicked",
-            (ModAction::Ban { .. }, _) => "banned",
-            (ModAction::Timeout { .. }, false) => "timed out",
-            (ModAction::Timeout { .. }, true) => "no longer timed out",
+            (ModAction::Kick { .. }, _) => tr("{name} was kicked."),
+            (ModAction::Ban { .. }, _) => tr("{name} was banned."),
+            (ModAction::Timeout { .. }, false) => tr("{name} was timed out."),
+            (ModAction::Timeout { .. }, true) => tr("{name} was no longer timed out."),
         };
         if self.cfg.mock {
             return Task::done(Message::Done(Done::Roles(RoleDone::Moderated {
@@ -678,7 +680,9 @@ impl App {
                             self.admin.roles.form = Some(RoleForm::new(&role, false));
                         }
                     }
-                    Err(e) => self.toast = Some(format!("Could not create the role: {e}")),
+                    Err(e) => {
+                        self.toast = Some(trf(tr("Could not create the role: {e}"), &[("e", &e)]))
+                    }
                 }
             }
             RoleDone::Saved {
@@ -717,7 +721,7 @@ impl App {
                                 &ctx,
                             );
                         }
-                        self.toast = Some("Role saved.".into());
+                        self.toast = Some(tr("Role saved.").into());
                     }
                     Err(e) => {
                         if let Some(f) = form {
@@ -762,7 +766,7 @@ impl App {
                 if let Err(e) = &result {
                     self.set_member_role_local(guild, user, role, !on);
                     if !matches!(self.member_dialog, Some(MemberDialog::Roles { .. })) {
-                        self.toast = Some(format!("Could not change the role: {e}"));
+                        self.toast = Some(trf(tr("Could not change the role: {e}"), &[("e", &e)]));
                     }
                 }
                 if let Some(MemberDialog::Roles { pending, error, .. }) =
@@ -786,8 +790,8 @@ impl App {
                         .users
                         .get(&user)
                         .map(|u| u.display_name().to_owned())
-                        .unwrap_or_else(|| "The member".into());
-                    self.toast = Some(format!("{name} was {done}."));
+                        .unwrap_or_else(|| tr("The member").into());
+                    self.toast = Some(trf(&done, &[("name", &name)]));
                 }
                 Err(e) => {
                     if let Some(MemberDialog::Moderate(f)) = self.member_dialog.as_mut() {
@@ -1020,7 +1024,7 @@ mod tests {
         let _ = a.on_roles_done(RoleDone::Moderated {
             guild: G,
             user: alice,
-            result: Ok("banned".into()),
+            result: Ok("{name} was banned.".into()),
         });
         assert!(a.member_dialog.is_none());
         assert!(

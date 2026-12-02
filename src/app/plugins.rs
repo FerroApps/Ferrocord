@@ -4,6 +4,7 @@
 //!
 //! Every hook point is a no-op while no plugin is running.
 
+use crate::i18n::tr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -442,7 +443,7 @@ impl App {
             if !covered {
                 self.plugins.state.disable(
                     &id,
-                    Some("The new version asks for more permissions: enable it again to review them.".into()),
+                    Some(tr("The new version asks for more permissions: enable it again to review them.").into()),
                 );
                 self.plugins.unload(&id);
                 changed = true;

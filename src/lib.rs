@@ -10,6 +10,7 @@ pub mod auth;
 pub mod cli;
 pub mod config;
 pub mod error;
+pub mod i18n;
 pub mod media;
 pub mod mock;
 pub mod net;

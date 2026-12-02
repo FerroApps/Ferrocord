@@ -1,5 +1,6 @@
 //! Reaction pills: the "who reacted" tooltip and the Reactions dialog.
 
+use crate::i18n::tr;
 use std::time::Duration;
 
 use iced::widget::{button, column, container, mouse_area, row, scrollable, text, tooltip};
@@ -170,9 +171,9 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
         }
     }
     let status: Option<&str> = match entry {
-        None => Some("Loading\u{2026}"),
-        Some(e) if e.loading => Some("Loading\u{2026}"),
-        Some(e) if e.failed => Some("Could not load who reacted."),
+        None => Some(tr("Loading\u{2026}")),
+        Some(e) if e.loading => Some(tr("Loading\u{2026}")),
+        Some(e) if e.failed => Some(tr("Could not load who reacted.")),
         _ => None,
     };
     if let Some(s) = status {
@@ -183,7 +184,7 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
     {
         people = people.push(
             container(
-                button(text("Load more").size(14).color(p.text_normal))
+                button(text(tr("Load more")).size(14).color(p.text_normal))
                     .padding(Padding::from([6, 12]))
                     .on_press(ui(Ui::ReactorsMore))
                     .style(theme::icon_button(p)),
@@ -205,7 +206,7 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
     let card = container(
         column![
             row![
-                text("Reactions")
+                text(tr("Reactions"))
                     .size(16)
                     .font(INTER_SEMIBOLD)
                     .color(p.header_text)

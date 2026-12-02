@@ -47,6 +47,7 @@ pub mod video;
 pub mod voice;
 pub mod window;
 
+use crate::i18n::{tr, trf};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -279,6 +280,8 @@ impl App {
         let prefs = Prefs::load(&store);
         let recent_emoji = emoji::Recent::load(&store);
         let local_settings = settings::LocalSettings::load(&store);
+        // The UI language is known before the first view is built.
+        crate::i18n::apply(local_settings.language);
         let voice = voice::Voice::with_prefs(App::load_voice_prefs(&store));
         let updater = updates::new_updater(&cfg, &store);
         let start_hidden = cfg.minimized || prefs.start_minimized;
@@ -1637,7 +1640,7 @@ impl App {
             return Task::none();
         };
         if content.chars().count() > 2000 {
-            self.toast = Some("Messages can be at most 2000 characters.".into());
+            self.toast = Some(tr("Messages can be at most 2000 characters.").into());
             return Task::none();
         }
         // Emoji written in the message count as used (also in a caption).
@@ -1763,7 +1766,7 @@ impl App {
                 return self.logout_revoked();
             }
             Event::Fatal(reason) => {
-                self.toast = Some(format!("Disconnected: {reason}"));
+                self.toast = Some(trf(tr("Disconnected: {reason}"), &[("reason", &reason)]));
             }
             Event::Ready(r) => {
                 self.session_id.clone_from(&r.session_id);
@@ -2051,7 +2054,7 @@ impl App {
             },
             Done::TokenSaved(r) => {
                 if let Err(e) = r {
-                    self.toast = Some(format!("Could not save your session: {e}"));
+                    self.toast = Some(trf(tr("Could not save your session: {e}"), &[("e", &e)]));
                 }
                 Task::none()
             }
@@ -2143,7 +2146,9 @@ impl App {
             } => {
                 match result {
                     Ok(m) => self.chat.set_content(channel, message, &m.content),
-                    Err(e) => self.toast = Some(format!("Could not edit the message: {e}")),
+                    Err(e) => {
+                        self.toast = Some(trf(tr("Could not edit the message: {e}"), &[("e", &e)]))
+                    }
                 }
                 Task::none()
             }
@@ -2155,7 +2160,10 @@ impl App {
                 error,
             } => {
                 self.chat.restore_embeds(channel, message, embeds, flags);
-                self.toast = Some(format!("Could not remove the embeds: {error}"));
+                self.toast = Some(trf(
+                    tr("Could not remove the embeds: {error}"),
+                    &[("error", &error)],
+                ));
                 Task::none()
             }
             Done::ActionFailed(e) => {
@@ -2170,7 +2178,10 @@ impl App {
                 error,
             } => {
                 self.chat.revert_reaction(channel, message, &emoji, change);
-                self.toast = Some(format!("Could not update the reaction: {error}"));
+                self.toast = Some(trf(
+                    tr("Could not update the reaction: {error}"),
+                    &[("error", &error)],
+                ));
                 Task::none()
             }
             Done::FilesReady(files) => self.on_files_ready(files),
@@ -2233,7 +2244,10 @@ impl App {
                 rollback,
             } => {
                 if let Some(e) = self.gif_favorites.finish(generation, result, rollback) {
-                    self.toast = Some(format!("Could not save your favorite GIFs: {e}"));
+                    self.toast = Some(trf(
+                        tr("Could not save your favorite GIFs: {e}"),
+                        &[("e", &e)],
+                    ));
                 }
                 Task::batch([
                     self.request_gif_thumbs(),
@@ -2278,7 +2292,7 @@ impl App {
             Done::FoldersSaved { previous, result } => self.on_folders_saved(previous, result),
             Done::StatusSaved(r) => {
                 if let Err(e) = r {
-                    self.toast = Some(format!("Could not save your status: {e}"));
+                    self.toast = Some(trf(tr("Could not save your status: {e}"), &[("e", &e)]));
                 }
                 Task::none()
             }
@@ -2332,7 +2346,7 @@ impl App {
                 self.qr = Some(QrState::CaptchaRequired);
                 self.open_web_login(WebLoginReason::Captcha);
             }
-            RaEvent::Expired => self.qr = Some(QrState::Failed("The QR code expired.".into())),
+            RaEvent::Expired => self.qr = Some(QrState::Failed(tr("The QR code expired.").into())),
             RaEvent::Error(e) => self.qr = Some(QrState::Failed(e)),
         }
         Task::none()

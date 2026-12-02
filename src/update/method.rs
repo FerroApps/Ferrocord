@@ -3,6 +3,7 @@
 //! `current_exe()`, the environment and a few file checks) so every case
 //! is unit-tested.
 
+use crate::i18n::{tr, trf};
 use std::path::{Path, PathBuf};
 
 use super::CRATE;
@@ -104,15 +105,20 @@ impl InstallMethod {
     /// Settings → Updates, "Installed with".
     pub fn label(&self) -> String {
         match self {
-            Self::Script(l) => format!("Install script ({})", l.bin_dir.display()),
-            Self::WindowsZip { dir } => format!("Zip folder ({})", dir.display()),
+            Self::Script(l) => trf(
+                tr("Install script ({dir})"),
+                &[("dir", &l.bin_dir.display())],
+            ),
+            Self::WindowsZip { dir } => trf(tr("Zip folder ({dir})"), &[("dir", &dir.display())]),
             Self::Cargo => "cargo install".to_owned(),
             Self::Manual(r) => match r {
-                ManualReason::SystemPath => "System location or package manager".to_owned(),
+                ManualReason::SystemPath => tr("System location or package manager").to_owned(),
                 ManualReason::Sandbox(s) => (*s).to_owned(),
-                ManualReason::BuildDir => "Development build (cargo target directory)".to_owned(),
-                ManualReason::ReadOnly => "Read-only folder".to_owned(),
-                ManualReason::Unsupported => "A platform without release builds".to_owned(),
+                ManualReason::BuildDir => {
+                    tr("Development build (cargo target directory)").to_owned()
+                }
+                ManualReason::ReadOnly => tr("Read-only folder").to_owned(),
+                ManualReason::Unsupported => tr("A platform without release builds").to_owned(),
             },
         }
     }
@@ -120,19 +126,19 @@ impl InstallMethod {
     /// One sentence on what "Update" does with this method.
     pub fn explanation(&self) -> &'static str {
         match self {
-            Self::Script(_) | Self::WindowsZip { .. } => {
-                "Ferrocord downloads the release, checks its SHA-256 checksum and replaces itself."
-            }
-            Self::Cargo => "Installed with cargo: update it with the cargo command below.",
-            Self::Manual(ManualReason::Sandbox(_)) => {
-                "This package updates through its own store or image; the release page has the details."
-            }
-            Self::Manual(ManualReason::ReadOnly) => {
-                "Ferrocord cannot write to its folder: download the new version from the release page."
-            }
-            Self::Manual(_) => {
-                "Ferrocord was not installed by its install script: download the new version from the release page."
-            }
+            Self::Script(_) | Self::WindowsZip { .. } => tr(
+                "Ferrocord downloads the release, checks its SHA-256 checksum and replaces itself.",
+            ),
+            Self::Cargo => tr("Installed with cargo: update it with the cargo command below."),
+            Self::Manual(ManualReason::Sandbox(_)) => tr(
+                "This package updates through its own store or image; the release page has the details.",
+            ),
+            Self::Manual(ManualReason::ReadOnly) => tr(
+                "Ferrocord cannot write to its folder: download the new version from the release page.",
+            ),
+            Self::Manual(_) => tr(
+                "Ferrocord was not installed by its install script: download the new version from the release page.",
+            ),
         }
     }
 }

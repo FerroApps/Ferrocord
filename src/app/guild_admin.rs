@@ -11,6 +11,7 @@ use iced::Task;
 use super::permissions::MANAGE_GUILD;
 use super::servers::{NAME_MAX, NAME_MIN};
 use super::{App, Done, Message, Ui, View};
+use crate::i18n::{tr, trf};
 use crate::net::model::*;
 use crate::net::rest::guild::GuildEdit;
 
@@ -183,18 +184,18 @@ pub struct Admin {
 pub fn admin_error_text(e: &crate::error::Error) -> String {
     use crate::error::Error;
     match e {
-        Error::Http { status: 403, .. } => "You do not have permission to do that.".into(),
+        Error::Http { status: 403, .. } => tr("You do not have permission to do that.").into(),
         Error::Http {
             status: 400 | 401,
             message,
         } if message.to_lowercase().contains("two factor")
             || message.to_lowercase().contains("mfa") =>
         {
-            "Discord asks for two-factor authentication for this; do it in the official client."
+            tr("Discord asks for two-factor authentication for this; do it in the official client.")
                 .into()
         }
         Error::Http { status: 429, .. } => {
-            "Discord is rate limiting this. Wait a minute and try again.".into()
+            tr("Discord is rate limiting this. Wait a minute and try again.").into()
         }
         other => other.user_message(),
     }
@@ -365,7 +366,7 @@ impl App {
             _ => None,
         };
         let Some(channel) = self.chat.invite_channel(g, pref) else {
-            self.toast = Some("You cannot create invites in this server.".into());
+            self.toast = Some(tr("You cannot create invites in this server.").into());
             return Task::none();
         };
         self.admin.dialog = Some(AdminDialog::Invite(InviteState {
@@ -405,8 +406,9 @@ impl App {
         };
         if !f.can_save() {
             if !f.name_ok() {
-                f.error = Some(format!(
-                    "The server name must be {NAME_MIN} to {NAME_MAX} characters long."
+                f.error = Some(trf(
+                    tr("The server name must be {NAME_MIN} to {NAME_MAX} characters long."),
+                    &[("NAME_MIN", &NAME_MIN), ("NAME_MAX", &NAME_MAX)],
                 ));
             }
             return Task::none();
@@ -542,7 +544,7 @@ impl App {
                             g.icon = None;
                         }
                         f.icon = IconChange::Keep;
-                        self.toast = Some("Server settings saved.".into());
+                        self.toast = Some(tr("Server settings saved.").into());
                     }
                     Err(e) => f.error = Some(e),
                 }

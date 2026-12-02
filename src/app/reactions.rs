@@ -7,6 +7,7 @@
 //! for every message on screen. Results are cached in a small LRU
 //! ([`MAX_ENTRIES`]) and patched or marked stale by MESSAGE_REACTION_* events.
 
+use crate::i18n::{tr, trf};
 use std::collections::HashMap;
 
 use iced::Task;
@@ -310,7 +311,7 @@ pub fn tooltip_text(names: &[&str], total: u32, emoji: &str) -> String {
     let shown = &names[..names.len().min(TOOLTIP_NAMES)];
     let others = (total as usize).saturating_sub(shown.len());
     let who = match (shown, others) {
-        ([], _) => return format!("Reacted with {emoji}"),
+        ([], _) => return trf(tr("Reacted with {emoji}"), &[("emoji", &emoji)]),
         ([a], 0) => (*a).to_owned(),
         ([a, b], 0) => format!("{a} and {b}"),
         (list, 0) => {
