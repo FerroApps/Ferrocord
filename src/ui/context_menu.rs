@@ -1,6 +1,7 @@
 //! Right-click menus: users, channels / DMs (and the shared card the
 //! server menu in `ui::rail` is drawn with).
 
+use crate::i18n::{tr, trf};
 use iced::widget::{button, column, container, row, rule, text};
 use iced::{Alignment, Length, Padding, Point, Size};
 
@@ -119,17 +120,21 @@ pub(super) fn user_rows_for_tests(app: &App, user: UserId) -> Vec<Row> {
 fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
     let mut rows = vec![Row::item(
         Icon::UserRound,
-        "Profile",
+        tr("Profile"),
         Ui::OpenProfile { user, guild },
     )];
     if app.open_channel().is_some() {
-        rows.push(Row::item(Icon::AtSign, "Mention", Ui::MentionUser(user)));
+        rows.push(Row::item(
+            Icon::AtSign,
+            tr("Mention"),
+            Ui::MentionUser(user),
+        ));
     }
     rows.push(Row::Separator);
     if let Some(u) = app.chat.users.get(&user) {
         rows.push(Row::item(
             Icon::Copy,
-            "Copy Username",
+            tr("Copy Username"),
             Ui::CopyToClipboard(u.username.clone()),
         ));
     }
@@ -138,7 +143,7 @@ fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
     if app.developer_mode() {
         rows.push(Row::item(
             Icon::Copy,
-            "Copy User ID",
+            tr("Copy User ID"),
             Ui::CopyToClipboard(user.to_string()),
         ));
     }
@@ -155,7 +160,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
     {
         rows.push(Row::item(
             Icon::UserRound,
-            "Profile",
+            tr("Profile"),
             Ui::OpenProfile {
                 user: *u,
                 guild: None,
@@ -166,25 +171,25 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
         if app.chat.is_unread(c) || app.chat.mention_count(c) > 0 {
             rows.push(Row::item(
                 Icon::Check,
-                "Mark As Read",
+                tr("Mark As Read"),
                 Ui::MarkChannelRead(c),
             ));
         }
         let what = if ch.guild_id.is_some() {
-            "Channel"
+            tr("Channel")
         } else {
-            "Conversation"
+            tr("Conversation")
         };
         if app.chat.is_channel_muted(c) {
             rows.push(Row::item(
                 Icon::Bell,
-                format!("Unmute {what}"),
+                trf(tr("Unmute {what}"), &[("what", &what)]),
                 Ui::UnmuteChannel(c),
             ));
         } else {
             rows.push(Row::item(
                 Icon::BellOff,
-                format!("Mute {what}"),
+                trf(tr("Mute {what}"), &[("what", &what)]),
                 Ui::MuteChannel(c, MuteDuration::Forever),
             ));
         }
@@ -200,13 +205,13 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
     {
         rows.push(Row::item(
             Icon::Copy,
-            "Copy User ID",
+            tr("Copy User ID"),
             Ui::CopyToClipboard(u.to_string()),
         ));
     }
     rows.push(Row::item(
         Icon::Copy,
-        "Copy Channel ID",
+        tr("Copy Channel ID"),
         Ui::CopyToClipboard(c.to_string()),
     ));
     rows
@@ -217,18 +222,22 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
     let mut rows = Vec::new();
     let b = app.chat.guild_badge(g);
     if b.unread || b.mentions > 0 {
-        rows.push(Row::item(Icon::Check, "Mark As Read", Ui::MarkGuildRead(g)));
+        rows.push(Row::item(
+            Icon::Check,
+            tr("Mark As Read"),
+            Ui::MarkGuildRead(g),
+        ));
     }
     if app.chat.muted_guilds.contains(&g) {
         rows.push(Row::item(
             Icon::Bell,
-            "Unmute Server",
+            tr("Unmute Server"),
             Ui::MuteGuild(g, false),
         ));
     } else {
         rows.push(Row::item(
             Icon::BellOff,
-            "Mute Server",
+            tr("Mute Server"),
             Ui::MuteGuild(g, true),
         ));
     }
@@ -239,14 +248,14 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
         } else {
             Icon::AtSign
         },
-        "Suppress @everyone",
+        tr("Suppress @everyone"),
         Ui::SuppressEveryone(g, !suppressed),
     ));
     if app.developer_mode() {
         rows.push(Row::Separator);
         rows.push(Row::item(
             Icon::Copy,
-            "Copy Server ID",
+            tr("Copy Server ID"),
             Ui::CopyToClipboard(g.to_string()),
         ));
     }

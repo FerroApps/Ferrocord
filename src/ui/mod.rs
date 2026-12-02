@@ -28,6 +28,7 @@ pub mod theme;
 pub mod video;
 pub mod voice;
 
+use crate::i18n::{tr, trf};
 use chrono::{DateTime, Datelike, Local, TimeZone};
 use iced::widget::{column, container, row, stack, text};
 use iced::{Alignment, Element, Length, Padding};
@@ -230,11 +231,11 @@ fn leave_dialog<'a>(t: &FerroTheme, url: &str) -> El<'a> {
     let p = t.palette;
     let card = container(
         column![
-            text("Leaving Ferrocord")
+            text(tr("Leaving Ferrocord"))
                 .size(t.metrics.font_l)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text),
-            text("This link is taking you to the following website")
+            text(tr("This link is taking you to the following website"))
                 .size(t.metrics.font_s)
                 .color(p.text_secondary),
             container(
@@ -247,11 +248,11 @@ fn leave_dialog<'a>(t: &FerroTheme, url: &str) -> El<'a> {
             .style(theme::rounded_bg(p.bg_app, 4.0)),
             row![
                 iced::widget::Space::new().width(Length::Fill),
-                iced::widget::button(text("Go Back").size(14).color(p.text_normal))
+                iced::widget::button(text(tr("Go Back")).size(14).color(p.text_normal))
                     .padding(Padding::from([8, 16]))
                     .on_press(ui(Ui::CancelLink))
                     .style(theme::icon_button(p)),
-                iced::widget::button(text("Visit Site").size(14).color(p.accent_text))
+                iced::widget::button(text(tr("Visit Site")).size(14).color(p.accent_text))
                     .padding(Padding::from([8, 16]))
                     .on_press(ui(Ui::OpenUrl(url.to_owned())))
                     .style(theme::primary_button(p)),
@@ -285,7 +286,7 @@ fn splash(t: &FerroTheme) -> El<'static> {
                 .size(t.metrics.font_xl)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text),
-            text("Connecting…")
+            text(tr("Connecting…"))
                 .size(t.metrics.font_s)
                 .color(p.text_muted),
         ]
@@ -303,21 +304,25 @@ fn banner(app: &App) -> Option<El<'_>> {
         return None;
     }
     let (msg, color) = match (&app.toast, app.connection) {
-        (_, ConnectionState::Connecting) => ("Connecting to Discord…".to_string(), p.accent),
+        (_, ConnectionState::Connecting) => (tr("Connecting to Discord…").to_string(), p.accent),
         (_, ConnectionState::Reconnecting { attempt, delay_ms }) => (
-            format!(
-                "Connection lost. Reconnecting{}… (attempt {attempt})",
-                if delay_ms > 0 {
-                    format!(" in {}s", delay_ms.div_ceil(1000))
+            {
+                let wait = if delay_ms > 0 {
+                    let seconds = delay_ms.div_ceil(1000).to_string();
+                    trf(tr(" in {seconds} s"), &[("seconds", &seconds)])
                 } else {
                     String::new()
-                }
-            ),
+                };
+                trf(
+                    tr("Connection lost. Reconnecting{wait}… (attempt {attempt})"),
+                    &[("wait", &wait), ("attempt", &attempt)],
+                )
+            },
             p.mention_bar,
         ),
         (Some(t), _) => (t.clone(), p.danger),
         (None, ConnectionState::Disconnected) if !app.cfg.mock => (
-            "Offline — showing cached messages.".to_string(),
+            tr("Offline — showing cached messages.").to_string(),
             p.badge_muted,
         ),
         _ => return None,
@@ -528,8 +533,8 @@ pub fn format_timestamp(ms: u64, now_ms: u64) -> String {
     let time = t.format(clock::hm());
     let days = now.date_naive().num_days_from_ce() - t.date_naive().num_days_from_ce();
     match days {
-        0 => format!("Today at {time}"),
-        1 => format!("Yesterday at {time}"),
+        0 => trf(tr("Today at {time}"), &[("time", &time)]),
+        1 => trf(tr("Yesterday at {time}"), &[("time", &time)]),
         _ => format!("{} {time}", t.format("%m/%d/%Y")),
     }
 }

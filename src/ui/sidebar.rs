@@ -1,6 +1,7 @@
 //! Second column: guild channel list (categories, unread/mention state) or
 //! the DM list, plus the user panel at the bottom.
 
+use crate::i18n::tr;
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Length, Padding};
 
@@ -219,7 +220,7 @@ fn dm_header(app: &App) -> El<'_> {
     let p = app.theme.palette;
     container(
         container(
-            text("Find or start a conversation")
+            text(tr("Find or start a conversation"))
                 .size(14)
                 .font(INTER_MEDIUM)
                 .color(p.text_muted),
@@ -241,7 +242,7 @@ fn dm_list(app: &App, open: Option<ChannelId>) -> El<'_> {
     let friends = button(
         row![
             icon(Icon::Users, 22.0, p.text_secondary),
-            text("Friends")
+            text(tr("Friends"))
                 .size(16)
                 .font(INTER_MEDIUM)
                 .color(p.text_secondary),

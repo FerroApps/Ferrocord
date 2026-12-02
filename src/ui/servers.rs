@@ -1,6 +1,7 @@
 //! "Add a Server" dialogs (create / join), the folder settings dialog and
 //! the Discover page.
 
+use crate::i18n::{tr, trf};
 use iced::widget::{
     Space, button, column, container, mouse_area, opaque, row, scrollable, text, text_input,
 };
@@ -187,24 +188,24 @@ fn choose(app: &App) -> El<'_> {
             row![
                 heading(
                     app,
-                    "Create a Server",
-                    "Your server is where you and your friends hang out. Make yours and start talking.",
+                    tr("Create a Server"),
+                    tr("Your server is where you and your friends hang out. Make yours and start talking."),
                 ),
                 close_button(app, Ui::CloseAddServer),
             ]
             .align_y(Alignment::Start),
             big(
                 Icon::Plus,
-                "Create My Own",
-                "Name it, give it an icon, invite friends.",
+                tr("Create My Own"),
+                tr("Name it, give it an icon, invite friends."),
                 Ui::AddServerCreate
             ),
-            container(text("Have an invite already?").size(16).font(INTER_SEMIBOLD).color(p.header_text))
+            container(text(tr("Have an invite already?")).size(16).font(INTER_SEMIBOLD).color(p.header_text))
                 .center_x(Length::Fill),
             big(
                 Icon::Link,
-                "Join a Server",
-                "Paste an invite link or code.",
+                tr("Join a Server"),
+                tr("Paste an invite link or code."),
                 Ui::AddServerJoin
             ),
         ],
@@ -214,7 +215,7 @@ fn choose(app: &App) -> El<'_> {
 
 fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
     let p = app.theme.palette;
-    let name = text_input("My server", &f.name)
+    let name = text_input(tr("My server"), &f.name)
         .id(create_name_id())
         .on_input(|s| crate::app::Message::Ui(Ui::CreateNameChanged(s)))
         .on_submit(crate::app::Message::Ui(Ui::SubmitCreate))
@@ -231,10 +232,14 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
         container(
             column![
                 icon(Icon::Upload, 26.0, p.text_secondary),
-                text(if picked.is_some() { "CHANGE" } else { "UPLOAD" })
-                    .size(10)
-                    .font(INTER_SEMIBOLD)
-                    .color(p.text_secondary),
+                text(if picked.is_some() {
+                    "CHANGE"
+                } else {
+                    tr("UPLOAD")
+                })
+                .size(10)
+                .font(INTER_SEMIBOLD)
+                .color(p.text_secondary),
             ]
             .spacing(2)
             .align_x(Alignment::Center),
@@ -282,24 +287,24 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
             row![
                 heading(
                     app,
-                    "Customize Your Server",
-                    "Give your new server a personality with a name and an icon. You can always change it later.",
+                    tr("Customize Your Server"),
+                    tr("Give your new server a personality with a name and an icon. You can always change it later."),
                 ),
                 close_button(app, Ui::CloseAddServer),
             ]
             .align_y(Alignment::Start),
             container(icon_col).center_x(Length::Fill),
-            column![label(app, "Server Name"), name].spacing(8),
-            text("By creating a server, you agree to Discord's Community Guidelines.")
+            column![label(app, tr("Server Name")), name].spacing(8),
+            text(tr("By creating a server, you agree to Discord's Community Guidelines."))
                 .size(12)
                 .color(p.text_muted),
             error_line(app, &f.error),
             row![
-                secondary(app, "Back", Ui::AddServerBack),
+                secondary(app, tr("Back"), Ui::AddServerBack),
                 Space::new().width(Length::Fill),
                 primary(
                     app,
-                    if f.busy { "Creating\u{2026}" } else { "Create" },
+                    if f.busy { tr("Creating\u{2026}") } else { tr("Create") },
                     can.then_some(Ui::SubmitCreate)
                 ),
             ]
@@ -444,10 +449,10 @@ fn join<'a>(app: &'a App, f: &'a JoinForm) -> El<'a> {
         _ => Space::new().into(),
     };
     let action: El<'a> = match &f.step {
-        JoinStep::Idle => primary(app, "Continue", Some(Ui::SubmitJoin)),
-        JoinStep::Resolving => primary(app, "Looking up\u{2026}", None),
-        JoinStep::Preview(_) => primary(app, "Join Server", Some(Ui::ConfirmJoin)),
-        JoinStep::Joining(_) => primary(app, "Joining\u{2026}", None),
+        JoinStep::Idle => primary(app, tr("Continue"), Some(Ui::SubmitJoin)),
+        JoinStep::Resolving => primary(app, tr("Looking up\u{2026}"), None),
+        JoinStep::Preview(_) => primary(app, tr("Join Server"), Some(Ui::ConfirmJoin)),
+        JoinStep::Joining(_) => primary(app, tr("Joining\u{2026}"), None),
     };
     card(
         app,
@@ -455,20 +460,22 @@ fn join<'a>(app: &'a App, f: &'a JoinForm) -> El<'a> {
             row![
                 heading(
                     app,
-                    "Join a Server",
-                    "Enter an invite below to join an existing server.",
+                    tr("Join a Server"),
+                    tr("Enter an invite below to join an existing server."),
                 ),
                 close_button(app, Ui::CloseAddServer),
             ]
             .align_y(Alignment::Start),
-            column![label(app, "Invite link or code"), input].spacing(8),
-            text("Invites look like hTKzmak, discord.gg/hTKzmak or https://discord.gg/hTKzmak")
-                .size(12)
-                .color(p.text_muted),
+            column![label(app, tr("Invite link or code")), input].spacing(8),
+            text(tr(tr(
+                "Invites look like hTKzmak, discord.gg/hTKzmak or https://discord.gg/hTKzmak"
+            )))
+            .size(12)
+            .color(p.text_muted),
             preview,
             error_line(app, &f.error),
             row![
-                secondary(app, "Back", Ui::AddServerBack),
+                secondary(app, tr("Back"), Ui::AddServerBack),
                 Space::new().width(Length::Fill),
                 action,
             ]
@@ -483,7 +490,7 @@ fn join<'a>(app: &'a App, f: &'a JoinForm) -> El<'a> {
 pub fn folder_dialog(app: &App) -> Option<El<'_>> {
     let d = app.rail.folder_dialog.as_ref()?;
     let p = app.theme.palette;
-    let input = text_input("Folder name", &d.name)
+    let input = text_input(tr("Folder name"), &d.name)
         .id(folder_name_id())
         .on_input(|s| crate::app::Message::Ui(Ui::FolderNameChanged(s)))
         .on_submit(crate::app::Message::Ui(Ui::SaveFolder))
@@ -522,7 +529,7 @@ pub fn folder_dialog(app: &App) -> Option<El<'_>> {
         app,
         column![
             row![
-                text("Folder Settings")
+                text(tr("Folder Settings"))
                     .size(20)
                     .font(INTER_SEMIBOLD)
                     .color(p.header_text)
@@ -530,12 +537,12 @@ pub fn folder_dialog(app: &App) -> Option<El<'_>> {
                 close_button(app, Ui::CloseFolderSettings),
             ]
             .align_y(Alignment::Center),
-            column![label(app, "Folder Name"), input].spacing(8),
-            column![label(app, "Folder Color"), swatches].spacing(8),
+            column![label(app, tr("Folder Name")), input].spacing(8),
+            column![label(app, tr("Folder Color")), swatches].spacing(8),
             row![
                 Space::new().width(Length::Fill),
-                secondary(app, "Cancel", Ui::CloseFolderSettings),
-                primary(app, "Save", Some(Ui::SaveFolder)),
+                secondary(app, tr("Cancel"), Ui::CloseFolderSettings),
+                primary(app, tr("Save"), Some(Ui::SaveFolder)),
             ]
             .spacing(8),
         ],
@@ -554,7 +561,7 @@ pub fn discover(app: &App) -> Option<El<'_>> {
     // Category sidebar.
     let mut cats = column![
         container(
-            text("Discover")
+            text(tr("Discover"))
                 .size(18)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text)
@@ -575,7 +582,7 @@ pub fn discover(app: &App) -> Option<El<'_>> {
         .style(theme::list_row(p, selected))
         .into()
     };
-    cats = cats.push(cat_row("Featured".into(), None, d.category.is_none()));
+    cats = cats.push(cat_row(tr("Featured").into(), None, d.category.is_none()));
     for c in d.categories.iter().filter(|c| c.id != 0) {
         cats = cats.push(cat_row(
             c.name.clone(),
@@ -591,7 +598,7 @@ pub fn discover(app: &App) -> Option<El<'_>> {
     .style(theme::bg(p.bg_sidebar));
 
     // Hero with the search box.
-    let search = text_input("Explore communities", &d.input)
+    let search = text_input(tr("Explore communities"), &d.input)
         .id(discover_search_id())
         .on_input(|s| crate::app::Message::Ui(Ui::DiscoverInput(s)))
         .on_submit(crate::app::Message::Ui(Ui::DiscoverSubmit))
@@ -601,13 +608,15 @@ pub fn discover(app: &App) -> Option<El<'_>> {
         .style(theme::input(p, p.bg_app));
     let hero = container(
         column![
-            text("Find your community on Ferrocord")
+            text(tr("Find your community on Ferrocord"))
                 .size(30)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text),
-            text("From gaming, to music, to learning, there is a place for you.")
-                .size(16)
-                .color(p.text_secondary),
+            text(tr(tr(
+                "From gaming, to music, to learning, there is a place for you."
+            )))
+            .size(16)
+            .color(p.text_secondary),
             container(search).max_width(480),
         ]
         .spacing(10),
@@ -626,9 +635,12 @@ pub fn discover(app: &App) -> Option<El<'_>> {
     }
     let mut body = column![
         text(if d.query.is_empty() {
-            "Featured communities".to_owned()
+            tr("Featured communities").to_owned()
         } else {
-            format!("Results for \u{201C}{}\u{201D}", d.query)
+            trf(
+                tr("Results for \u{201C}{query}\u{201D}"),
+                &[("query", &d.query)],
+            )
         })
         .size(20)
         .font(INTER_SEMIBOLD)
@@ -640,16 +652,16 @@ pub fn discover(app: &App) -> Option<El<'_>> {
         body = body.push(text(e.clone()).size(14).color(p.danger));
     }
     if d.loading && d.guilds.is_empty() {
-        body = body.push(text("Loading\u{2026}").size(14).color(p.text_muted));
+        body = body.push(text(tr("Loading\u{2026}")).size(14).color(p.text_muted));
     } else if d.guilds.is_empty() && d.error.is_none() {
         body = body.push(
             column![
                 icon(Icon::Compass, 48.0, p.text_muted),
-                text("No communities found")
+                text(tr("No communities found"))
                     .size(16)
                     .font(INTER_SEMIBOLD)
                     .color(p.header_text),
-                text("Try a different search or category.")
+                text(tr("Try a different search or category."))
                     .size(14)
                     .color(p.text_secondary),
             ]
@@ -667,18 +679,18 @@ pub fn discover(app: &App) -> Option<El<'_>> {
     }
     if d.has_more() {
         body = body.push(
-            button(text("Show more").size(14).color(p.accent_text))
+            button(text(tr("Show more")).size(14).color(p.accent_text))
                 .padding(Padding::from([8, 18]))
                 .on_press(ui(Ui::DiscoverMore))
                 .style(theme::primary_button(p)),
         );
     } else if d.loading {
-        body = body.push(text("Loading\u{2026}").size(13).color(p.text_muted));
+        body = body.push(text(tr("Loading\u{2026}")).size(13).color(p.text_muted));
     }
 
     let top = row![
         container(
-            text("Discover")
+            text(tr("Discover"))
                 .size(16)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text)
@@ -761,11 +773,11 @@ fn guild_card<'a>(app: &'a App, g: &'a DiscoverGuild, joining: bool) -> El<'a> {
         .map(|d| crate::net::model::truncate_chars(d, 110))
         .unwrap_or_default();
     let join_label = if member {
-        "Open"
+        tr("Open")
     } else if joining {
-        "Joining\u{2026}"
+        tr("Joining\u{2026}")
     } else {
-        "Join"
+        tr("Join")
     };
     let join_btn = {
         let b = button(
@@ -800,7 +812,7 @@ fn guild_card<'a>(app: &'a App, g: &'a DiscoverGuild, joining: bool) -> El<'a> {
         counts(app, g.online, g.members),
         row![
             button(
-                text("Details")
+                text(tr("Details"))
                     .size(13)
                     .font(INTER_MEDIUM)
                     .color(p.text_normal)
@@ -854,21 +866,21 @@ fn details<'a>(app: &'a App, g: &'a DiscoverGuild, joining: bool) -> El<'a> {
             text(
                 g.description
                     .clone()
-                    .unwrap_or_else(|| "This community has no description yet.".into())
+                    .unwrap_or_else(|| tr("This community has no description yet.").into())
             )
             .size(15)
             .color(p.text_normal),
             row![
                 Space::new().width(Length::Fill),
-                secondary(app, "Close", Ui::DiscoverDetails(None)),
+                secondary(app, tr("Close"), Ui::DiscoverDetails(None)),
                 primary(
                     app,
                     if member {
-                        "Open Server"
+                        tr("Open Server")
                     } else if joining {
-                        "Joining\u{2026}"
+                        tr("Joining\u{2026}")
                     } else {
-                        "Join Server"
+                        tr("Join Server")
                     },
                     (!joining).then_some(Ui::DiscoverJoin(g.id)),
                 ),

@@ -1,5 +1,6 @@
 //! Right-hand member list: role groups, presence dots.
 
+use crate::i18n::tr;
 use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Alignment, Color, Length, Padding};
 
@@ -67,9 +68,13 @@ pub fn view(app: &App) -> El<'_> {
     col = col.push(Space::new().height(below.max(0.0) + BOTTOM_PAD));
     if list.is_empty() {
         col = col.push(
-            container(text("Loading members\u{2026}").size(14).color(p.text_muted))
-                .padding(16)
-                .center_x(Length::Fill),
+            container(
+                text(tr("Loading members\u{2026}"))
+                    .size(14)
+                    .color(p.text_muted),
+            )
+            .padding(16)
+            .center_x(Length::Fill),
         );
     }
     container(super::smooth_scroll::smooth(
@@ -184,7 +189,7 @@ fn person_row<'a>(
 fn bot_tag<'a>(app: &App) -> El<'a> {
     let p = app.theme.palette;
     container(
-        text("BOT")
+        text(tr("BOT"))
             .size(10)
             .font(INTER_SEMIBOLD)
             .color(p.accent_text),

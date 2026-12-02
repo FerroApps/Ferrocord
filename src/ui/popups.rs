@@ -1,6 +1,7 @@
 //! Popups drawn over the main view: message context menu, emoji, GIF and
 //! sticker pickers, delete confirmation and the status menu.
 
+use crate::i18n::tr;
 use iced::widget::{
     Space, button, column, container, image, mouse_area, opaque, row, scrollable, text, text_input,
 };
@@ -11,7 +12,7 @@ use super::icons::{Icon, icon};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, ui};
 use crate::app::actions::OpenPicker;
-use crate::app::emoji::{self, CATEGORIES, PickerTarget, Section};
+use crate::app::emoji::{self, PickerTarget, Section};
 use crate::app::{App, Message, Ui, emoji_url, input};
 use crate::net::model::*;
 
@@ -123,7 +124,7 @@ const GIF_PICKER_H: f32 = 440.0;
 fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
     use crate::app::gifs::GifPage;
     let p = app.theme.palette;
-    let search = text_input("Search Tenor", &gp.query)
+    let search = text_input(tr("Search Tenor"), &gp.query)
         .id(iced::widget::Id::new("gif-search"))
         .on_input(|s| Message::Ui(Ui::GifQuery(s)))
         .size(14)
@@ -146,10 +147,10 @@ fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
         _ => search.into(),
     };
     let title = match page {
-        None => Some("Search results"),
+        None => Some(tr("Search results")),
         Some(GifPage::Home) => None,
-        Some(GifPage::Favorites) => Some("Favorites"),
-        Some(GifPage::Trending) => Some("Trending GIFs"),
+        Some(GifPage::Favorites) => Some(tr("Favorites")),
+        Some(GifPage::Trending) => Some(tr("Trending GIFs")),
     };
 
     use crate::app::gif_anim::{GAP, GRID_ID, TILE_W};
@@ -179,7 +180,7 @@ fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
                         tile_w,
                         fav_bg,
                         Icon::Star,
-                        "Favorites",
+                        tr("Favorites"),
                         GifPage::Favorites
                     ),
                     gif_home_tile(
@@ -187,7 +188,7 @@ fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
                         tile_w,
                         trend_bg,
                         Icon::Gif,
-                        "Trending GIFs",
+                        tr("Trending GIFs"),
                         GifPage::Trending
                     ),
                 ]
@@ -198,15 +199,15 @@ fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
         Some(GifPage::Favorites) if favorites.is_empty() => notice(
             p,
             if app.gif_favorites.list.is_none() {
-                "Loading…"
+                tr("Loading…")
             } else {
-                "Click the star on a GIF to save it here."
+                tr("Click the star on a GIF to save it here.")
             },
         ),
         Some(GifPage::Favorites) => scroll(gif_grid(app, &favorites, tile_w, GAP)),
-        _ if gp.loading && gp.results.is_empty() => notice(p, "Loading…"),
+        _ if gp.loading && gp.results.is_empty() => notice(p, tr("Loading…")),
         _ if gp.error.is_some() => notice(p, gp.error.as_deref().unwrap_or_default()),
-        _ if gp.results.is_empty() => notice(p, "No GIFs found"),
+        _ if gp.results.is_empty() => notice(p, tr("No GIFs found")),
         _ => scroll(gif_grid(app, &gp.results, tile_w, GAP)),
     };
     let title: El<'a> = match title {
@@ -357,7 +358,7 @@ const STICKER_COLUMNS: usize = 4;
 
 fn sticker_picker<'a>(app: &'a App, sp: &'a crate::app::stickers::StickerPicker) -> El<'a> {
     let p = app.theme.palette;
-    let search = text_input("Find the perfect sticker", &sp.query)
+    let search = text_input(tr("Find the perfect sticker"), &sp.query)
         .id(iced::widget::Id::new("sticker-search"))
         .on_input(|s| Message::Ui(Ui::StickerQuery(s)))
         .size(14)
@@ -414,9 +415,9 @@ fn sticker_picker<'a>(app: &'a App, sp: &'a crate::app::stickers::StickerPicker)
     }
     let body: El<'a> = if sections.is_empty() {
         let msg = if sp.query.trim().is_empty() {
-            "None of your servers have stickers yet."
+            tr("None of your servers have stickers yet.")
         } else {
-            "No stickers found"
+            tr("No stickers found")
         };
         container(text(msg).size(14).color(p.text_muted))
             .padding(24)
@@ -441,13 +442,17 @@ fn sticker_picker<'a>(app: &'a App, sp: &'a crate::app::stickers::StickerPicker)
         Some(s) => {
             let (why, send): (&str, El<'a>) = if s.format == StickerFormat::Lottie {
                 (
-                    "Stickers from other servers need Nitro, and animated vector (Lottie) stickers cannot be sent as an image.",
+                    tr(tr(
+                        "Stickers from other servers need Nitro, and animated vector (Lottie) stickers cannot be sent as an image.",
+                    )),
                     Space::new().into(),
                 )
             } else {
                 (
-                    "Stickers from other servers need Nitro here. You can send it as an image instead.",
-                    button(text("Send as image").size(14).font(INTER_MEDIUM))
+                    tr(tr(
+                        "Stickers from other servers need Nitro here. You can send it as an image instead.",
+                    )),
+                    button(text(tr("Send as image")).size(14).font(INTER_MEDIUM))
                         .padding(Padding::from([6, 12]))
                         .on_press(ui(Ui::SendLockedAsImage))
                         .style(theme::primary_button(p))
@@ -539,7 +544,7 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
     let mine = Some(msg.author.id) == app.chat.me_id();
     let mut v = vec![Item {
         icon: Icon::SmilePlus,
-        label: "Add Reaction",
+        label: tr("Add Reaction"),
         action: Ui::OpenEmojiPicker(PickerTarget::Reaction {
             channel: c,
             message: m,
@@ -549,7 +554,7 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
     if !msg.reactions.is_empty() {
         v.push(Item {
             icon: Icon::Smile,
-            label: "Reactions",
+            label: tr("Reactions"),
             action: Ui::OpenReactors(m, None),
             danger: false,
         });
@@ -557,35 +562,35 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
     if mine && matches!(msg.kind, 0 | 19) {
         v.push(Item {
             icon: Icon::Pencil,
-            label: "Edit Message",
+            label: tr("Edit Message"),
             action: Ui::StartEdit(m),
             danger: false,
         });
     }
     v.push(Item {
         icon: Icon::Reply,
-        label: "Reply",
+        label: tr("Reply"),
         action: Ui::StartReply(m),
         danger: false,
     });
     if !msg.content.is_empty() {
         v.push(Item {
             icon: Icon::Copy,
-            label: "Copy Text",
+            label: tr("Copy Text"),
             action: Ui::CopyText(m),
             danger: false,
         });
     }
     v.push(Item {
         icon: Icon::Link,
-        label: "Copy Message Link",
+        label: tr("Copy Message Link"),
         action: Ui::CopyLink(m),
         danger: false,
     });
     if app.developer_mode() {
         v.push(Item {
             icon: Icon::Copy,
-            label: "Copy Message ID",
+            label: tr("Copy Message ID"),
             action: Ui::CopyToClipboard(m.to_string()),
             danger: false,
         });
@@ -593,7 +598,7 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
     if mine {
         v.push(Item {
             icon: Icon::Trash,
-            label: "Delete Message",
+            label: tr("Delete Message"),
             action: Ui::DeleteClicked(m),
             danger: true,
         });
@@ -681,7 +686,7 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
     let pk = &open.picker;
     let access = app.nitro_access();
 
-    let search = text_input("Find the perfect emoji", &pk.query)
+    let search = text_input(tr("Find the perfect emoji"), &pk.query)
         .id(iced::widget::Id::new("emoji-search"))
         .on_input(|s| Message::Ui(Ui::EmojiQuery(s)))
         .size(14)
@@ -805,13 +810,13 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
     }
     if empty {
         grid = grid.push(
-            container(text("No emoji found").size(14).color(p.text_muted))
+            container(text(tr("No emoji found")).size(14).color(p.text_muted))
                 .padding(24)
                 .center_x(Length::Fill),
         );
     }
     let title = if !pk.query.is_empty() {
-        "Search results".to_owned()
+        tr("Search results").to_owned()
     } else {
         match pk.section {
             Section::Server(id) => app
@@ -819,10 +824,7 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
                 .guild(id)
                 .map(|g| g.name.clone())
                 .unwrap_or_default(),
-            Section::Unicode(i) => CATEGORIES
-                .get(i)
-                .map(|c| c.1.to_owned())
-                .unwrap_or_default(),
+            Section::Unicode(i) => emoji::category_name(i).to_owned(),
         }
     };
     let main = column![
@@ -881,16 +883,16 @@ fn emoji_lock_footer<'a>(app: &'a App, e: &Emoji, target: PickerTarget) -> El<'a
         e.id.and_then(|id| emoji::find_custom(&app.chat.guilds, id))
             .is_some_and(|(g, _)| Some(g.id) == here);
     let why = match (target, e.animated && same_server) {
-        (PickerTarget::Reaction { .. }, _) => "Reacting with this emoji here needs Nitro.",
+        (PickerTarget::Reaction { .. }, _) => tr("Reacting with this emoji here needs Nitro."),
         (PickerTarget::Composer, true) => {
-            "Animated emoji need Nitro. You can send it as an image instead."
+            tr("Animated emoji need Nitro. You can send it as an image instead.")
         }
         (PickerTarget::Composer, false) => {
-            "Emoji from other servers need Nitro here. You can send it as an image instead."
+            tr("Emoji from other servers need Nitro here. You can send it as an image instead.")
         }
     };
     let send: El<'a> = if target == PickerTarget::Composer {
-        button(text("Send as image").size(14).font(INTER_MEDIUM))
+        button(text(tr("Send as image")).size(14).font(INTER_MEDIUM))
             .padding(Padding::from([6, 12]))
             .on_press(ui(Ui::SendLockedAsImage))
             .style(theme::primary_button(p))
@@ -979,11 +981,11 @@ fn delete_dialog(app: &App, c: ChannelId, m: MessageId) -> El<'_> {
     };
     let card = container(
         column![
-            text("Delete Message")
+            text(tr("Delete Message"))
                 .size(20)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text),
-            text("Are you sure you want to delete this message?")
+            text(tr("Are you sure you want to delete this message?"))
                 .size(14)
                 .color(p.text_secondary),
             preview,
@@ -992,11 +994,11 @@ fn delete_dialog(app: &App, c: ChannelId, m: MessageId) -> El<'_> {
                 .color(p.text_muted),
             row![
                 Space::new().width(Length::Fill),
-                button(text("Cancel").size(14).color(p.text_normal))
+                button(text(tr("Cancel")).size(14).color(p.text_normal))
                     .padding(Padding::from([8, 16]))
                     .on_press(ui(Ui::CancelDelete))
                     .style(theme::icon_button(p)),
-                button(text("Delete").size(14).color(p.accent_text))
+                button(text(tr("Delete")).size(14).color(p.accent_text))
                     .padding(Padding::from([8, 20]))
                     .on_press(ui(Ui::ConfirmDelete))
                     .style(move |_, status| {

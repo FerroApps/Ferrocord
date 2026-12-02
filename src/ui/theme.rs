@@ -4,6 +4,7 @@
 //! Values reproduce the layout and colour scheme of the official dark theme
 //! (measured from public screenshots); see `docs/protocol.md` §UI reference.
 
+use crate::i18n::tr;
 use iced::gradient::Linear;
 use iced::widget::{button, container, scrollable, slider, text_editor, text_input, toggler};
 use iced::{Background, Border, Color, Font, Gradient, Radians, Shadow, Theme, font};
@@ -322,9 +323,9 @@ impl FerroTheme {
         let p = &self.palette;
         Theme::custom(
             if self.dark {
-                "Ferrocord Dark"
+                tr("Ferrocord Dark")
             } else {
-                "Ferrocord Light"
+                tr("Ferrocord Light")
             },
             iced::theme::Palette {
                 background: p.bg_panel,

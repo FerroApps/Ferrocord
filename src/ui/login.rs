@@ -1,6 +1,7 @@
 //! Login screen: token login on the left, QR login on the right, on a
 //! blurple backdrop (original artwork-free recreation).
 
+use crate::i18n::{tr, trf};
 use iced::widget::image::FilterMethod;
 use iced::widget::{Space, button, column, container, row, rule, text, text_input};
 use iced::{Alignment, Background, Border, Color, Gradient, Length, Padding, Radians, gradient};
@@ -39,13 +40,13 @@ pub fn view(app: &App) -> El<'_> {
         .padding(10)
         .style(theme::input(p, p.bg_app));
     let mut left = column![
-        text("Welcome back!")
+        text(tr("Welcome back!"))
             .size(24)
             .font(INTER_SEMIBOLD)
             .color(p.header_text)
             .width(Length::Fill)
             .align_x(Alignment::Center),
-        text("We're so excited to see you again!")
+        text(tr("We're so excited to see you again!"))
             .size(16)
             .color(p.text_secondary)
             .width(Length::Fill)
@@ -60,16 +61,18 @@ pub fn view(app: &App) -> El<'_> {
         left = left.push(text(e).size(12).color(p.danger));
     }
     left = left.push(
-        text("Your token is stored only in the system keyring (Secret Service).")
-            .size(12)
-            .color(p.text_muted),
+        text(tr(tr(
+            "Your token is stored only in the system keyring (Secret Service).",
+        )))
+        .size(12)
+        .color(p.text_muted),
     );
     let login = button(
         container(
             text(if validating {
-                "Logging in…"
+                tr("Logging in…")
             } else {
-                "Log In"
+                tr("Log In")
             })
             .size(16)
             .font(INTER_SEMIBOLD)
@@ -92,7 +95,7 @@ pub fn view(app: &App) -> El<'_> {
         .push(
         row![
             icon(Icon::TriangleAlert, 16.0, p.mention_bar),
-            text("Unofficial client. Using third-party clients breaks Discord's Terms of Service and can get your account banned.")
+            text(tr("Unofficial client. Using third-party clients breaks Discord's Terms of Service and can get your account banned."))
                 .size(12)
                 .color(p.text_secondary),
         ]
@@ -151,20 +154,20 @@ fn qr_panel(app: &App) -> El<'_> {
     let (code, title, sub): (El<'_>, &str, String) = match &app.qr {
         Some(QrState::Ready { size, modules, .. }) => (
             qr_image(app, *size, modules),
-            "Log in with QR Code",
-            "Scan this with the Discord mobile app to log in instantly.".into(),
+            tr("Log in with QR Code"),
+            tr("Scan this with the Discord mobile app to log in instantly.").into(),
         ),
         Some(QrState::Scanned { username }) => (
             icon(Icon::UserRound, 64.0, p.text_secondary),
-            "Check your phone!",
-            format!("Logging in as {username}. Confirm on the mobile app."),
+            tr("Check your phone!"),
+            trf(tr("Logging in as {username}. Confirm on the mobile app."), &[("username", &username)]),
         ),
         Some(QrState::CaptchaRequired)
             if app.web_login.as_ref().is_some_and(WebLoginState::is_active) =>
         {
             (
                 icon(Icon::ShieldCheck, 64.0, Color::BLACK),
-                "Discord wants a captcha",
+                tr("Discord wants a captcha"),
                 "Finish logging in on Discord's own page: it shows the captcha there. \
                  Close it to get a new QR code."
                     .into(),
@@ -174,7 +177,7 @@ fn qr_panel(app: &App) -> El<'_> {
             button(
                 column![
                     icon(Icon::QrCode, 48.0, Color::BLACK),
-                    text("New QR code").size(14).color(Color::BLACK),
+                    text(tr("New QR code")).size(14).color(Color::BLACK),
                 ]
                 .spacing(4)
                 .align_x(Alignment::Center),
@@ -182,7 +185,7 @@ fn qr_panel(app: &App) -> El<'_> {
             .on_press(Message::Ui(Ui::RetryQr))
             .style(theme::link_button(p))
             .into(),
-            "Discord wants a captcha",
+            tr("Discord wants a captcha"),
             "Discord only shows it on its own page: use \u{201c}Log in with Discord's page\u{201d}, \
              or try a new QR code."
                 .into(),
@@ -191,7 +194,7 @@ fn qr_panel(app: &App) -> El<'_> {
             button(
                 column![
                     icon(Icon::QrCode, 48.0, Color::BLACK),
-                    text("Retry").size(14).color(Color::BLACK),
+                    text(tr("Retry")).size(14).color(Color::BLACK),
                 ]
                 .spacing(4)
                 .align_x(Alignment::Center),
@@ -203,9 +206,9 @@ fn qr_panel(app: &App) -> El<'_> {
             e.clone(),
         ),
         Some(QrState::Connecting) | None => (
-            text("Generating…").size(14).color(Color::BLACK).into(),
-            "Log in with QR Code",
-            "Scan this with the Discord mobile app to log in instantly.".into(),
+            text(tr("Generating…")).size(14).color(Color::BLACK).into(),
+            tr("Log in with QR Code"),
+            tr("Scan this with the Discord mobile app to log in instantly.").into(),
         ),
     };
     column![
@@ -257,7 +260,7 @@ fn web_login(app: &App) -> El<'_> {
     let note = |s: String, c: Color| text(s).size(12).color(c).width(Length::Fill);
     let body: El<'_> = match &app.web_login {
         None => column![
-            open_button("Log in with Discord's page"),
+            open_button(tr("Log in with Discord's page")),
             note(
                 "Opens discord.com/login in a Ferrocord window (captcha, 2FA and QR work there). \
                  When you have logged in, Ferrocord keeps that session in the system keyring \
@@ -278,15 +281,17 @@ fn web_login(app: &App) -> El<'_> {
                 )
             );
             let headline = if opening {
-                "Opening Discord's login page…"
+                tr("Opening Discord's login page…")
             } else {
-                "Discord's login page is open in its own window."
+                tr("Discord's login page is open in its own window.")
             };
             let detail = if captcha {
                 "Discord asked for a captcha. Log in there (scan the code again or use your \
                  email and password) and solve the captcha; Ferrocord continues on its own."
             } else {
-                "Log in there; Ferrocord takes over the session and closes the window on its own."
+                tr(tr(
+                    "Log in there; Ferrocord takes over the session and closes the window on its own.",
+                ))
             };
             container(
                 column![
@@ -300,7 +305,7 @@ fn web_login(app: &App) -> El<'_> {
                     .spacing(8)
                     .align_y(Alignment::Center),
                     note(detail.into(), p.text_secondary),
-                    button(text("Cancel").size(13).color(p.link))
+                    button(text(tr("Cancel")).size(13).color(p.link))
                         .padding(0)
                         .style(theme::link_button(p))
                         .on_press(Message::Ui(Ui::CancelWebLogin)),
@@ -313,7 +318,7 @@ fn web_login(app: &App) -> El<'_> {
             .into()
         }
         Some(WebLoginState::Failed(e)) => column![
-            open_button("Try Discord's page again"),
+            open_button(tr("Try Discord's page again")),
             note(e.clone(), p.danger),
         ]
         .spacing(6)

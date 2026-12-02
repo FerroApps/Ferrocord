@@ -2,6 +2,7 @@
 //! the DM call area, the incoming call overlay, the per-user volume menu,
 //! call service messages and the voice settings section.
 
+use crate::i18n::{tr, trf};
 use iced::widget::{button, column, container, mouse_area, opaque, row, slider, text};
 use iced::{Alignment, Color, Length, Padding, Point, Size};
 
@@ -136,10 +137,10 @@ fn location(app: &App) -> Option<(String, String)> {
 /// Connection quality from the voice gateway round trip.
 pub fn quality(ping: Option<u32>) -> (&'static str, Quality) {
     match ping {
-        None => ("Connecting", Quality::Pending),
-        Some(ms) if ms < 150 => ("Voice Connected", Quality::Good),
-        Some(ms) if ms < 400 => ("Voice Connected", Quality::Fair),
-        Some(_) => ("Voice Connected", Quality::Poor),
+        None => (tr("Connecting"), Quality::Pending),
+        Some(ms) if ms < 150 => (tr("Voice Connected"), Quality::Good),
+        Some(ms) if ms < 400 => (tr("Voice Connected"), Quality::Fair),
+        Some(_) => (tr("Voice Connected"), Quality::Poor),
     }
 }
 
@@ -159,7 +160,7 @@ pub fn connected_panel(app: &App) -> Option<El<'_>> {
     let (place, _) = location(app)?;
     let (label, q) = match c.phase {
         Phase::Requesting | Phase::Connecting => ("RTC Connecting", Quality::Pending),
-        Phase::Reconnecting => ("Reconnecting", Quality::Pending),
+        Phase::Reconnecting => (tr("Reconnecting"), Quality::Pending),
         Phase::Connected => quality(c.ping),
     };
     let color = match q {
@@ -194,7 +195,7 @@ pub fn connected_panel(app: &App) -> Option<El<'_>> {
         .style(theme::icon_button(p));
     let tip = iced::widget::tooltip(
         leave,
-        container(text("Disconnect").size(13).color(p.header_text))
+        container(text(tr("Disconnect")).size(13).color(p.header_text))
             .padding(Padding::from([6, 10]))
             .style(theme::rounded_bg(p.bg_elevated, 5.0)),
         iced::widget::tooltip::Position::Top,
@@ -303,7 +304,7 @@ pub fn dm_call_area<'a>(app: &'a App, c: &'a Channel) -> Option<El<'a>> {
         button(
             row![
                 icon(Icon::Phone, 16.0, p.header_text),
-                text("Join Call")
+                text(tr("Join Call"))
                     .size(14)
                     .font(INTER_MEDIUM)
                     .color(p.header_text)
@@ -354,7 +355,7 @@ pub fn incoming_overlay(app: &App) -> Option<El<'_>> {
                 .size(18)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text),
-            text("Incoming Call…").size(14).color(p.text_secondary),
+            text(tr("Incoming Call…")).size(14).color(p.text_secondary),
             row![
                 round_button(
                     app,
@@ -396,10 +397,14 @@ pub fn user_menu(app: &App) -> Option<El<'_>> {
     let p = app.theme.palette;
     let me = app.chat.me_id();
     let (vol, muted) = app.voice.user_volume(m.user);
-    let name = app.chat.user_name(m.user).unwrap_or("Unknown").to_owned();
+    let name = app
+        .chat
+        .user_name(m.user)
+        .unwrap_or(tr("Unknown"))
+        .to_owned();
     let card: El<'_> = if me == Some(m.user) {
         container(
-            text("Your own volume is set in Voice settings.")
+            text(tr("Your own volume is set in Voice settings."))
                 .size(13)
                 .color(p.text_secondary),
         )
@@ -416,7 +421,7 @@ pub fn user_menu(app: &App) -> Option<El<'_>> {
                     .font(INTER_SEMIBOLD)
                     .color(p.header_text),
                 row![
-                    text("User Volume")
+                    text(tr("User Volume"))
                         .size(12)
                         .color(p.text_muted)
                         .width(Length::Fill),
@@ -425,7 +430,7 @@ pub fn user_menu(app: &App) -> Option<El<'_>> {
                 slider(0.0..=200.0, vol, move |v| vui(VoiceUi::UserVolume(user, v))).step(1.0_f32),
                 button(
                     row![
-                        text("Mute")
+                        text(tr("Mute"))
                             .size(14)
                             .color(p.text_normal)
                             .width(Length::Fill),
@@ -468,7 +473,7 @@ pub fn call_message<'a>(app: &'a App, m: &'a Message, now: u64) -> El<'a> {
     let call = m.call.clone().unwrap_or_default();
     let me = app.chat.me_id();
     let who = if Some(m.author.id) == me {
-        "You".to_owned()
+        tr("You").to_owned()
     } else {
         m.author.display_name().to_owned()
     };
@@ -477,7 +482,7 @@ pub fn call_message<'a>(app: &'a App, m: &'a Message, now: u64) -> El<'a> {
         None => format!("{who} started a call."),
         Some(end) if missed => {
             let _ = end;
-            format!("You missed a call from {who}.")
+            trf(tr("You missed a call from {who}."), &[("who", &who)])
         }
         Some(end) => {
             let mins = end.saturating_sub(m.timestamp_ms()) / 60_000;
@@ -511,7 +516,7 @@ pub fn call_message<'a>(app: &'a App, m: &'a Message, now: u64) -> El<'a> {
         && app.voice.active_call(m.channel_id)
     {
         r = r.push(
-            button(text("Join Call").size(13).color(p.accent_text))
+            button(text(tr("Join Call")).size(13).color(p.accent_text))
                 .padding(Padding::from([4, 10]))
                 .on_press(vui(VoiceUi::StartCall(m.channel_id)))
                 .style(theme::primary_button(p)),
@@ -531,7 +536,7 @@ pub fn panel_buttons(app: &App) -> [(Icon, &'static str, Ui, bool); 2] {
     [
         (
             if muted { Icon::MicOff } else { Icon::Mic },
-            if muted { "Unmute" } else { "Mute" },
+            if muted { tr("Unmute") } else { tr("Mute") },
             Ui::Voice(VoiceUi::ToggleMute),
             muted,
         ),
@@ -541,7 +546,11 @@ pub fn panel_buttons(app: &App) -> [(Icon, &'static str, Ui, bool); 2] {
             } else {
                 Icon::Headphones
             },
-            if v.self_deaf { "Undeafen" } else { "Deafen" },
+            if v.self_deaf {
+                tr("Undeafen")
+            } else {
+                tr("Deafen")
+            },
             Ui::Voice(VoiceUi::ToggleDeafen),
             v.self_deaf,
         ),
