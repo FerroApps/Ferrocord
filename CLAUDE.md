@@ -49,6 +49,7 @@ ubuntu-22.04, and creates GitHub Release `v<Cargo version>` with `ferrocord-v<ve
 CI (`.github/workflows/ci.yml`) runs fmt, clippy and tests on ubuntu-latest.
 
 ## Gotchas
+- UI text goes through `i18n::tr` / `trf` (catalog `src/i18n/es.rs`, English source). A new `tr("...")` literal needs its Spanish entry or `every_tr_literal_is_in_the_catalog` fails; never glue sentence fragments, use `trf` with named placeholders. See `docs/architecture.md` §13.
 - Third-party clients violate Discord's ToS; keep the README warning intact.
 - Keep iced default features on (they carry the x11/wayland backends).
 - iced comes from the `ferroiced` fork (`[patch.crates-io]` in `Cargo.toml`):

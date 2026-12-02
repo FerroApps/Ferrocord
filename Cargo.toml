@@ -138,7 +138,7 @@ libloading = { version = "0.8", optional = true }
 # Registers the toast AppUserModelID (else toasts show as "PowerShell") and
 # attaches `--version` / `--help` output to the parent console; same version
 # already in the tree via the notification backend.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_Shell"] }
 # Video helper only: Media Foundation decoder transforms (H.264, H.265, AV1, AAC)
 # through COM; same version already in the tree (iced_winit, wry, tao).
 windows = { version = "0.62", optional = true, features = [

@@ -6,6 +6,7 @@
 //! opens, never rebuilt from the account each frame), and no image handle
 //! is created here.
 
+use crate::i18n::{tr, trf};
 use iced::widget::{
     Space, button, column, container, opaque, pick_list, radio, row, scrollable, slider, stack,
     text, text_editor, text_input, toggler,
@@ -22,7 +23,6 @@ use crate::app::settings::{
 use crate::app::voice::VoiceUi;
 use crate::app::window::TrayHost;
 use crate::app::{App, Message, Ui};
-use crate::config::APP_NAME;
 use crate::net::model::Presence;
 use crate::net::user_settings::{self as us, Synced, Theme, Value};
 use crate::tray::autostart;
@@ -134,7 +134,7 @@ fn sidebar(app: &App) -> El<'_> {
     col = col.push(
         button(
             row![
-                text("Log Out")
+                text(tr("Log Out"))
                     .size(t.metrics.font_m)
                     .color(p.danger)
                     .width(Length::Fill),
@@ -319,7 +319,7 @@ pub(crate) fn page_col<'a>() -> iced::widget::Column<'a, Message> {
 fn my_account(app: &App) -> El<'_> {
     let t = &app.theme;
     let p = t.palette;
-    let mut col = page_col().push(title(app, "My Account"));
+    let mut col = page_col().push(title(app, tr("My Account")));
     if let Some(me) = app.chat.me.as_ref() {
         let field = |label: &'static str, value: String, edit: bool| -> El<'_> {
             let mut r = row![
@@ -336,7 +336,7 @@ fn my_account(app: &App) -> El<'_> {
             .align_y(Alignment::Center);
             if edit {
                 r = r.push(
-                    button(text("Edit").size(t.metrics.font_s).color(p.header_text))
+                    button(text(tr("Edit")).size(t.metrics.font_s).color(p.header_text))
                         .padding(Padding::from([6, 16]))
                         .on_press(su(SettingsUi::Select(Category::Profiles)))
                         .style(theme::secondary_button(p)),
@@ -371,8 +371,8 @@ fn my_account(app: &App) -> El<'_> {
                 container(
                     container(
                         column![
-                            field("DISPLAY NAME", display, true),
-                            field("USERNAME", me.username.clone(), false),
+                            field(tr("DISPLAY NAME"), display, true),
+                            field(tr("USERNAME"), me.username.clone(), false),
                         ]
                         .spacing(20)
                     )
@@ -389,12 +389,10 @@ fn my_account(app: &App) -> El<'_> {
         col = col.push(card);
     }
     col = col
-        .push(heading(app, "PASSWORD AND AUTHENTICATION"))
+        .push(heading(app, tr("PASSWORD AND AUTHENTICATION")))
         .push(note(
             app,
-            "Email, phone number, password, two-factor authentication, username changes \
-             and disabling or deleting the account are managed on discord.com or in the \
-             official app: Ferrocord does not change them.",
+            tr("Email, phone number, password, two-factor authentication, username changes and disabling or deleting the account are managed on discord.com or in the official app: Ferrocord does not change them."),
         ));
     col.into()
 }
@@ -413,8 +411,8 @@ fn profiles(app: &App) -> El<'_> {
     let username = app.chat.me.as_ref().map_or("", |u| u.username.as_str());
     let bio_len = f.bio.text().trim_end_matches('\n').chars().count();
     let mut col = page_col()
-        .push(title(app, "Profiles"))
-        .push(heading(app, "DISPLAY NAME"))
+        .push(title(app, tr("Profiles")))
+        .push(heading(app, tr("DISPLAY NAME")))
         .push(
             text_input(username, &f.name)
                 .on_input(|s| su(SettingsUi::ProfileName(s)))
@@ -422,20 +420,20 @@ fn profiles(app: &App) -> El<'_> {
                 .size(t.metrics.font_m)
                 .style(theme::input(p, p.bg_app)),
         )
-        .push(heading(app, "PRONOUNS"))
+        .push(heading(app, tr("PRONOUNS")))
         .push(input(
-            "Add your pronouns",
+            tr("Add your pronouns"),
             &f.pronouns,
             SettingsUi::ProfilePronouns,
         ))
-        .push(heading(app, "ABOUT ME"))
+        .push(heading(app, tr("ABOUT ME")))
         .push(note(
             app,
-            "You can use markdown and links if you'd like.".to_owned(),
+            tr("You can use markdown and links if you'd like.").to_owned(),
         ))
         .push(
             text_editor(&f.bio)
-                .placeholder("Tell people about yourself")
+                .placeholder(tr("Tell people about yourself"))
                 .on_action(|a| su(SettingsUi::BioAction(a)))
                 .height(120)
                 .padding(10)
@@ -452,9 +450,9 @@ fn profiles(app: &App) -> El<'_> {
     if f.profile_dirty() || f.saving {
         let save = button(
             text(if f.saving {
-                "Saving…"
+                tr("Saving…")
             } else {
-                "Save Changes"
+                tr("Save Changes")
             })
             .size(t.metrics.font_s)
             .color(p.accent_text),
@@ -469,14 +467,18 @@ fn profiles(app: &App) -> El<'_> {
         col = col.push(
             container(
                 row![
-                    text("Careful — you have unsaved changes!")
+                    text(tr("Careful — you have unsaved changes!"))
                         .size(t.metrics.font_s)
                         .color(p.text_normal)
                         .width(Length::Fill),
-                    button(text("Reset").size(t.metrics.font_s).color(p.text_normal))
-                        .padding(Padding::from([8, 12]))
-                        .on_press(su(SettingsUi::ResetProfile))
-                        .style(theme::link_button(p)),
+                    button(
+                        text(tr("Reset"))
+                            .size(t.metrics.font_s)
+                            .color(p.text_normal)
+                    )
+                    .padding(Padding::from([8, 12]))
+                    .on_press(su(SettingsUi::ResetProfile))
+                    .style(theme::link_button(p)),
                     save,
                 ]
                 .spacing(12)
@@ -488,7 +490,7 @@ fn profiles(app: &App) -> El<'_> {
     }
     col.push(note(
         app,
-        "Avatar, banner, profile theme, decorations and effects are not edited here.",
+        tr("Avatar, banner, profile theme, decorations and effects are not edited here."),
     ))
     .into()
 }
@@ -509,38 +511,42 @@ fn privacy(app: &App) -> El<'_> {
         )
     };
     page_col()
-        .push(title(app, "Privacy & Safety"))
+        .push(title(app, tr("Privacy & Safety")))
         .push(heading(app, "DIRECT MESSAGE SPAM"))
         .push(note(
             app,
-            "Discord moves messages it thinks are spam into a separate Spam inbox.",
+            tr("Discord moves messages it thinks are spam into a separate Spam inbox."),
         ))
         .push(radios(
             app,
             &[
-                (3u32, "Filter all direct messages"),
-                (2, "Filter direct messages from non-friends"),
-                (1, "Do not filter direct messages"),
+                (3u32, tr("Filter all direct messages")),
+                (2, tr("Filter direct messages from non-friends")),
+                (1, tr("Do not filter direct messages")),
             ],
             // Unset: Discord's default filters non-friends.
             if spam == 0 { 2 } else { spam },
             |v| su(SettingsUi::Set(Synced::DmSpamFilter, Value::U32(v))),
         ))
-        .push(heading(app, "SERVER PRIVACY DEFAULTS"))
+        .push(heading(app, tr("SERVER PRIVACY DEFAULTS")))
         .push(toggle(
             app,
-            "Allow DMs from other members in servers",
-            "Applies to servers you join from now on.",
+            tr("Allow DMs from other members in servers"),
+            tr("Applies to servers you join from now on."),
             !s.bool(Synced::DefaultGuildsRestricted),
             su(SettingsUi::Set(
                 Synced::DefaultGuildsRestricted,
                 Value::Bool(!s.bool(Synced::DefaultGuildsRestricted)),
             )),
         ))
-        .push(heading(app, "WHO CAN SEND YOU A FRIEND REQUEST"))
-        .push(friend(us::FRIENDS_NO_RELATION, "Everyone", ""))
-        .push(friend(us::FRIENDS_MUTUAL_FRIENDS, "Friends of Friends", ""))
-        .push(friend(us::FRIENDS_MUTUAL_GUILDS, "Server Members", ""))
+        .push(heading(app, tr("WHO CAN SEND YOU A FRIEND REQUEST")))
+        .push(friend(us::FRIENDS_NO_RELATION, tr("Everyone"), ""))
+        .push(friend(
+            us::FRIENDS_MUTUAL_FRIENDS,
+            tr("Friends of Friends"),
+            "",
+        ))
+        .push(friend(us::FRIENDS_MUTUAL_GUILDS, tr("Server Members"), ""))
         .into()
 }
 
@@ -584,28 +590,29 @@ fn status(app: &App) -> El<'_> {
         .as_ref()
         .filter(|c| c.active(now));
     let current_custom: El<'_> = match active {
-        Some(c) => note(
-            app,
-            format!(
-                "Current: {} {}{}",
-                c.emoji_name,
-                c.text,
-                if c.expires_at_ms > 0 {
-                    format!(" (clears at {})", super::format_time(c.expires_at_ms))
-                } else {
-                    String::new()
-                }
-            ),
-        ),
-        None => note(app, "No custom status."),
+        Some(c) => {
+            let current = trf(
+                tr("Current: {emoji} {text}"),
+                &[("emoji", &c.emoji_name), ("text", &c.text)],
+            );
+            let text = if c.expires_at_ms > 0 {
+                let time = super::format_time(c.expires_at_ms);
+                let clears = trf(tr("clears at {time}"), &[("time", &time)]);
+                format!("{current} ({clears})")
+            } else {
+                current
+            };
+            note(app, text)
+        }
+        None => note(app, tr("No custom status.")),
     };
     page_col()
-        .push(title(app, "Activity & Status"))
-        .push(heading(app, "ONLINE STATUS"))
+        .push(title(app, tr("Activity & Status")))
+        .push(heading(app, tr("ONLINE STATUS")))
         .push(presence)
         .push(note(
             app,
-            "Saved to your account, so every client and the tray show the same status.",
+            tr("Saved to your account, so every client and the tray show the same status."),
         ))
         .push(heading(app, "CUSTOM STATUS"))
         .push(current_custom)
@@ -617,7 +624,7 @@ fn status(app: &App) -> El<'_> {
                     .width(64)
                     .size(t.metrics.font_m)
                     .style(theme::input(p, p.bg_app)),
-                text_input("What's cookin', good lookin'?", &f.custom_text)
+                text_input(tr("What's cookin', good lookin'?"), &f.custom_text)
                     .on_input(|s| su(SettingsUi::CustomText(s)))
                     .on_submit(su(SettingsUi::SaveCustomStatus))
                     .padding(10)
@@ -628,7 +635,7 @@ fn status(app: &App) -> El<'_> {
         )
         .push(
             row![
-                text("Clear after")
+                text(tr("Clear after"))
                     .size(t.metrics.font_s)
                     .color(p.text_secondary),
                 pick_list(&Expiry::ALL[..], f.expiry.or(Some(Expiry::Never)), |e| su(
@@ -636,11 +643,15 @@ fn status(app: &App) -> El<'_> {
                 ))
                 .text_size(t.metrics.font_s),
                 Space::new().width(Length::Fill),
-                button(text("Clear").size(t.metrics.font_s).color(p.text_normal))
-                    .padding(Padding::from([8, 16]))
-                    .on_press(su(SettingsUi::ClearCustomStatus))
-                    .style(theme::link_button(p)),
-                button(text("Save").size(t.metrics.font_s).color(p.accent_text))
+                button(
+                    text(tr("Clear"))
+                        .size(t.metrics.font_s)
+                        .color(p.text_normal)
+                )
+                .padding(Padding::from([8, 16]))
+                .on_press(su(SettingsUi::ClearCustomStatus))
+                .style(theme::link_button(p)),
+                button(text(tr("Save")).size(t.metrics.font_s).color(p.accent_text))
                     .padding(Padding::from([8, 16]))
                     .on_press(su(SettingsUi::SaveCustomStatus))
                     .style(theme::primary_button(p)),
@@ -691,15 +702,18 @@ fn appearance(app: &App) -> El<'_> {
     let last_zoom = (ZOOM_LEVELS.len() - 1) as u8;
     let hour = app.settings.synced.u32(Synced::HourCycle);
     page_col()
-        .push(title(app, "Appearance"))
-        .push(heading(app, "THEME"))
+        .push(title(app, tr("Appearance")))
+        .push(heading(app, tr("THEME")))
         .push(swatches)
-        .push(heading(app, "MESSAGE DISPLAY"))
+        .push(heading(app, tr("MESSAGE DISPLAY")))
         .push(radios(
             app,
             &[
-                (false, "Cozy: modern, beautiful, and easy on your eyes."),
-                (true, "Compact: fit more messages on screen at one time."),
+                (false, tr("Cozy: modern, beautiful, and easy on your eyes.")),
+                (
+                    true,
+                    tr("Compact: fit more messages on screen at one time."),
+                ),
             ],
             app.compact(),
             |v| {
@@ -722,7 +736,7 @@ fn appearance(app: &App) -> El<'_> {
         ))
         .push(labelled_slider(
             app,
-            "ZOOM LEVEL",
+            tr("ZOOM LEVEL"),
             format!("{}%", local.zoom),
             slider(0..=last_zoom, zoom_i, move |i| {
                 su(SettingsUi::LocalPreview(LocalChange::Zoom(
@@ -731,11 +745,11 @@ fn appearance(app: &App) -> El<'_> {
             })
             .on_release(su(SettingsUi::SaveLocal)),
         ))
-        .push(heading(app, "TIME FORMAT"))
+        .push(heading(app, tr("TIME FORMAT")))
         .push(radios(
             app,
             &[
-                (0u32, "Automatic (from your system language)"),
+                (0u32, tr("Automatic (from your system language)")),
                 (1, "12-hour (2:03 PM)"),
                 (2, "24-hour (14:03)"),
             ],
@@ -749,11 +763,11 @@ fn accessibility(app: &App) -> El<'_> {
     let local = &app.settings.local;
     let sticker = app.sticker_anim();
     page_col()
-        .push(title(app, "Accessibility"))
-        .push(heading(app, "SATURATION"))
+        .push(title(app, tr("Accessibility")))
+        .push(heading(app, tr("SATURATION")))
         .push(labelled_slider(
             app,
-            "SATURATION",
+            tr("SATURATION"),
             format!("{}%", local.saturation),
             slider(0..=100u8, local.saturation, |v| {
                 su(SettingsUi::LocalPreview(LocalChange::Saturation(v)))
@@ -761,37 +775,37 @@ fn accessibility(app: &App) -> El<'_> {
             .step(5u8)
             .on_release(su(SettingsUi::SaveLocal)),
         ))
-        .push(heading(app, "MOTION"))
+        .push(heading(app, tr("MOTION")))
         .push(toggle(
             app,
-            "Enable Reduced Motion",
-            "Keeps animated avatars, decorations, emoji, GIFs, banners and profile effects still.",
+            tr("Enable Reduced Motion"),
+            tr("Keeps animated avatars, decorations, emoji, GIFs, banners and profile effects still."),
             app.prefs.reduce_motion,
             ui(Ui::ToggleReduceMotion),
         ))
         .push(synced_toggle(
             app,
             Synced::GifAutoPlay,
-            "Automatically play GIFs when Ferrocord is focused.",
-            "Off: GIFs play while you hover their message.",
+            tr("Automatically play GIFs when Ferrocord is focused."),
+            tr("Off: GIFs play while you hover their message."),
         ))
         .push(synced_toggle(
             app,
             Synced::AnimateEmoji,
-            "Play animated emoji",
-            "Animated custom emoji in messages and reactions move.",
+            tr("Play animated emoji"),
+            tr("Animated custom emoji in messages and reactions move."),
         ))
-        .push(heading(app, "STICKERS"))
-        .push(note(app, "Animate stickers"))
+        .push(heading(app, tr("STICKERS")))
+        .push(note(app, tr("Animate stickers")))
         .push(radios(
             app,
             &[
-                (StickerAnim::Always, "Always animate"),
+                (StickerAnim::Always, tr("Always animate")),
                 (
                     StickerAnim::OnInteraction,
-                    "Animate on interaction (while you hover the message)",
+                    tr("Animate on interaction (while you hover the message)"),
                 ),
-                (StickerAnim::Never, "Never animate"),
+                (StickerAnim::Never, tr("Never animate")),
             ],
             sticker,
             |v| {
@@ -808,13 +822,13 @@ fn voice(app: &App) -> El<'_> {
     let t = &app.theme;
     let p = t.palette;
     let v = &app.voice;
-    let default = "Default".to_owned();
+    let default = tr("Default").to_owned();
     let with_default = |list: &[String]| -> Vec<String> {
         std::iter::once(default.clone())
             .chain(list.iter().cloned())
             .collect()
     };
-    let pick = |s: String| if s == "Default" { None } else { Some(s) };
+    let pick = |s: String| if s == tr("Default") { None } else { Some(s) };
     let sel_in = v.prefs.input.clone().unwrap_or_else(|| default.clone());
     let sel_out = v.prefs.output.clone().unwrap_or_else(|| default.clone());
     let testing = app.settings.mic_test.is_some();
@@ -848,9 +862,9 @@ fn voice(app: &App) -> El<'_> {
     let in_call = v.conn.is_some();
     let test_button = button(
         text(if testing {
-            "Stop Testing"
+            tr("Stop Testing")
         } else {
-            "Let's Check"
+            tr("Let's Check")
         })
         .size(t.metrics.font_s)
         .color(p.accent_text),
@@ -863,11 +877,11 @@ fn voice(app: &App) -> El<'_> {
         test_button.on_press(su(SettingsUi::ToggleMicTest))
     };
     page_col()
-        .push(title(app, "Voice & Video"))
+        .push(title(app, tr("Voice & Video")))
         .push(
             row![
                 column![
-                    heading(app, "INPUT DEVICE"),
+                    heading(app, tr("INPUT DEVICE")),
                     pick_list(with_default(&v.devices.0), Some(sel_in), move |s| vui(
                         VoiceUi::InputDevice(pick(s))
                     ))
@@ -876,7 +890,7 @@ fn voice(app: &App) -> El<'_> {
                 .spacing(8)
                 .width(Length::Fill),
                 column![
-                    heading(app, "OUTPUT DEVICE"),
+                    heading(app, tr("OUTPUT DEVICE")),
                     pick_list(with_default(&v.devices.1), Some(sel_out), move |s| vui(
                         VoiceUi::OutputDevice(pick(s))
                     ))
@@ -891,7 +905,7 @@ fn voice(app: &App) -> El<'_> {
             row![
                 container(labelled_slider(
                     app,
-                    "INPUT VOLUME",
+                    tr("INPUT VOLUME"),
                     format!("{:.0}%", v.prefs.input_volume),
                     slider(0.0..=200.0, v.prefs.input_volume, move |x| vui(
                         VoiceUi::InputVolume(x)
@@ -901,7 +915,7 @@ fn voice(app: &App) -> El<'_> {
                 .width(Length::Fill),
                 container(labelled_slider(
                     app,
-                    "OUTPUT VOLUME",
+                    tr("OUTPUT VOLUME"),
                     format!("{:.0}%", v.prefs.output_volume),
                     slider(0.0..=200.0, v.prefs.output_volume, move |x| vui(
                         VoiceUi::OutputVolume(x)
@@ -912,13 +926,13 @@ fn voice(app: &App) -> El<'_> {
             ]
             .spacing(16),
         )
-        .push(heading(app, "MIC TEST"))
+        .push(heading(app, tr("MIC TEST")))
         .push(note(
             app,
             if in_call {
-                "You are in a call: the meter shows your microphone live."
+                tr("You are in a call: the meter shows your microphone live.")
             } else {
-                "Having mic issues? Start a test and say something fun: we'll play your voice back to you."
+                tr("Having mic issues? Start a test and say something fun: we'll play your voice back to you.")
             },
         ))
         .push(
@@ -928,15 +942,14 @@ fn voice(app: &App) -> El<'_> {
         )
         .push(labelled_slider(
             app,
-            "INPUT SENSITIVITY",
+            tr("INPUT SENSITIVITY"),
             format!("{threshold:.0} dB"),
             slider(-100.0..=0.0, threshold, move |x| vui(VoiceUi::Threshold(x))).step(1.0_f32),
         ))
-        .push(note(app, "Your voice is sent when the bar is green."))
+        .push(note(app, tr("Your voice is sent when the bar is green.")))
         .push(note(
             app,
-            "Push to Talk needs a global keyboard shortcut, which Ferrocord does not have yet: \
-             voice activity is used.",
+            tr("Push to Talk needs a global keyboard shortcut, which Ferrocord does not have yet: voice activity is used."),
         ))
         .into()
 }
@@ -944,47 +957,47 @@ fn voice(app: &App) -> El<'_> {
 fn chat(app: &App) -> El<'_> {
     let spoilers = app.spoilers();
     page_col()
-        .push(title(app, "Chat"))
-        .push(heading(app, "DISPLAY IMAGES, VIDEOS, AND LOLCATS"))
+        .push(title(app, tr("Chat")))
+        .push(heading(app, tr("DISPLAY IMAGES, VIDEOS, AND LOLCATS")))
         .push(synced_toggle(
             app,
             Synced::InlineEmbedMedia,
-            "When posted as links to chat",
+            tr("When posted as links to chat"),
             "",
         ))
         .push(synced_toggle(
             app,
             Synced::InlineAttachmentMedia,
-            "When uploaded directly to Discord",
-            "Off: attachments show as files you can open.",
+            tr("When uploaded directly to Discord"),
+            tr("Off: attachments show as files you can open."),
         ))
-        .push(heading(app, "EMBEDS AND LINK PREVIEWS"))
+        .push(heading(app, tr("EMBEDS AND LINK PREVIEWS")))
         .push(synced_toggle(
             app,
             Synced::RenderEmbeds,
-            "Show embeds and preview website links pasted into chat",
+            tr("Show embeds and preview website links pasted into chat"),
             "",
         ))
-        .push(heading(app, "EMOJI"))
+        .push(heading(app, tr("EMOJI")))
         .push(synced_toggle(
             app,
             Synced::RenderReactions,
-            "Show emoji reactions on messages",
+            tr("Show emoji reactions on messages"),
             "",
         ))
         .push(synced_toggle(
             app,
             Synced::ConvertEmoticons,
-            "Automatically convert emoticons in your messages to emoji",
-            "For example, when you type :-) Ferrocord sends 🙂",
+            tr("Automatically convert emoticons in your messages to emoji"),
+            tr("For example, when you type :-) Ferrocord sends 🙂"),
         ))
-        .push(heading(app, "SHOW SPOILER CONTENT"))
+        .push(heading(app, tr("SHOW SPOILER CONTENT")))
         .push(radios(
             app,
             &[
-                (Spoilers::OnClick, "On click"),
-                (Spoilers::IfModerator, "On servers I moderate"),
-                (Spoilers::Always, "Always"),
+                (Spoilers::OnClick, tr("On click")),
+                (Spoilers::IfModerator, tr("On servers I moderate")),
+                (Spoilers::Always, tr("Always")),
             ],
             spoilers,
             |v| {
@@ -1000,39 +1013,39 @@ fn chat(app: &App) -> El<'_> {
 fn notifications(app: &App) -> El<'_> {
     let local = &app.settings.local;
     let mut col = page_col()
-        .push(title(app, "Notifications"))
+        .push(title(app, tr("Notifications")))
         .push(toggle(
             app,
-            "Enable Desktop Notifications",
-            "Mentions and direct messages while you are elsewhere. The tray menu has the same switch.",
+            tr("Enable Desktop Notifications"),
+            tr("Mentions and direct messages while you are elsewhere. The tray menu has the same switch."),
             !app.prefs.muted,
             ui(Ui::ToggleMuted),
         ))
         .push(toggle(
             app,
-            "Show message content",
-            "Off: notifications show only who wrote, not what.",
+            tr("Show message content"),
+            tr("Off: notifications show only who wrote, not what."),
             local.notify_preview,
             su(SettingsUi::Local(LocalChange::NotifyPreview(!local.notify_preview))),
         ))
         .push(toggle(
             app,
-            "Enable Notification Sounds",
-            "Desktop notifications play your system's message sound.",
+            tr("Enable Notification Sounds"),
+            tr("Desktop notifications play your system's message sound."),
             local.notify_sound,
             su(SettingsUi::Local(LocalChange::NotifySound(!local.notify_sound))),
         ))
         .push(toggle(
             app,
-            "Enable Unread Message Badge",
-            "The tray icon shows how many mentions are waiting.",
+            tr("Enable Unread Message Badge"),
+            tr("The tray icon shows how many mentions are waiting."),
             local.unread_badge,
             su(SettingsUi::Local(LocalChange::UnreadBadge(!local.unread_badge))),
         ))
         .push(toggle(
             app,
-            "Enable Taskbar Flashing",
-            "Flash the taskbar entry when you get a mention while Ferrocord is in the background.",
+            tr("Enable Taskbar Flashing"),
+            tr("Flash the taskbar entry when you get a mention while Ferrocord is in the background."),
             local.taskbar_flash,
             su(SettingsUi::Local(LocalChange::TaskbarFlash(!local.taskbar_flash))),
         ));
@@ -1044,32 +1057,34 @@ fn notifications(app: &App) -> El<'_> {
     }
     col.push(note(
         app,
-        "Per-server and per-channel levels are in each server's and channel's bell menu.",
+        tr("Per-server and per-channel levels are in each server's and channel's bell menu."),
     ))
     .into()
 }
 
 /// The shortcuts Ferrocord handles (not editable).
-pub const KEYBINDS: [(&str, &str); 6] = [
-    ("Enter", "Send the message"),
-    ("Shift + Enter", "New line in the message"),
-    ("Up", "Edit your last message (empty message box)"),
-    (
-        "Escape",
-        "Close a menu, dialog or these settings; cancel a reply or edit",
-    ),
-    ("Ctrl + V", "Paste text, images or files"),
-    (
-        "Right click",
-        "Context menu of a message, user, channel or server",
-    ),
-];
+fn keybinds_list() -> [(&'static str, &'static str); 6] {
+    [
+        ("Enter", tr("Send the message")),
+        ("Shift + Enter", tr("New line in the message")),
+        ("Up", tr("Edit your last message (empty message box)")),
+        (
+            "Escape",
+            tr("Close a menu, dialog or these settings; cancel a reply or edit"),
+        ),
+        ("Ctrl + V", tr("Paste text, images or files")),
+        (
+            tr("Right click"),
+            tr("Context menu of a message, user, channel or server"),
+        ),
+    ]
+}
 
 fn keybinds(app: &App) -> El<'_> {
     let t = &app.theme;
     let p = t.palette;
     let mut table = column![].spacing(12);
-    for (keys, action) in KEYBINDS {
+    for (keys, action) in keybinds_list() {
         table = table.push(
             row![
                 text(action)
@@ -1089,10 +1104,10 @@ fn keybinds(app: &App) -> El<'_> {
         );
     }
     page_col()
-        .push(title(app, "Keybinds"))
+        .push(title(app, tr("Keybinds")))
         .push(note(
             app,
-            "Shortcuts work while the Ferrocord window is focused. They cannot be changed yet.",
+            tr("Shortcuts work while the Ferrocord window is focused. They cannot be changed yet."),
         ))
         .push(
             container(table)
@@ -1104,6 +1119,7 @@ fn keybinds(app: &App) -> El<'_> {
 }
 
 fn language(app: &App) -> El<'_> {
+    use crate::i18n::LangPref;
     let current = app.settings.synced.get(Synced::Locale);
     let current = current.as_str();
     let options: Vec<(usize, &'static str)> = LOCALES
@@ -1115,14 +1131,28 @@ fn language(app: &App) -> El<'_> {
         .iter()
         .position(|(code, _)| *code == current)
         .unwrap_or(4);
+    // Option names are shown in their own language, never translated.
+    let app_langs = [
+        (LangPref::System, "System"),
+        (LangPref::En, "English"),
+        (LangPref::Es, "Español"),
+    ];
     page_col()
-        .push(title(app, "Language"))
+        .push(title(app, tr("Language")))
+        .push(heading(app, tr("APP LANGUAGE")))
         .push(note(
             app,
-            "Sets your Discord account language (emails, system messages and the official \
-             apps). Ferrocord's own interface is English only.",
+            tr("Language of the Ferrocord window, menus and notifications. System follows your operating system."),
         ))
-        .push(heading(app, "SELECT A LANGUAGE"))
+        .push(radios(app, &app_langs, app.settings.local.language, |p| {
+            su(SettingsUi::Local(LocalChange::Language(p)))
+        }))
+        .push(heading(app, tr("DISCORD ACCOUNT LANGUAGE")))
+        .push(note(
+            app,
+            tr("Sets your Discord account language (emails, system messages and the official apps)."),
+        ))
+        .push(heading(app, tr("SELECT A LANGUAGE")))
         .push(radios(app, &options, selected, |i| {
             let code = LOCALES.get(i).map_or("en-US", |(c, _)| *c);
             su(SettingsUi::Set(Synced::Locale, Value::Str(code.into())))
@@ -1133,32 +1163,36 @@ fn language(app: &App) -> El<'_> {
 fn advanced(app: &App) -> El<'_> {
     let tray_missing = app.cfg.tray && app.win.host == TrayHost::Unavailable;
     let tray_note: Option<&'static str> = if !app.cfg.tray {
-        Some("The system tray is turned off (--no-tray): closing the window quits.")
+        Some(tr(tr(
+            "The system tray is turned off (--no-tray): closing the window quits.",
+        )))
     } else if tray_missing {
-        Some("No system tray was found on this desktop: closing the window quits.")
+        Some(tr(tr(
+            "No system tray was found on this desktop: closing the window quits.",
+        )))
     } else {
         None
     };
     let mut col = page_col()
-        .push(title(app, "Advanced"))
+        .push(title(app, tr("Advanced")))
         .push(synced_toggle(
             app,
             Synced::DeveloperMode,
-            "Developer Mode",
-            "Adds \"Copy ID\" to the context menus of messages, users, channels and servers.",
+            tr("Developer Mode"),
+            tr("Adds \"Copy ID\" to the context menus of messages, users, channels and servers."),
         ))
-        .push(heading(app, "SYSTEM TRAY AND STARTUP"))
+        .push(heading(app, tr("SYSTEM TRAY AND STARTUP")))
         .push(toggle(
             app,
-            "Minimize to Tray",
-            "The close button keeps Ferrocord running in the tray so notifications keep arriving.",
+            tr("Minimize to Tray"),
+            tr("The close button keeps Ferrocord running in the tray so notifications keep arriving."),
             app.prefs.close_to_tray,
             ui(Ui::ToggleCloseToTray),
         ))
         .push(toggle(
             app,
-            "Start Minimized",
-            "Launch without opening a window; click the tray icon to show it.",
+            tr("Start Minimized"),
+            tr("Launch without opening a window; click the tray icon to show it."),
             app.prefs.start_minimized,
             ui(Ui::ToggleStartMinimized),
         ));
@@ -1166,7 +1200,7 @@ fn advanced(app: &App) -> El<'_> {
         col = col.push(toggle(
             app,
             open_at_login(),
-            "Adds an autostart entry that starts minimized to the tray.",
+            tr("Adds an autostart entry that starts minimized to the tray."),
             app.autostart,
             ui(Ui::ToggleAutostart),
         ));
@@ -1178,6 +1212,5 @@ fn advanced(app: &App) -> El<'_> {
 }
 
 fn open_at_login() -> &'static str {
-    static LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LABEL.get_or_init(|| format!("Open {APP_NAME} when I log in"))
+    tr("Open Ferrocord when I log in")
 }
