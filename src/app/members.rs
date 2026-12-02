@@ -12,6 +12,7 @@
 //! channel's view permissions): updates for another list are ignored, and
 //! after a channel switch the first SYNC of the new list replaces the rows.
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -239,14 +240,14 @@ impl MemberListState {
     /// Display name of a group header.
     pub fn group_label(id: &str, guild: Option<&Guild>) -> String {
         match id {
-            "online" => "Online".into(),
-            "offline" => "Offline".into(),
+            "online" => tr("Online").into(),
+            "offline" => tr("Offline").into(),
             other => other
                 .parse::<u64>()
                 .ok()
                 .and_then(|r| guild?.roles.iter().find(|x| x.id.0 == r))
                 .map(|r| r.name.clone())
-                .unwrap_or_else(|| "Members".into()),
+                .unwrap_or_else(|| tr("Members").into()),
         }
     }
 }

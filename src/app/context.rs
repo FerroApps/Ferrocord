@@ -2,6 +2,7 @@
 //! and channels (channel list, DMs), plus the server actions of the rail
 //! menu (mark as read, mute, @everyone suppression, copy ID).
 
+use crate::i18n::{tr, trf};
 use iced::{Point, Task};
 
 use super::{App, Done, Message, Ui, input};
@@ -116,9 +117,9 @@ impl App {
             async move { rest.patch_guild_settings(Some(g), body).await },
             |r| match r {
                 Ok(()) => Message::Done(Done::Ignored),
-                Err(e) => Message::Done(Done::ActionFailed(format!(
-                    "Could not save the server settings: {}",
-                    e.user_message()
+                Err(e) => Message::Done(Done::ActionFailed(trf(
+                    tr("Could not save the server settings: {error}"),
+                    &[("error", &e.user_message())],
                 ))),
             },
         )

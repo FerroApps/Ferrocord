@@ -5,6 +5,7 @@
 //! the user-account API adds and removes fields often, and an unknown or
 //! missing field must never drop an event.
 
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -862,7 +863,7 @@ impl WireMessage {
             guild_id: self.guild_id,
             author: self.author.map(User::from).unwrap_or(User {
                 id: Snowflake(0),
-                username: "Unknown".into(),
+                username: tr("Unknown").into(),
                 global_name: None,
                 avatar: None,
                 bot: false,

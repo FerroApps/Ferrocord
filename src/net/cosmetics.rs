@@ -6,6 +6,7 @@
 //! parsed leniently: a malformed cosmetic must never break a message or a
 //! member list, it is simply dropped.
 
+use crate::i18n::tr;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -632,9 +633,9 @@ impl ActivityKind {
         match self {
             Self::Playing => "Playing",
             Self::Streaming => "Streaming",
-            Self::Listening => "Listening to",
+            Self::Listening => tr("Listening to"),
             Self::Watching => "Watching",
-            Self::Competing => "Competing in",
+            Self::Competing => tr("Competing in"),
             Self::Custom | Self::Other => "",
         }
     }

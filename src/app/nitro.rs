@@ -10,6 +10,7 @@
 //! Everything here is pure (decisions, URLs, scaling and encoding) and
 //! unit-tested; the app runs the scaling in `spawn_blocking`.
 
+use crate::i18n::tr;
 use std::io::Cursor;
 use std::time::Duration;
 
@@ -180,9 +181,9 @@ pub enum ScaleError {
 impl ScaleError {
     pub fn user_message(&self) -> &'static str {
         match self {
-            Self::Unsupported => "That image format could not be read.",
-            Self::TooLarge => "That image is too large to convert.",
-            Self::Encode => "The image could not be converted.",
+            Self::Unsupported => tr("That image format could not be read."),
+            Self::TooLarge => tr("That image is too large to convert."),
+            Self::Encode => tr("The image could not be converted."),
         }
     }
 }

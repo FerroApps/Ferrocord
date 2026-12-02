@@ -1,5 +1,6 @@
 //! Crate-wide error type, `Result` alias and the `Redacted` logging helper.
 
+use crate::i18n::{tr, trf};
 use std::fmt;
 
 /// Every fallible operation in `net`, `store` and `auth` returns this error.
@@ -47,20 +48,26 @@ impl Error {
     /// A short message suitable for the UI. Never contains secrets.
     pub fn user_message(&self) -> String {
         match self {
-            Error::Net(_) => "Could not reach Discord. Check your connection.".into(),
-            Error::Protocol(_) => "Discord sent an unexpected response.".into(),
-            Error::Http { status: 401, .. } => "Your session is no longer valid.".into(),
-            Error::Http { status: 403, .. } => "You do not have permission to do that.".into(),
-            Error::Http { status: 429, .. } => "You are being rate limited.".into(),
-            Error::Http { status, .. } => format!("Request failed (HTTP {status})."),
+            Error::Net(_) => tr("Could not reach Discord. Check your connection.").into(),
+            Error::Protocol(_) => tr("Discord sent an unexpected response.").into(),
+            Error::Http { status: 401, .. } => tr("Your session is no longer valid.").into(),
+            Error::Http { status: 403, .. } => tr("You do not have permission to do that.").into(),
+            Error::Http { status: 429, .. } => tr("You are being rate limited.").into(),
+            Error::Http { status, .. } => trf(
+                tr("Request failed (HTTP {status})."),
+                &[("status", &status)],
+            ),
             Error::Auth(reason) => reason.clone(),
-            Error::Store(_) => "The local cache could not be read.".into(),
-            Error::Keyring(reason) => format!("Secure storage unavailable: {reason}"),
-            Error::Io(_) => "A local file could not be accessed.".into(),
+            Error::Store(_) => tr("The local cache could not be read.").into(),
+            Error::Keyring(reason) => trf(
+                tr("Secure storage unavailable: {reason}"),
+                &[("reason", &reason)],
+            ),
+            Error::Io(_) => tr("A local file could not be accessed.").into(),
             Error::CaptchaRequired(_) => "Discord asked for a captcha before allowing this. \
                 Open it on discord.com (or in the official app) once, then try again here."
                 .into(),
-            Error::Cancelled => "Cancelled.".into(),
+            Error::Cancelled => tr("Cancelled.").into(),
         }
     }
 

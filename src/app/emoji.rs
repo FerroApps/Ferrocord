@@ -1,23 +1,40 @@
 //! Emoji picker data: Unicode emoji by category (from the `emojis` crate)
 //! plus the current server's custom emoji. Pure functions, unit-tested.
 
+use crate::i18n::tr;
 use emojis::Group;
 
 use crate::app::nitro::{Access, Usable};
 use crate::net::model::*;
 
 /// Unicode categories in the order of the official picker.
-pub const CATEGORIES: [(Group, &str); 9] = [
-    (Group::SmileysAndEmotion, "People"),
-    (Group::PeopleAndBody, "Gestures"),
-    (Group::AnimalsAndNature, "Nature"),
-    (Group::FoodAndDrink, "Food"),
-    (Group::Activities, "Activities"),
-    (Group::TravelAndPlaces, "Travel"),
-    (Group::Objects, "Objects"),
-    (Group::Symbols, "Symbols"),
-    (Group::Flags, "Flags"),
+pub const CATEGORIES: [Group; 9] = [
+    Group::SmileysAndEmotion,
+    Group::PeopleAndBody,
+    Group::AnimalsAndNature,
+    Group::FoodAndDrink,
+    Group::Activities,
+    Group::TravelAndPlaces,
+    Group::Objects,
+    Group::Symbols,
+    Group::Flags,
 ];
+
+/// Picker label of category `index` (see [`CATEGORIES`]), in the UI language.
+pub fn category_name(index: usize) -> &'static str {
+    match index {
+        0 => tr("People"),
+        1 => tr("Gestures"),
+        2 => tr("Nature"),
+        3 => tr("Food"),
+        4 => tr("Activities"),
+        5 => tr("Travel"),
+        6 => tr("Objects"),
+        7 => tr("Symbols"),
+        8 => tr("Flags"),
+        _ => "",
+    }
+}
 
 /// Most results shown for a search.
 pub const MAX_RESULTS: usize = 120;
@@ -71,7 +88,7 @@ impl EmojiPicker {
 
 /// Unicode emoji of a category, without skin-tone variants.
 pub fn category(index: usize) -> Vec<&'static emojis::Emoji> {
-    let Some((g, _)) = CATEGORIES.get(index) else {
+    let Some(g) = CATEGORIES.get(index) else {
         return vec![];
     };
     g.emojis()

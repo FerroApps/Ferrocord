@@ -1,5 +1,6 @@
 //! StatusNotifierItem tray (KDE Plasma and other modern panels) via `ksni`.
 
+use crate::i18n::tr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,7 +84,7 @@ impl ksni::Tray for SniTray {
             .into(),
             MenuItem::Separator,
             SubMenu {
-                label: "Status".into(),
+                label: tr("Status").into(),
                 enabled: m.logged_in,
                 submenu: vec![
                     RadioGroup {
@@ -107,14 +108,14 @@ impl ksni::Tray for SniTray {
             }
             .into(),
             CheckmarkItem {
-                label: "Mute notifications".into(),
+                label: tr("Mute notifications").into(),
                 checked: m.muted,
                 activate: Box::new(|t: &mut Self| t.send(Command::ToggleMute)),
                 ..Default::default()
             }
             .into(),
             CheckmarkItem {
-                label: "Start minimized to tray".into(),
+                label: tr("Start minimized to tray").into(),
                 checked: m.start_minimized,
                 activate: Box::new(|t: &mut Self| t.send(Command::ToggleStartMinimized)),
                 ..Default::default()
@@ -122,7 +123,7 @@ impl ksni::Tray for SniTray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: "Quit Ferrocord".into(),
+                label: tr("Quit Ferrocord").into(),
                 activate: Box::new(|t: &mut Self| t.send(Command::Quit)),
                 ..Default::default()
             }

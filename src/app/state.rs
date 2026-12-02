@@ -1,5 +1,6 @@
 //! Pure state types and reducers. Unit-tested without iced.
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::net::Event;
@@ -236,7 +237,7 @@ impl ChatState {
                 id,
                 User {
                     id,
-                    username: "Unknown User".into(),
+                    username: tr("Unknown User").into(),
                     ..Default::default()
                 },
             );
@@ -973,14 +974,14 @@ impl ChatState {
             let blocks = super::markdown::parse(&m.content);
             let mut text = super::markdown::to_plain(&blocks, &|i| self.resolve_mention(i));
             if text.is_empty() && !m.attachments.is_empty() {
-                text = "Sent an attachment".into();
+                text = tr("Sent an attachment").into();
             }
             if text.chars().count() > 200 {
                 text = text.chars().take(200).collect::<String>() + "…";
             }
             text
         } else {
-            "New message".into()
+            tr("New message").into()
         };
         Notification {
             title,
@@ -1192,7 +1193,11 @@ impl ChatState {
             .map(|list| {
                 list.iter()
                     .filter(|t| t.until_ms > now_ms)
-                    .map(|t| self.user_name(t.user_id).unwrap_or("Someone").to_owned())
+                    .map(|t| {
+                        self.user_name(t.user_id)
+                            .unwrap_or(tr("Someone"))
+                            .to_owned()
+                    })
                     .collect()
             })
             .unwrap_or_default()
