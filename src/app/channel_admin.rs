@@ -10,6 +10,7 @@ use super::guild_admin::admin_error_text;
 use super::permissions::MANAGE_CHANNELS;
 use super::state::ChatState;
 use super::{App, Done, Message, View};
+use crate::i18n::{tr, trf};
 use crate::net::Event;
 use crate::net::model::*;
 use crate::net::rest::guild::{ChannelEdit, NewChannel, NewKind};
@@ -91,7 +92,7 @@ pub fn parent_choices(chat: &ChatState, g: GuildId) -> Vec<ParentChoice> {
     cats.sort_by_key(|c| (c.position, c.id));
     std::iter::once(ParentChoice {
         id: None,
-        name: "No Category".into(),
+        name: tr("No Category").into(),
     })
     .chain(cats.into_iter().map(|c| ParentChoice {
         id: Some(c.id),
@@ -472,7 +473,10 @@ impl App {
         };
         if !f.can_submit() {
             if !valid_name(&f.name) {
-                f.error = Some(format!("The name must be 1 to {NAME_MAX} characters long."));
+                f.error = Some(trf(
+                    tr("The name must be 1 to {NAME_MAX} characters long."),
+                    &[("NAME_MAX", &NAME_MAX)],
+                ));
             }
             return Task::none();
         }
@@ -666,7 +670,7 @@ impl App {
             ChannelDone::Reordered { previous, result } => {
                 if let Err(e) = result {
                     let _ = self.apply_positions(&previous);
-                    self.toast = Some(format!("Could not move the channel: {e}"));
+                    self.toast = Some(trf(tr("Could not move the channel: {e}"), &[("e", &e)]));
                 }
                 Task::none()
             }

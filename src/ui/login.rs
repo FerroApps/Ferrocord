@@ -61,9 +61,9 @@ pub fn view(app: &App) -> El<'_> {
         left = left.push(text(e).size(12).color(p.danger));
     }
     left = left.push(
-        text(tr(tr(
+        text(tr(
             "Your token is stored only in the system keyring (Secret Service).",
-        )))
+        ))
         .size(12)
         .color(p.text_muted),
     );
@@ -289,9 +289,9 @@ fn web_login(app: &App) -> El<'_> {
                 "Discord asked for a captcha. Log in there (scan the code again or use your \
                  email and password) and solve the captcha; Ferrocord continues on its own."
             } else {
-                tr(tr(
+                tr(
                     "Log in there; Ferrocord takes over the session and closes the window on its own.",
-                ))
+                )
             };
             container(
                 column![

@@ -1,6 +1,6 @@
 //! Pure state types and reducers. Unit-tested without iced.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::net::Event;
@@ -1092,9 +1092,14 @@ impl ChatState {
                     .and_then(|g| self.guild(g))
                     .map(|g| g.name.as_str())
                     .unwrap_or("");
-                format!(
-                    "{author} (#{}, {guild})",
-                    c.name.as_deref().unwrap_or("channel")
+                let channel = c.name.as_deref().unwrap_or(tr("channel"));
+                trf(
+                    tr("{author} (#{channel}, {guild})"),
+                    &[
+                        ("author", &author as &dyn std::fmt::Display),
+                        ("channel", &channel as &dyn std::fmt::Display),
+                        ("guild", &guild as &dyn std::fmt::Display),
+                    ],
                 )
             }
             None => author.clone(),
@@ -1126,14 +1131,14 @@ impl ChatState {
         match i {
             Inline::UserMention(id) => Some(format!(
                 "@{}",
-                self.user_name(*id).unwrap_or("unknown-user")
+                self.user_name(*id).unwrap_or(tr("unknown-user"))
             )),
             Inline::ChannelMention(id) => Some(format!(
                 "#{}",
                 self.channels
                     .get(id)
                     .and_then(|c| c.name.as_deref())
-                    .unwrap_or("unknown-channel")
+                    .unwrap_or(tr("unknown-channel"))
             )),
             Inline::RoleMention(id) => Some(format!(
                 "@{}",
@@ -1142,7 +1147,7 @@ impl ChatState {
                     .flat_map(|g| g.roles.iter())
                     .find(|r| r.id == *id)
                     .map(|r| r.name.as_str())
-                    .unwrap_or("unknown-role")
+                    .unwrap_or(tr("unknown-role"))
             )),
             _ => None,
         }

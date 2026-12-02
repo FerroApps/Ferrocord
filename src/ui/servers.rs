@@ -237,7 +237,7 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
             column![
                 icon(Icon::Upload, 26.0, p.text_secondary),
                 text(if picked.is_some() {
-                    "CHANGE"
+                    tr("CHANGE")
                 } else {
                     tr("UPLOAD")
                 })
@@ -366,14 +366,14 @@ fn counts<'a>(app: &App, online: Option<u32>, members: Option<u32>) -> El<'a> {
     let mut r = row![].spacing(6).align_y(Alignment::Center);
     if let Some(o) = online {
         r = r.push(dot(p.success)).push(
-            text(format!("{} Online", group(o)))
+            text(trf(tr("{count} Online"), &[("count", &group(o))]))
                 .size(13)
                 .color(p.text_secondary),
         );
     }
     if let Some(m) = members {
         r = r.push(dot(p.text_muted)).push(
-            text(format!("{} Members", group(m)))
+            text(trf(tr("{count} Members"), &[("count", &group(m))]))
                 .size(13)
                 .color(p.text_secondary),
         );
@@ -425,7 +425,7 @@ fn join<'a>(app: &'a App, f: &'a JoinForm) -> El<'a> {
                     counts(app, pv.online, pv.members),
                     match &pv.inviter {
                         Some(n) => El::from(
-                            text(format!("{n} invited you"))
+                            text(trf(tr("{n} invited you"), &[("n", &n)]))
                                 .size(12)
                                 .color(p.text_muted),
                         ),
@@ -471,9 +471,9 @@ fn join<'a>(app: &'a App, f: &'a JoinForm) -> El<'a> {
             ]
             .align_y(Alignment::Start),
             column![label(app, tr("Invite link or code")), input].spacing(8),
-            text(tr(tr(
+            text(tr(
                 "Invites look like hTKzmak, discord.gg/hTKzmak or https://discord.gg/hTKzmak"
-            )))
+            ))
             .size(12)
             .color(p.text_muted),
             preview,
@@ -616,9 +616,9 @@ pub fn discover(app: &App) -> Option<El<'_>> {
                 .size(30)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text),
-            text(tr(tr(
+            text(tr(
                 "From gaming, to music, to learning, there is a place for you."
-            )))
+            ))
             .size(16)
             .color(p.text_secondary),
             container(search).max_width(480),

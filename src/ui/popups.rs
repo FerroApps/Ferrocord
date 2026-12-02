@@ -443,16 +443,16 @@ fn sticker_picker<'a>(app: &'a App, sp: &'a crate::app::stickers::StickerPicker)
         Some(s) => {
             let (why, send): (&str, El<'a>) = if s.format == StickerFormat::Lottie {
                 (
-                    tr(tr(
+                    tr(
                         "Stickers from other servers need Nitro, and animated vector (Lottie) stickers cannot be sent as an image.",
-                    )),
+                    ),
                     Space::new().into(),
                 )
             } else {
                 (
-                    tr(tr(
+                    tr(
                         "Stickers from other servers need Nitro here. You can send it as an image instead.",
-                    )),
+                    ),
                     button(text(tr("Send as image")).size(14).font(INTER_MEDIUM))
                         .padding(Padding::from([6, 12]))
                         .on_press(ui(Ui::SendLockedAsImage))
@@ -842,7 +842,7 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
         tr("Search results").to_owned()
     } else {
         match pk.section {
-            Section::Recent => "Recently Used".to_owned(),
+            Section::Recent => tr("Recently Used").to_owned(),
             Section::Server(id) => app
                 .chat
                 .guild(id)
@@ -1013,7 +1013,7 @@ fn delete_dialog(app: &App, c: ChannelId, m: MessageId) -> El<'_> {
                 .size(14)
                 .color(p.text_secondary),
             preview,
-            text("PROTIP: You can hold down shift when clicking delete message to bypass this confirmation entirely.")
+            text(tr("PROTIP: You can hold down shift when clicking delete message to bypass this confirmation entirely."))
                 .size(12)
                 .color(p.text_muted),
             row![

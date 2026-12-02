@@ -787,10 +787,10 @@ fn edit_box<'a>(app: &'a App, e: &'a crate::app::actions::Editing) -> El<'a> {
     column![
         input,
         row![
-            text("escape to ").size(12).color(p.text_muted),
-            link("cancel", Ui::CancelEdit),
-            text(" \u{2022} enter to ").size(12).color(p.text_muted),
-            link("save", Ui::SubmitEdit),
+            text(tr("escape to ")).size(12).color(p.text_muted),
+            link(tr("cancel"), Ui::CancelEdit),
+            text(tr(" • enter to ")).size(12).color(p.text_muted),
+            link(tr("save"), Ui::SubmitEdit),
         ]
     ]
     .spacing(4)
@@ -1160,7 +1160,7 @@ fn reply_bar<'a>(app: &'a App, c: &Channel) -> Option<El<'a>> {
     .spacing(0);
     if !mine {
         // "@ ON" / "@ OFF": whether the reply pings the author.
-        let label = if r.mention { "ON" } else { tr("OFF") };
+        let label = if r.mention { tr("ON") } else { tr("OFF") };
         let toggle = button(
             row![
                 text("@").size(14).font(INTER_BOLD).color(if r.mention {

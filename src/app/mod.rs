@@ -2346,7 +2346,7 @@ impl App {
                 self.qr = Some(QrState::CaptchaRequired);
                 self.open_web_login(WebLoginReason::Captcha);
             }
-            RaEvent::Expired => self.qr = Some(QrState::Failed("The QR code expired.".into())),
+            RaEvent::Expired => self.qr = Some(QrState::Failed(tr("The QR code expired.").into())),
             RaEvent::Error(e) => self.qr = Some(QrState::Failed(e)),
         }
         Task::none()

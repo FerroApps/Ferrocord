@@ -1164,13 +1164,13 @@ fn language(app: &App) -> El<'_> {
 fn advanced(app: &App) -> El<'_> {
     let tray_missing = app.cfg.tray && app.win.host == TrayHost::Unavailable;
     let tray_note: Option<&'static str> = if !app.cfg.tray {
-        Some(tr(tr(
+        Some(tr(
             "The system tray is turned off (--no-tray): closing the window quits.",
-        )))
+        ))
     } else if tray_missing {
-        Some(tr(tr(
+        Some(tr(
             "No system tray was found on this desktop: closing the window quits.",
-        )))
+        ))
     } else {
         None
     };

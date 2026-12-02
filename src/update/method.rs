@@ -126,19 +126,19 @@ impl InstallMethod {
     /// One sentence on what "Update" does with this method.
     pub fn explanation(&self) -> &'static str {
         match self {
-            Self::Script(_) | Self::WindowsZip { .. } => tr(tr(
+            Self::Script(_) | Self::WindowsZip { .. } => tr(
                 "Ferrocord downloads the release, checks its SHA-256 checksum and replaces itself.",
-            )),
+            ),
             Self::Cargo => tr("Installed with cargo: update it with the cargo command below."),
-            Self::Manual(ManualReason::Sandbox(_)) => tr(tr(
+            Self::Manual(ManualReason::Sandbox(_)) => tr(
                 "This package updates through its own store or image; the release page has the details.",
-            )),
-            Self::Manual(ManualReason::ReadOnly) => tr(tr(
+            ),
+            Self::Manual(ManualReason::ReadOnly) => tr(
                 "Ferrocord cannot write to its folder: download the new version from the release page.",
-            )),
-            Self::Manual(_) => tr(tr(
+            ),
+            Self::Manual(_) => tr(
                 "Ferrocord was not installed by its install script: download the new version from the release page.",
-            )),
+            ),
         }
     }
 }

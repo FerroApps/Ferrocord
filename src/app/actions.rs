@@ -637,9 +637,9 @@ impl App {
             },
             |r| match r {
                 Ok(()) => Message::Done(Done::Ignored),
-                Err(e) => Message::Done(Done::ActionFailed(format!(
-                    "Could not delete the message: {}",
-                    e.user_message()
+                Err(e) => Message::Done(Done::ActionFailed(trf(
+                    tr("Could not delete the message: {error}"),
+                    &[("error", &e.user_message())],
                 ))),
             },
         )
@@ -787,7 +787,7 @@ impl App {
                     .await
                     .map_err(|e| e.user_message())?;
                 crate::net::frecency::favorite_gifs(&raw)
-                    .map_err(|_| "unreadable settings".to_owned())
+                    .map_err(|_| tr("unreadable settings").to_owned())
             },
             move |result| {
                 Message::Done(Done::GifFavorites {
@@ -914,9 +914,9 @@ impl App {
             async move { rest.send_sticker(c, id, &nonce, reply).await },
             |r| match r {
                 Ok(m) => Message::Net(crate::net::Event::MessageCreate(Box::new(m))),
-                Err(e) => Message::Done(Done::ActionFailed(format!(
-                    "Could not send the sticker: {}",
-                    e.user_message()
+                Err(e) => Message::Done(Done::ActionFailed(trf(
+                    tr("Could not send the sticker: {error}"),
+                    &[("error", &e.user_message())],
                 ))),
             },
         )
