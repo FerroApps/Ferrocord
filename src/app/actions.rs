@@ -778,7 +778,7 @@ impl App {
 
     /// Loads the saved GIFs (`GET /users/@me/settings-proto/2`) once per
     /// session, when the picker first opens; saves keep the list current.
-    fn load_gif_favorites(&mut self) -> Task<Message> {
+    pub(super) fn load_gif_favorites(&mut self) -> Task<Message> {
         if self.gif_favorites.list.is_some() || self.cfg.mock {
             return Task::none();
         }
@@ -865,11 +865,10 @@ impl App {
                         for src in sources {
                             match super::gif_anim::picker_bytes(&rest, disk.as_ref(), &src).await {
                                 Ok(bytes) => {
-                                    let still = tokio::task::spawn_blocking(move || {
+                                    let still = super::gif_anim::off_thread(move || {
                                         super::gifs::thumbnail(&bytes)
                                     })
                                     .await
-                                    .ok()
                                     .flatten();
                                     if still.is_some() {
                                         return (g.url, still);

@@ -60,6 +60,50 @@ async fn read_capped_to(mut resp: reqwest::Response, what: &str, max: usize) -> 
     Ok(out)
 }
 
+/// Times a rate-limited GIF picker download is retried.
+pub const PICKER_RETRIES: u32 = 2;
+
+/// How long to wait after a GIF host answered 429: its `Retry-After` in
+/// seconds (an HTTP date or garbage counts as absent), at least 1 s and at
+/// most 30 s, 2 s when absent.
+pub fn picker_retry_after(header: Option<&str>) -> Duration {
+    let secs = header
+        .and_then(|h| h.trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite())
+        .unwrap_or(2.0)
+        .clamp(1.0, 30.0);
+    Duration::from_secs_f64(secs)
+}
+
+/// One pause shared by every GIF picker download: after a 429 nobody asks
+/// the host again before it is over (four parallel downloads would
+/// otherwise each run into the limit).
+mod picker_pause {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    static UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+    pub fn pause_for(d: Duration) {
+        let until = Instant::now() + d;
+        if let Ok(mut g) = UNTIL.lock() {
+            *g = Some(g.map_or(until, |u| u.max(until)));
+        }
+    }
+
+    /// Sleeps (asynchronously: dropped with the task on quit) until the
+    /// pause is over.
+    pub async fn wait() {
+        let until = UNTIL.lock().ok().and_then(|g| *g);
+        if let Some(u) = until {
+            let left = u.saturating_duration_since(Instant::now());
+            if !left.is_zero() {
+                tokio::time::sleep(left).await;
+            }
+        }
+    }
+}
+
 /// One entry of `GET /gifs/trending-gifs` / `GET /gifs/search`:
 /// `{id, title, url, src, gif_src, width, height, preview}`. `src` is the
 /// file in the requested `media_format` (MP4), `gif_src` the GIF and
@@ -703,17 +747,55 @@ impl RestClient {
     /// `media.tenor.com`, `media1.tenor.com`, `c.tenor.com`), so any HTTPS
     /// host is allowed here, but only through the plain media client: no
     /// token, no Discord headers or cookies, and the usual size cap.
+    ///
+    /// A 429 pauses every picker download for the `Retry-After` the host
+    /// asked for (bounded by [`picker_retry_after`]) and is retried up to
+    /// [`PICKER_RETRIES`] times, instead of failing the tile.
     pub async fn fetch_picker_media(&self, url: &str) -> Result<Vec<u8>> {
-        if self.is_allowed_media_url(url) {
-            return self.fetch_bytes(url).await;
+        let client = if self.is_allowed_media_url(url) {
+            self.media_client(url)
+        } else {
+            let ok =
+                url::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some());
+            if !ok {
+                return Err(Error::Protocol("media host not allowed".into()));
+            }
+            &self.media_http
+        };
+        let mut attempt = 0;
+        loop {
+            picker_pause::wait().await;
+            let resp = client.get(url).send().await?;
+            if resp.status() == StatusCode::TOO_MANY_REQUESTS && attempt < PICKER_RETRIES {
+                let header = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok());
+                let wait = picker_retry_after(header);
+                tracing::warn!(wait_ms = wait.as_millis() as u64, "GIF host rate limited");
+                picker_pause::pause_for(wait);
+                attempt += 1;
+                continue;
+            }
+            return read_capped(resp, "gif download failed").await;
         }
-        let ok =
-            url::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some());
-        if !ok {
-            return Err(Error::Protocol("media host not allowed".into()));
+    }
+
+    /// The client for an allowed media URL: Discord's own hosts get the
+    /// API client (same connection pool), third parties the plain one.
+    fn media_client(&self, url: &str) -> &reqwest::Client {
+        let host_is_discord = url::Url::parse(url)
+            .ok()
+            .and_then(|u| {
+                u.host_str()
+                    .map(|h| h.ends_with("discordapp.com") || h.ends_with("discordapp.net"))
+            })
+            .unwrap_or(false);
+        if host_is_discord || url.starts_with(self.cdn.as_ref()) {
+            &self.http
+        } else {
+            &self.media_http
         }
-        let resp = self.media_http.get(url).send().await?;
-        read_capped(resp, "gif download failed").await
     }
 
     /// Downloads a CDN asset (avatar, icon, attachment preview), refusing
@@ -728,20 +810,8 @@ impl RestClient {
         if !self.is_allowed_media_url(url) {
             return Err(Error::Protocol("media host not allowed".into()));
         }
-        let host_is_discord = url::Url::parse(url)
-            .ok()
-            .and_then(|u| {
-                u.host_str()
-                    .map(|h| h.ends_with("discordapp.com") || h.ends_with("discordapp.net"))
-            })
-            .unwrap_or(false);
         // Third-party hosts (Tenor, Spotify art) get the plain client.
-        let client = if host_is_discord || url.starts_with(self.cdn.as_ref()) {
-            &self.http
-        } else {
-            &self.media_http
-        };
-        let resp = client.get(url).send().await?;
+        let resp = self.media_client(url).get(url).send().await?;
         read_capped_to(resp, "asset download failed", max).await
     }
 

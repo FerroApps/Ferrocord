@@ -778,6 +778,57 @@ async fn picker_media_needs_https() {
 }
 
 #[tokio::test]
+async fn rate_limited_picker_downloads_wait_and_retry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h = hits.clone();
+    let server = http(Arc::new(move |_req, _| {
+        if h.fetch_add(1, Ordering::SeqCst) == 0 {
+            Response {
+                status: 429,
+                headers: vec![("Retry-After".into(), "1".into())],
+                body: String::new(),
+            }
+        } else {
+            Response {
+                status: 200,
+                headers: vec![],
+                body: "gif".into(),
+            }
+        }
+    }))
+    .await;
+    // The mock server is the configured CDN, so it is allowed.
+    let rest = RestClient::new("http://unused", &server.base(), None).unwrap();
+    let t0 = Instant::now();
+    let bytes = rest
+        .fetch_picker_media(&format!("{}/a.gif", server.base()))
+        .await
+        .unwrap();
+    assert_eq!(bytes, b"gif");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert!(
+        t0.elapsed() >= Duration::from_millis(900),
+        "{:?}",
+        t0.elapsed()
+    );
+}
+
+#[test]
+fn picker_retry_after_is_bounded() {
+    use ferrocord::net::rest::picker_retry_after;
+    assert_eq!(picker_retry_after(Some("3")), Duration::from_secs(3));
+    assert_eq!(picker_retry_after(Some(" 0.2 ")), Duration::from_secs(1));
+    assert_eq!(picker_retry_after(Some("3600")), Duration::from_secs(30));
+    assert_eq!(
+        picker_retry_after(Some("Wed, 21 Oct 2015 07:28:00 GMT")),
+        Duration::from_secs(2)
+    );
+    assert_eq!(picker_retry_after(Some("NaN")), Duration::from_secs(2));
+    assert_eq!(picker_retry_after(None), Duration::from_secs(2));
+}
+
+#[tokio::test]
 async fn reactors_are_fetched_with_type_and_paging() {
     let server = http(Arc::new(|req, _| {
         if req.path.starts_with("/channels/10/messages/20/reactions/") {

@@ -5,6 +5,7 @@
 
 pub mod clip;
 pub mod disk_cache;
+pub mod gif_tile;
 pub mod gifv;
 pub mod scratch;
 pub mod thumbhash;

@@ -399,6 +399,8 @@ pub enum Done {
     },
     /// The saved GIFs were prefetched into the disk cache (files fetched).
     GifPrefetched(usize),
+    /// Time for the background warm-up of the saved GIFs after login.
+    GifWarmup,
     /// A GIF picker still, decoded and downscaled (`None`: every source
     /// failed).
     GifThumb {

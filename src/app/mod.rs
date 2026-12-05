@@ -1931,6 +1931,9 @@ impl App {
             tasks.push(self.request_images());
             tasks.push(self.sync_members());
             tasks.push(self.load_user_settings());
+            if !self.cfg.mock && !self.gif_prefetched {
+                tasks.push(actions::delayed(Done::GifWarmup, gif_anim::WARMUP_DELAY_MS));
+            }
         }
         // Link previews arrive in a MESSAGE_UPDATE a few seconds after the
         // message itself (Discord unfurls the URL), so their thumbnails are
@@ -2260,6 +2263,7 @@ impl App {
                 ])
             }
             Done::GifAnim { key, anim } => self.on_gif_anim(key, anim),
+            Done::GifWarmup => self.warm_gif_favorites(),
             Done::GifPrefetched(n) => {
                 tracing::debug!(files = n, "saved GIFs prefetched");
                 Task::none()
@@ -2280,7 +2284,12 @@ impl App {
                 result,
                 rollback,
             } => {
-                if let Some(e) = self.gif_favorites.finish(generation, result, rollback) {
+                // A failed save always says so; a failed load only while
+                // the picker is open (not for the background warm-up).
+                let tell = rollback.is_some() || self.gif_picker.is_some();
+                if let Some(e) = self.gif_favorites.finish(generation, result, rollback)
+                    && tell
+                {
                     self.toast = Some(trf(
                         tr("Could not save your favorite GIFs: {e}"),
                         &[("e", &e)],
