@@ -72,7 +72,7 @@ pub enum Ui {
     ConfirmLink(String),
     CancelLink,
     /// Shows an image or GIF full-window.
-    OpenLightbox(super::lightbox::Lightbox),
+    OpenLightbox(Box<super::lightbox::Lightbox>),
     CloseLightbox,
     /// The "X" on a message's embeds: sets `SUPPRESS_EMBEDS` on the message.
     SuppressEmbeds(MessageId),
@@ -210,6 +210,8 @@ pub enum Ui {
     InboxGuildOnly(bool),
     /// Server administration (dropdown, Server Settings).
     Admin(super::guild_admin::AdminUi),
+    /// Image menu / viewer actions (copy, save, link).
+    Media(super::media_menu::MediaUi),
     /// Channel administration (create, edit, delete, move).
     Channel(super::channel_admin::ChannelUi),
     /// Roles page and member moderation.
@@ -443,6 +445,7 @@ pub enum Done {
     },
     Created(Result<(GuildId, String), String>),
     Admin(super::guild_admin::AdminDone),
+    Media(super::media_menu::MediaDone),
     Channel(super::channel_admin::ChannelDone),
     Roles(super::role_admin::RoleDone),
     /// Server icon chosen: `(path, data URI)` or the reason it was refused;

@@ -161,6 +161,7 @@ impl App {
         self.panels.open = None;
         self.rail.menu = None;
         self.ctx_menu = None;
+        self.image_menu = None;
     }
 
     // -- popovers ------------------------------------------------------------------

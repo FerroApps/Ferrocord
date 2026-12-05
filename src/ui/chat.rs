@@ -20,6 +20,7 @@ use crate::app::actions::{composer_id, edit_id, search_id};
 use crate::app::composer;
 use crate::app::emoji::{self, PickerTarget};
 use crate::app::lightbox::{Lightbox, proxy_resized};
+use crate::app::media_menu::ImageRef;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
 use crate::app::{App, Message, Ui, View, emoji_url, jump, now_ms, preview_key};
@@ -1006,7 +1007,7 @@ fn attachment<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
             full,
             width: nw,
             height: nh,
-            url: Some(a.url.clone()),
+            image: Some(ImageRef::attachment(a, &key)),
         };
         return image_box(app, &key, a.width, a.height, zoom);
     }

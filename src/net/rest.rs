@@ -35,22 +35,24 @@ pub const MAX_MEDIA_PIXELS: u64 = 4096 * 4096;
 /// Reads image dimensions from the header and rejects decompression bombs.
 /// Reads a media response body, refusing errors and bodies larger than
 /// [`MAX_MEDIA_BYTES`].
-async fn read_capped(mut resp: reqwest::Response, what: &str) -> Result<Vec<u8>> {
+async fn read_capped(resp: reqwest::Response, what: &str) -> Result<Vec<u8>> {
+    read_capped_to(resp, what, MAX_MEDIA_BYTES).await
+}
+
+/// [`read_capped`] with a cap of `max` bytes.
+async fn read_capped_to(mut resp: reqwest::Response, what: &str, max: usize) -> Result<Vec<u8>> {
     if !resp.status().is_success() {
         return Err(Error::Http {
             status: resp.status().as_u16(),
             message: what.into(),
         });
     }
-    if resp
-        .content_length()
-        .is_some_and(|l| l > MAX_MEDIA_BYTES as u64)
-    {
+    if resp.content_length().is_some_and(|l| l > max as u64) {
         return Err(Error::Protocol("media too large".into()));
     }
     let mut out = Vec::new();
     while let Some(chunk) = resp.chunk().await? {
-        if out.len() + chunk.len() > MAX_MEDIA_BYTES {
+        if out.len() + chunk.len() > max {
             return Err(Error::Protocol("media too large".into()));
         }
         out.extend_from_slice(&chunk);
@@ -717,6 +719,12 @@ impl RestClient {
     /// Downloads a CDN asset (avatar, icon, attachment preview), refusing
     /// non-Discord hosts and anything larger than [`MAX_MEDIA_BYTES`].
     pub async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>> {
+        self.fetch_bytes_capped(url, MAX_MEDIA_BYTES).await
+    }
+
+    /// [`Self::fetch_bytes`] with a cap of `max` bytes (originals for
+    /// "Copy Image").
+    pub async fn fetch_bytes_capped(&self, url: &str, max: usize) -> Result<Vec<u8>> {
         if !self.is_allowed_media_url(url) {
             return Err(Error::Protocol("media host not allowed".into()));
         }
@@ -734,7 +742,7 @@ impl RestClient {
             &self.media_http
         };
         let resp = client.get(url).send().await?;
-        read_capped(resp, "asset download failed").await
+        read_capped_to(resp, "asset download failed", max).await
     }
 
     /// Streams a CDN file into `file` (a video, too big to hold in memory),

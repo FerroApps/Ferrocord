@@ -13,6 +13,7 @@ use crate::app::embeds::{
     MAX_TITLE, MediaBox, Plan, VideoAction, clip, web_url,
 };
 use crate::app::lightbox::Lightbox;
+use crate::app::media_menu::ImageRef;
 use crate::app::{App, Message, Ui, now_ms};
 use crate::media::clip::Clip;
 use crate::net::model::{self as model, Embed};
@@ -103,16 +104,19 @@ fn media<'a>(
     let slot = media_slot(app, m, b, fit, radius, spoiler);
     let loaded = |k: &str| app.media_anim(k).is_some() || app.image(k).is_some();
     match b.key.as_deref() {
-        Some(key) if !spoiler && loaded(key) => super::lightbox::zoomable(
-            slot,
-            Lightbox {
-                key: key.to_owned(),
-                full: None,
-                width: b.w,
-                height: b.h,
-                url: None,
-            },
-        ),
+        Some(key) if !spoiler && loaded(key) => {
+            // A gifv's key is its MP4: copying falls back to the frame shown.
+            super::lightbox::zoomable(
+                slot,
+                Lightbox {
+                    key: key.to_owned(),
+                    full: None,
+                    width: b.w,
+                    height: b.h,
+                    image: Some(ImageRef::embed(key, b.link.as_deref(), key)),
+                },
+            )
+        }
         _ => slot,
     }
 }
@@ -269,6 +273,7 @@ fn bare_box(bm: &model::EmbedMedia) -> MediaBox {
     let (w, h) = super::fit_size(bm.width.unwrap_or(400), bm.height.unwrap_or(300), 400, 300);
     MediaBox {
         key: Some(bm.download_url().to_owned()),
+        link: Some(bm.url.clone()),
         w,
         h,
     }
@@ -282,8 +287,13 @@ fn grid_view<'a>(app: &'a App, m: &model::Message, plan: &Plan, spoiler: bool) -
     for col in cols {
         let mut c = column![].spacing(embeds::GRID_GAP as f32);
         for (w, h) in col {
-            let key = it.next().and_then(|b| b.key.clone());
-            let cell = MediaBox { key, w, h };
+            let b = it.next();
+            let cell = MediaBox {
+                key: b.and_then(|b| b.key.clone()),
+                link: b.and_then(|b| b.link.clone()),
+                w,
+                h,
+            };
             c = c.push(media(app, m, &cell, ContentFit::Contain, 4.0, spoiler));
         }
         r = r.push(c);

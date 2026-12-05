@@ -5,6 +5,7 @@ pub mod actions;
 pub mod anim;
 mod background;
 pub mod channel_admin;
+pub mod clipboard;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
@@ -25,6 +26,7 @@ pub mod lightbox;
 mod list_flows;
 pub mod markdown;
 pub mod media_anim;
+pub mod media_menu;
 pub mod members;
 pub mod message;
 pub mod nitro;
@@ -208,6 +210,8 @@ pub struct App {
     pub pending_link: Option<String>,
     /// Image shown full-window (a click on a chat image or GIF).
     pub lightbox: Option<lightbox::Lightbox>,
+    /// The right-click menu of an image.
+    pub image_menu: Option<media_menu::ImageMenu>,
     boot_at: Instant,
     first_frame_logged: bool,
     fonts_ready: bool,
@@ -360,6 +364,7 @@ impl App {
             toast_generation: 0,
             pending_link: None,
             lightbox: None,
+            image_menu: None,
             boot_at,
             first_frame_logged: false,
             fonts_ready: false,
@@ -1383,7 +1388,7 @@ impl App {
                 Task::none()
             }
             Ui::OpenLightbox(lb) => {
-                self.lightbox = Some(lb);
+                self.lightbox = Some(*lb);
                 self.request_images()
             }
             Ui::CloseLightbox => {
@@ -1404,6 +1409,7 @@ impl App {
             Ui::Channel(c) => self.update_channel_admin(c),
             Ui::Roles(r) => self.update_roles(r),
             Ui::Friends(f) => self.update_friends(f),
+            Ui::Media(m) => self.update_media(m),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
                 if f && let Some(c) = self.open_channel() {
@@ -2284,6 +2290,7 @@ impl App {
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),
             Done::Admin(d) => self.on_admin_done(d),
+            Done::Media(d) => self.on_media_done(d),
             Done::Channel(d) => self.on_channel_done(d),
             Done::Roles(d) => self.on_roles_done(d),
             Done::IconPicked(r) => self.on_icon_picked(r),

@@ -123,6 +123,7 @@ pub fn view(app: &App) -> El<'_> {
         None => empty(),
     });
     layers.push(lightbox::view(app).unwrap_or_else(empty));
+    layers.push(lightbox::menu(app).unwrap_or_else(empty));
     layers.push(video::fullscreen(app).unwrap_or_else(empty));
     container(stack(layers))
         .width(Length::Fill)
@@ -135,8 +136,8 @@ pub fn view(app: &App) -> El<'_> {
 /// call + add-server dialog + folder dialog + reactions dialog +
 /// conversation switcher + settings + server settings + admin dialog +
 /// channel dialog + role/member dialog + link dialog + image viewer +
-/// full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1;
+/// image menu + full-screen video.
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1 + 1;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {

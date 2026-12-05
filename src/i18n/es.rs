@@ -1665,4 +1665,43 @@ pub static ES: &[(&str, &str)] = &[
         "Could not answer the message request: {e}",
         "No se pudo responder a la solicitud de mensaje: {e}",
     ),
+    ("Copy Image", "Copiar imagen"),
+    ("Save Image", "Guardar imagen"),
+    ("Copy Link", "Copiar enlace"),
+    ("Open Link", "Abrir enlace"),
+    ("Image copied", "Imagen copiada"),
+    (
+        "Could not copy the image: {error}",
+        "No se pudo copiar la imagen: {error}",
+    ),
+    ("Image saved as {name}", "Imagen guardada como {name}"),
+    (
+        "Could not save the image: {error}",
+        "No se pudo guardar la imagen: {error}",
+    ),
+    (
+        "The image could not be copied.",
+        "No se pudo copiar la imagen.",
+    ),
+    (
+        "The clipboard is not available.",
+        "El portapapeles no está disponible.",
+    ),
+    (
+        "The image is not loaded yet.",
+        "La imagen aún no se ha cargado.",
+    ),
+    (
+        "The image could not be downloaded.",
+        "No se pudo descargar la imagen.",
+    ),
+    ("The image could not be read.", "No se pudo leer la imagen."),
+    (
+        "The image is too large to copy.",
+        "La imagen es demasiado grande para copiarla.",
+    ),
+    (
+        "The image could not be saved.",
+        "No se pudo guardar la imagen.",
+    ),
 ];

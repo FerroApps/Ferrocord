@@ -649,7 +649,7 @@ impl App {
         if let Some(task) = self.escape_video() {
             return task;
         }
-        if self.lightbox.take().is_some() {
+        if self.image_menu.take().is_some() || self.lightbox.take().is_some() {
             return Task::none();
         }
         if self.friends.switcher.take().is_some() || self.friends.confirm_remove.take().is_some() {

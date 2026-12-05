@@ -119,6 +119,8 @@ pub fn group_embeds(embeds: &[Embed]) -> Vec<Group<'_>> {
 pub struct MediaBox {
     /// Download URL (`None`: nothing to fetch, only the box).
     pub key: Option<String>,
+    /// The original URL ("Copy Link" / "Open Link" in the image menu).
+    pub link: Option<String>,
     pub w: u32,
     pub h: u32,
 }
@@ -132,6 +134,7 @@ impl MediaBox {
         let (w, h) = fit_size(w, h, max_w, max_h);
         MediaBox {
             key: Some(m.download_url().to_owned()),
+            link: Some(m.url.clone()),
             w,
             h,
         }
@@ -194,6 +197,7 @@ pub fn plan(g: &Group<'_>) -> Plan {
         let (bw, bh) = fit_size(w * 100, h * 100, MAX_MEDIA_W, MAX_MEDIA_H);
         p.large = Some(MediaBox {
             key: poster.map(|m| m.download_url().to_owned()),
+            link: poster.map(|m| m.url.clone()),
             w: bw,
             h: bh,
         });

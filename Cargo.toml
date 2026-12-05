@@ -88,7 +88,7 @@ arboard = { version = "3", default-features = false, features = ["image-data", "
 # Native Wayland drag and drop (`src/wayland_dnd`): the window's raw wl_display / wl_surface
 # (already in the tree via iced/winit, same 0.6).
 raw-window-handle = "0.6"
-image = { version = "0.25", default-features = false, features = ["png", "gif", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # Voice: Discord's mandatory audio/video E2EE (DAVE, MLS via OpenMLS), pure Rust.
 davey = "0.2"
 # Voice transport encryption modes Discord requires (aead_aes256_gcm_rtpsize,
