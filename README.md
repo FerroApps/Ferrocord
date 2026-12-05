@@ -84,6 +84,8 @@ run `cargo build --release`.
   cannot use in the current channel are locked, and picking one offers
   "Send as image" (a small scaled copy uploaded as a normal attachment;
   animated ones stay animated) instead of the Nitro upsell.
+- Attach files with the paperclip, by pasting or by dragging them onto the
+  window (X11, native Wayland, Windows, macOS).
 - Send messages, typing indicators, unread and mention state (synced with
   read states / `MESSAGE_ACK`), desktop notifications for mentions and DMs.
 - Local SQLite cache so the window opens instantly with your last state.
