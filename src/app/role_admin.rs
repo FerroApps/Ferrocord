@@ -621,9 +621,15 @@ impl App {
             roles.push(role);
         }
         let ctx = self.ctx();
-        let _ = self
-            .chat
-            .apply_event(&Event::MemberRoles(vec![(g, u, roles)]), &ctx);
+        let _ = self.chat.apply_event(
+            &Event::MemberRoles(vec![MemberInfo {
+                guild: g,
+                user: u,
+                roles,
+                nick: self.chat.nick(Some(g), u).map(str::to_owned),
+            }]),
+            &ctx,
+        );
     }
 
     fn moderate(&mut self, remove_timeout: bool) -> Task<Message> {
@@ -779,7 +785,7 @@ impl App {
                 }
             }
             RoleDone::Moderated {
-                guild: _,
+                guild,
                 user,
                 result,
             } => match result {
@@ -787,9 +793,8 @@ impl App {
                     self.member_dialog = None;
                     let name = self
                         .chat
-                        .users
-                        .get(&user)
-                        .map(|u| u.display_name().to_owned())
+                        .name_in(Some(guild), user)
+                        .map(str::to_owned)
                         .unwrap_or_else(|| tr("The member").into());
                     self.toast = Some(trf(&done, &[("name", &name)]));
                 }

@@ -365,7 +365,11 @@ pub fn message_info(m: &Message, me: Option<crate::net::model::UserId>) -> abi::
         channel_id: m.channel_id.0,
         guild_id: m.guild_id.map(|g| g.0),
         author_id: m.author.id.0,
-        author_name: m.author.display_name().to_owned(),
+        author_name: m
+            .author_nick
+            .clone()
+            .filter(|_| m.guild_id.is_some())
+            .unwrap_or_else(|| m.author.display_name().to_owned()),
         content: m.content.clone(),
         timestamp_ms: m.timestamp_ms(),
         mine: Some(m.author.id) == me,

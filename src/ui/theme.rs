@@ -1005,14 +1005,23 @@ pub fn video_play_button(p: Palette) -> impl Fn(&Theme, button::Status) -> butto
 }
 
 /// A button that is invisible until hovered: the click target over a picture.
+/// Rounded like the poster under it: a square hover layer showed as a
+/// dark rectangle around the rounded corners.
 pub fn video_surface() -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {
         background: matches!(status, button::Status::Hovered)
             .then_some(Background::Color(rgba(0x000000, 0.12))),
         text_color: video_fg(),
+        border: Border {
+            radius: VIDEO_RADIUS.into(),
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
+
+/// Corner radius of inline video posters and their overlays.
+pub const VIDEO_RADIUS: f32 = 8.0;
 
 /// Small icon buttons of the control bar.
 pub fn video_control(_p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {

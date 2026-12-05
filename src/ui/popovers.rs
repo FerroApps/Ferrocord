@@ -231,7 +231,18 @@ fn empty_state<'a>(app: &App, i: Icon, head: &str, sub: &str) -> El<'a> {
 fn message_card<'a>(app: &'a App, m: &'a Msg, place: String, actions: Vec<El<'a>>) -> El<'a> {
     let p = app.theme.palette;
     let now = now_ms();
-    let snippet = truncate_chars(&super::plain_text(app, &m.content).replace('\n', " "), 220);
+    let snippet = truncate_chars(
+        &super::plain_text(
+            app,
+            app.chat
+                .channels
+                .get(&m.channel_id)
+                .and_then(|c| c.guild_id),
+            &m.content,
+        )
+        .replace('\n', " "),
+        220,
+    );
     let snippet = if snippet.is_empty() && !m.attachments.is_empty() {
         tr("Sent an attachment").to_owned()
     } else {
@@ -239,7 +250,14 @@ fn message_card<'a>(app: &'a App, m: &'a Msg, place: String, actions: Vec<El<'a>
     };
     let head = row![
         emoji_text(
-            m.author.display_name(),
+            app.chat.author_name(
+                m.guild_id.or_else(|| app
+                    .chat
+                    .channels
+                    .get(&m.channel_id)
+                    .and_then(|c| c.guild_id)),
+                m
+            ),
             15.0,
             p.header_text,
             INTER_MEDIUM,

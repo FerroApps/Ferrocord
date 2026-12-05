@@ -103,11 +103,12 @@ fn tooltip_line(app: &App, key: &ReactionKey, emoji: &Emoji, count: u32) -> Stri
     let label = emoji_label(emoji);
     match app.reactions.cache.get(key) {
         Some(e) if !e.users.is_empty() => {
+            let guild = app.chat.channels.get(&key.channel).and_then(|c| c.guild_id);
             let names: Vec<&str> = e
                 .users
                 .iter()
                 .take(TOOLTIP_NAMES)
-                .map(model::User::display_name)
+                .map(|u| app.chat.display_name(guild, u))
                 .collect();
             tooltip_text(&names, count, &label)
         }
@@ -122,6 +123,7 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
     let d = app.reactions.dialog.as_ref()?;
     let p = app.theme.palette;
     let m = app.chat.message(d.channel, d.message)?;
+    let guild = app.chat.channels.get(&d.channel).and_then(|c| c.guild_id);
     let mut tabs = column![].spacing(2).padding(8);
     for (emoji, burst, count) in reactions::tabs(&m.reactions) {
         let selected = emoji == d.emoji && burst == d.burst;
@@ -154,7 +156,7 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
             people = people.push(
                 row![
                     avatar(app, u, 24.0),
-                    text(u.display_name().to_owned())
+                    text(app.chat.display_name(guild, u).to_owned())
                         .size(15)
                         .font(INTER_MEDIUM)
                         .color(p.header_text)

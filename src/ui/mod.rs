@@ -123,6 +123,7 @@ pub fn view(app: &App) -> El<'_> {
         None => empty(),
     });
     layers.push(lightbox::view(app).unwrap_or_else(empty));
+    layers.push(lightbox::menu(app).unwrap_or_else(empty));
     layers.push(video::fullscreen(app).unwrap_or_else(empty));
     container(stack(layers))
         .width(Length::Fill)
@@ -135,8 +136,8 @@ pub fn view(app: &App) -> El<'_> {
 /// call + add-server dialog + folder dialog + reactions dialog +
 /// conversation switcher + settings + server settings + admin dialog +
 /// channel dialog + role/member dialog + link dialog + image viewer +
-/// full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1;
+/// image menu + full-screen video.
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1 + 1;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {
@@ -175,9 +176,10 @@ pub fn ellipsize(s: &str, max_px: f32, size: f32, semibold: bool) -> String {
     format!("{out}\u{2026}")
 }
 
-/// Message text for one-line previews (popovers, search results): mention
-/// and emoji tokens become readable names.
-pub fn plain_text(app: &App, content: &str) -> String {
+/// Message text for previews (popovers, search results) and text
+/// selection: mention and emoji tokens become readable names. User
+/// mentions use the server nickname in `guild` (the message's server).
+pub fn plain_text(app: &App, guild: Option<crate::net::model::GuildId>, content: &str) -> String {
     let mut out = String::with_capacity(content.len());
     let mut rest = content;
     while let Some(i) = rest.find('<') {
@@ -199,7 +201,12 @@ pub fn plain_text(app: &App, content: &str) -> String {
                     .map(|ro| format!("@{}", ro.name))
             })
         } else if let Some(r) = tok.strip_prefix("@!").or_else(|| tok.strip_prefix('@')) {
-            id(r).map(|id| format!("@{}", app.chat.user_name(id).unwrap_or(tr("unknown-user"))))
+            id(r).map(|id| {
+                format!(
+                    "@{}",
+                    app.chat.name_in(guild, id).unwrap_or(tr("unknown-user"))
+                )
+            })
         } else if let Some(r) = tok.strip_prefix('#') {
             id(r).map(|id| {
                 format!(
@@ -690,14 +697,15 @@ mod tests {
         let a = crate::app::App::boot(crate::config::Config::for_tests()).0;
         let s = plain_text(
             &a,
+            None,
             "hi <@2> in <#132> <:ferris:1001> <a:x:5> <not a token> a < b",
         );
         assert!(s.starts_with("hi @"), "{s}");
         assert!(!s.contains("<@2>") && !s.contains("<#132>"), "{s}");
         assert!(s.contains(":ferris:") && s.contains(":x:"), "{s}");
         assert!(s.contains("<not a token>") && s.ends_with("a < b"), "{s}");
-        assert_eq!(plain_text(&a, "no tokens"), "no tokens");
-        assert_eq!(plain_text(&a, "unterminated <@2"), "unterminated <@2");
+        assert_eq!(plain_text(&a, None, "no tokens"), "no tokens");
+        assert_eq!(plain_text(&a, None, "unterminated <@2"), "unterminated <@2");
     }
 
     #[test]

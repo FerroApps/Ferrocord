@@ -159,33 +159,44 @@ fn picture<'a>(app: &'a App, clip: &Clip, active: Option<&'a Playback>, w: f32, 
         .height(h)
         .center_x(w)
         .center_y(h)
-        .style(theme::rounded_bg(theme::video_bg(), 8.0))
+        .style(theme::rounded_bg(theme::video_bg(), theme::VIDEO_RADIUS))
         .into();
     }
-    if let Some(handle) = clip.poster.as_deref().and_then(|u| app.image(u)) {
+    if let Some(handle) = clip
+        .poster
+        .as_deref()
+        .and_then(|u| app.image(u))
+        .or_else(|| clip.placeholder_key().and_then(|k| app.image(&k)))
+    {
         return image(handle.clone())
             .width(w)
             .height(h)
-            .content_fit(ContentFit::Cover)
-            .border_radius(8.0)
+            .content_fit(ContentFit::Fill)
+            .border_radius(theme::VIDEO_RADIUS)
             .into();
     }
     container(Space::new())
         .width(w)
         .height(h)
-        .style(theme::rounded_bg(p.embed_bg, 8.0))
+        .style(theme::rounded_bg(p.embed_bg, theme::VIDEO_RADIUS))
         .into()
 }
 
 /// A transparent button over the whole picture.
 fn click_area<'a>(on: Ui, w: f32, h: f32, content: El<'a>) -> El<'a> {
-    button(content)
-        .width(w)
-        .height(h)
-        .padding(0)
-        .style(theme::video_surface())
-        .on_press(ui(on))
-        .into()
+    // The play button sits in the middle of the picture, like the
+    // official client.
+    button(
+        container(content)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill),
+    )
+    .width(w)
+    .height(h)
+    .padding(0)
+    .style(theme::video_surface())
+    .on_press(ui(on))
+    .into()
 }
 
 /// The round play / replay button, drawn (the click area under it handles
@@ -243,7 +254,7 @@ fn status_box<'a>(_app: &'a App, w: f32, h: f32, content: El<'a>) -> El<'a> {
         .height(h)
         .center_x(w)
         .center_y(h)
-        .style(theme::rounded_bg(theme::video_scrim(), 8.0))
+        .style(theme::rounded_bg(theme::video_scrim(), theme::VIDEO_RADIUS))
         .into()
 }
 

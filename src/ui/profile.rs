@@ -167,7 +167,19 @@ fn body<'a>(
     ];
 
     // Name, username, pronouns, badges.
-    let display = user.display_name().to_owned();
+    // Inside a server the nickname is the main name (the username is
+    // shown below), like the official popout.
+    let display = app
+        .chat
+        .nick(guild, user.id)
+        .or_else(|| {
+            guild
+                .and(profile)
+                .and_then(|pr| pr.nick.as_deref())
+                .filter(|n| !n.is_empty())
+        })
+        .unwrap_or_else(|| user.display_name())
+        .to_owned();
     let mut name_row = row![cosmetics::name(
         app,
         user,

@@ -5,6 +5,7 @@ pub mod actions;
 pub mod anim;
 mod background;
 pub mod channel_admin;
+pub mod clipboard;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
@@ -25,6 +26,7 @@ pub mod lightbox;
 mod list_flows;
 pub mod markdown;
 pub mod media_anim;
+pub mod media_menu;
 pub mod members;
 pub mod message;
 pub mod nitro;
@@ -42,6 +44,7 @@ pub mod servers;
 pub mod settings;
 pub mod state;
 pub mod stickers;
+pub mod text_select;
 mod updates;
 pub mod upload;
 pub mod video;
@@ -208,6 +211,10 @@ pub struct App {
     pub pending_link: Option<String>,
     /// Image shown full-window (a click on a chat image or GIF).
     pub lightbox: Option<lightbox::Lightbox>,
+    /// The right-click menu of an image.
+    pub image_menu: Option<media_menu::ImageMenu>,
+    /// The message whose text is open for selection ("Select Text").
+    pub selecting: Option<text_select::Selecting>,
     boot_at: Instant,
     first_frame_logged: bool,
     fonts_ready: bool,
@@ -248,6 +255,30 @@ pub struct App {
 
 pub fn now_ms() -> u64 {
     mock::now_ms()
+}
+
+/// Downloads a picture and checks it decodes within the limits; failures
+/// are logged without the URL (signed / personal) and give `None`.
+async fn fetch_picture(rest: &crate::net::rest::RestClient, url: &str) -> Option<Vec<u8>> {
+    let b = match rest.fetch_bytes(url).await {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::debug!(error = %e, "picture download failed");
+            return None;
+        }
+    };
+    let checked = tokio::task::spawn_blocking(move || {
+        crate::net::rest::check_image_dimensions(&b).map(|_| b)
+    })
+    .await
+    .ok()?;
+    match checked {
+        Ok(b) => Some(b),
+        Err(e) => {
+            tracing::debug!(error = %e, "picture not decodable");
+            None
+        }
+    }
 }
 
 impl App {
@@ -360,6 +391,8 @@ impl App {
             toast_generation: 0,
             pending_link: None,
             lightbox: None,
+            image_menu: None,
+            selecting: None,
             boot_at,
             first_frame_logged: false,
             fonts_ready: false,
@@ -657,6 +690,7 @@ impl App {
                     channel: Some(mock::CH_SHOWCASE),
                 };
                 self.chat.mark_read(mock::CH_SHOWCASE);
+                self.decode_placeholders();
             }
             Some(s @ (ScreenshotScreen::Video | ScreenshotScreen::VideoFullscreen)) => {
                 self.auth = AuthState::LoggedIn {
@@ -1383,7 +1417,7 @@ impl App {
                 Task::none()
             }
             Ui::OpenLightbox(lb) => {
-                self.lightbox = Some(lb);
+                self.lightbox = Some(*lb);
                 self.request_images()
             }
             Ui::CloseLightbox => {
@@ -1404,6 +1438,8 @@ impl App {
             Ui::Channel(c) => self.update_channel_admin(c),
             Ui::Roles(r) => self.update_roles(r),
             Ui::Friends(f) => self.update_friends(f),
+            Ui::Media(m) => self.update_media(m),
+            Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
                 if f && let Some(c) = self.open_channel() {
@@ -1900,6 +1936,9 @@ impl App {
             tasks.push(self.request_images());
             tasks.push(self.sync_members());
             tasks.push(self.load_user_settings());
+            if !self.cfg.mock && !self.gif_prefetched {
+                tasks.push(actions::delayed(Done::GifWarmup, gif_anim::WARMUP_DELAY_MS));
+            }
         }
         // Link previews arrive in a MESSAGE_UPDATE a few seconds after the
         // message itself (Discord unfurls the URL), so their thumbnails are
@@ -2229,6 +2268,7 @@ impl App {
                 ])
             }
             Done::GifAnim { key, anim } => self.on_gif_anim(key, anim),
+            Done::GifWarmup => self.warm_gif_favorites(),
             Done::GifPrefetched(n) => {
                 tracing::debug!(files = n, "saved GIFs prefetched");
                 Task::none()
@@ -2249,7 +2289,12 @@ impl App {
                 result,
                 rollback,
             } => {
-                if let Some(e) = self.gif_favorites.finish(generation, result, rollback) {
+                // A failed save always says so; a failed load only while
+                // the picker is open (not for the background warm-up).
+                let tell = rollback.is_some() || self.gif_picker.is_some();
+                if let Some(e) = self.gif_favorites.finish(generation, result, rollback)
+                    && tell
+                {
                     self.toast = Some(trf(
                         tr("Could not save your favorite GIFs: {e}"),
                         &[("e", &e)],
@@ -2284,6 +2329,7 @@ impl App {
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),
             Done::Admin(d) => self.on_admin_done(d),
+            Done::Media(d) => self.on_media_done(d),
             Done::Channel(d) => self.on_channel_done(d),
             Done::Roles(d) => self.on_roles_done(d),
             Done::IconPicked(r) => self.on_icon_picked(r),
@@ -2401,7 +2447,37 @@ impl App {
     }
 
     /// Fetches avatars / icons / attachment previews that are visible now.
+    /// Decodes the ThumbHash placeholders of the videos near the bottom of
+    /// the open channel (the same window `request_images` fetches) whose
+    /// poster has not arrived: tiny (<= 32 x 32), decoded once here, never
+    /// in `view`.
+    fn decode_placeholders(&mut self) {
+        let Some(w) = self.open_channel().and_then(|c| self.chat.messages.get(&c)) else {
+            return;
+        };
+        let mut fresh = Vec::new();
+        for m in w.messages.iter().rev().take(60) {
+            for c in m.attachments.iter().filter_map(Clip::from_attachment) {
+                if let (Some(key), Some(hash)) = (c.placeholder_key(), &c.placeholder)
+                    && self.images.get(&key).is_none()
+                    && c.poster
+                        .as_deref()
+                        .is_none_or(|p| self.images.get(p).is_none())
+                    && let Some(img) = crate::media::thumbhash::decode_base64(hash)
+                {
+                    fresh.push((key, img));
+                }
+            }
+        }
+        for (key, (w, h, px)) in fresh {
+            let size = px.len();
+            self.images
+                .insert(key, iced::widget::image::Handle::from_rgba(w, h, px), size);
+        }
+    }
+
     fn request_images(&mut self) -> Task<Message> {
+        self.decode_placeholders();
         let profiles = self.request_profiles();
         if self.cfg.mock {
             return profiles;
@@ -2555,15 +2631,14 @@ impl App {
                 let rest = self.rest.clone();
                 Task::perform(
                     async move {
-                        let bytes = match rest.fetch_bytes(&url).await {
-                            Ok(b) => tokio::task::spawn_blocking(move || {
-                                crate::net::rest::check_image_dimensions(&b).map(|_| b)
-                            })
-                            .await
-                            .ok()
-                            .and_then(|r| r.ok()),
-                            Err(_) => None,
-                        };
+                        let mut bytes = fetch_picture(&rest, &url).await;
+                        // A proxied picture we cannot decode (AVIF, HEIC...):
+                        // ask the proxy for the same picture as PNG.
+                        if bytes.is_none()
+                            && let Some(alt) = embeds::proxy_png_fallback(&url)
+                        {
+                            bytes = fetch_picture(&rest, &alt).await;
+                        }
                         (url, bytes)
                     },
                     |(key, bytes)| Message::Done(Done::Image { key, bytes }),
@@ -2597,11 +2672,18 @@ impl App {
 
     /// Whether `url` may be downloaded (Discord's CDN / media proxy only).
     pub fn is_allowed_media(&self, url: &str) -> bool {
-        self.rest.is_allowed_media_url(url)
+        // Mock media "plays" through the scripted mock player.
+        (self.cfg.mock && url.starts_with("mock://")) || self.rest.is_allowed_media_url(url)
     }
 
     pub fn image(&self, key: &str) -> Option<&iced::widget::image::Handle> {
         self.images.get(key)
+    }
+
+    /// Whether `key` failed to download or decode (a broken picture, not
+    /// "loading").
+    pub fn image_failed(&self, key: &str) -> bool {
+        self.images.is_failed(key)
     }
 
     /// The picker still of the GIF with this page URL.

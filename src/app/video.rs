@@ -754,6 +754,7 @@ mod tests {
             width: Some(640),
             height: Some(360),
             poster: None,
+            placeholder: None,
         }
     }
 

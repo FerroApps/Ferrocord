@@ -177,7 +177,11 @@ fn member_rows(app: &App, g: GuildId, user: UserId) -> Vec<Row> {
             Ui::Roles(RoleUi::OpenMemberRoles { guild: g, user }),
         ));
     }
-    let name = app.chat.user_name(user).unwrap_or(tr("Member")).to_string();
+    let name = app
+        .chat
+        .name_in(Some(g), user)
+        .unwrap_or(tr("Member"))
+        .to_string();
     let modr = |kind| {
         Ui::Roles(RoleUi::OpenModeration {
             guild: g,

@@ -92,6 +92,7 @@ impl App {
     pub(super) fn reset_channel_ui(&mut self) {
         self.reply = None;
         self.editing = None;
+        self.selecting = None;
         self.menu = None;
         self.emoji_picker = None;
         // A picker left open would send to the newly opened channel.
@@ -517,6 +518,7 @@ impl App {
         if !self.is_mine(msg) || !matches!(msg.kind, 0 | 19) {
             return Task::none();
         }
+        self.selecting = None;
         self.editing = Some(Editing {
             channel: c,
             message: m,
@@ -593,7 +595,11 @@ impl App {
             return Task::none();
         };
         let allowed = self.chat.message(c, m).is_some_and(|msg| {
-            super::embeds::can_suppress(msg, self.is_mine(msg), self.chat.can_manage_messages(c))
+            super::embeds::can_suppress(
+                msg,
+                self.is_mine(msg),
+                self.chat.can_suppress_others_embeds(c),
+            )
         });
         if !allowed {
             return Task::none();
@@ -649,7 +655,7 @@ impl App {
         if let Some(task) = self.escape_video() {
             return task;
         }
-        if self.lightbox.take().is_some() {
+        if self.image_menu.take().is_some() || self.lightbox.take().is_some() {
             return Task::none();
         }
         if self.friends.switcher.take().is_some() || self.friends.confirm_remove.take().is_some() {
@@ -701,7 +707,7 @@ impl App {
             self.status_menu = false;
             return Task::none();
         }
-        if self.editing.take().is_some() {
+        if self.editing.take().is_some() || self.selecting.take().is_some() {
             return focus(composer_id());
         }
         if self.search.panel_visible() || self.search.open {
@@ -774,7 +780,7 @@ impl App {
 
     /// Loads the saved GIFs (`GET /users/@me/settings-proto/2`) once per
     /// session, when the picker first opens; saves keep the list current.
-    fn load_gif_favorites(&mut self) -> Task<Message> {
+    pub(super) fn load_gif_favorites(&mut self) -> Task<Message> {
         if self.gif_favorites.list.is_some() || self.cfg.mock {
             return Task::none();
         }
@@ -861,11 +867,10 @@ impl App {
                         for src in sources {
                             match super::gif_anim::picker_bytes(&rest, disk.as_ref(), &src).await {
                                 Ok(bytes) => {
-                                    let still = tokio::task::spawn_blocking(move || {
+                                    let still = super::gif_anim::off_thread(move || {
                                         super::gifs::thumbnail(&bytes)
                                     })
                                     .await
-                                    .ok()
                                     .flatten();
                                     if still.is_some() {
                                         return (g.url, still);
@@ -1691,6 +1696,7 @@ fn mock_upload_stream(
                         content_type: None,
                         width: None,
                         height: None,
+                        placeholder: None,
                     })
                     .collect();
                 return Some((UploadEvent::Done(Ok(Box::new(m))), i + 1));

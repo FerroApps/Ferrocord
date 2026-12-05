@@ -173,6 +173,9 @@ pub struct ChatState {
     pub typing: HashMap<ChannelId, Vec<Typing>>,
     pub my_roles: HashMap<GuildId, Vec<RoleId>>,
     pub member_roles: HashMap<(GuildId, UserId), Vec<RoleId>>,
+    /// Server nicknames (absent: none known / none set). Read through
+    /// [`ChatState::nick`] and the name resolvers below.
+    pub member_nicks: HashMap<(GuildId, UserId), String>,
     pub muted_guilds: HashSet<GuildId>,
     pub muted_channels: HashSet<ChannelId>,
     /// Notification overrides per channel (level, timed mutes). Mutes in
@@ -215,6 +218,62 @@ impl ChatState {
 
     pub fn user_name(&self, id: UserId) -> Option<&str> {
         self.users.get(&id).map(User::display_name)
+    }
+
+    /// The server nickname of `user` in `guild` (`None` outside a guild).
+    pub fn nick(&self, guild: Option<GuildId>, user: UserId) -> Option<&str> {
+        self.member_nicks
+            .get(&(guild?, user))
+            .map(String::as_str)
+            .filter(|n| !n.is_empty())
+    }
+
+    /// THE name of a user, like Discord: inside a guild the member's
+    /// nickname, then the global display name, then the username; outside
+    /// (DMs) the display name, then the username.
+    pub fn display_name<'a>(&'a self, guild: Option<GuildId>, user: &'a User) -> &'a str {
+        self.nick(guild, user.id)
+            .unwrap_or_else(|| user.display_name())
+    }
+
+    /// [`Self::display_name`] by id (`None`: unknown user without a nick).
+    pub fn name_in(&self, guild: Option<GuildId>, id: UserId) -> Option<&str> {
+        self.nick(guild, id).or_else(|| self.user_name(id))
+    }
+
+    /// The name shown on a message: the author's current nickname in its
+    /// guild, else the nickname the message itself carried, else the
+    /// display name.
+    pub fn author_name<'a>(&'a self, guild: Option<GuildId>, m: &'a Message) -> &'a str {
+        let snapshot = guild
+            .and(m.author_nick.as_deref())
+            .filter(|n| !n.is_empty());
+        self.nick(guild, m.author.id)
+            .or(snapshot)
+            .unwrap_or_else(|| m.author.display_name())
+    }
+
+    /// Stores a member's complete state (roles and nickname; `nick: None`
+    /// removes a nickname).
+    pub fn apply_member(&mut self, m: &MemberInfo) {
+        if Some(m.user) == self.me_id() {
+            self.my_roles.insert(m.guild, m.roles.clone());
+        }
+        self.member_roles.insert((m.guild, m.user), m.roles.clone());
+        self.set_nick(m.guild, m.user, m.nick.as_deref());
+    }
+
+    fn set_nick(&mut self, g: GuildId, u: UserId, nick: Option<&str>) {
+        match nick.filter(|n| !n.is_empty()) {
+            Some(n) => {
+                if self.member_nicks.get(&(g, u)).map(String::as_str) != Some(n) {
+                    self.member_nicks.insert((g, u), n.to_owned());
+                }
+            }
+            None => {
+                self.member_nicks.remove(&(g, u));
+            }
+        }
     }
 
     pub fn guild(&self, id: GuildId) -> Option<&Guild> {
@@ -279,6 +338,9 @@ impl ChatState {
         self.ensure_recipient_users();
         self.read_states = r.read_states.iter().copied().collect();
         self.my_roles = r.my_roles.iter().cloned().collect();
+        for m in &r.members {
+            self.apply_member(m);
+        }
         self.muted_guilds = r.muted_guilds.iter().copied().collect();
         self.muted_channels = r.muted_channels.iter().copied().collect();
         self.channel_notify = r.channel_notify.iter().copied().collect();
@@ -412,6 +474,18 @@ impl ChatState {
         self.channel_permissions(c) & permissions::MANAGE_MESSAGES != 0
     }
 
+    /// Whether the user may suppress the embeds of OTHER people's messages
+    /// in `c`: only in a server channel, with Manage Messages there. In
+    /// DMs and group DMs (whose permissions read as "all" for pins) nobody
+    /// may, not even the group owner: the API answers "Missing
+    /// Permissions".
+    pub fn can_suppress_others_embeds(&self, c: ChannelId) -> bool {
+        self.channels
+            .get(&c)
+            .is_some_and(|ch| ch.guild_id.is_some())
+            && self.can_manage_messages(c)
+    }
+
     /// A channel of `g` where the current user may create an invite: `pref`
     /// when allowed there, else the first one in list order.
     pub fn invite_channel(&self, g: GuildId, pref: Option<ChannelId>) -> Option<ChannelId> {
@@ -447,12 +521,8 @@ impl ChatState {
         match ev {
             Event::Ready(r) => self.load_ready(r),
             Event::MemberRoles(list) => {
-                let me = self.me_id();
-                for (g, u, roles) in list {
-                    if Some(*u) == me {
-                        self.my_roles.insert(*g, roles.clone());
-                    }
-                    self.member_roles.insert((*g, *u), roles.clone());
+                for m in list {
+                    self.apply_member(m);
                 }
             }
             Event::MessageCreate(m) => self.on_message_create(m, ctx, &mut fx),
@@ -635,11 +705,11 @@ impl ChatState {
                     match op {
                         MemberOp::Sync { items, .. } => {
                             for i in items {
-                                self.learn_member(i);
+                                self.learn_member(u.guild_id, i);
                             }
                         }
                         MemberOp::Insert { item, .. } | MemberOp::Update { item, .. } => {
-                            self.learn_member(item)
+                            self.learn_member(u.guild_id, item)
                         }
                         _ => {}
                     }
@@ -668,8 +738,11 @@ impl ChatState {
         fx
     }
 
-    fn learn_member(&mut self, item: &MemberItem) {
+    fn learn_member(&mut self, g: GuildId, item: &MemberItem) {
         if let MemberItem::Member(m) = item {
+            // List rows are complete members: roles and nickname are current.
+            self.member_roles.insert((g, m.user.id), m.roles.clone());
+            self.set_nick(g, m.user.id, m.nick.as_deref());
             // Newer payloads carry the current cosmetics: keep them fresh.
             match self.users.get_mut(&m.user.id) {
                 Some(u) if *u != m.user => *u = m.user.clone(),
@@ -981,6 +1054,13 @@ impl ChatState {
             self.member_roles
                 .insert((g, m.author.id), m.author_roles.clone());
         }
+        // A live message carries the author's member object: its nickname
+        // (or the lack of one) is current.
+        if let Some(g) = m.guild_id
+            && m.has_member
+        {
+            self.set_nick(g, m.author.id, m.author_nick.as_deref());
+        }
         if let Some(c) = self.channels.get_mut(&m.channel_id)
             && c.last_message_id.is_none_or(|l| m.id > l)
         {
@@ -1083,7 +1163,7 @@ impl ChatState {
     }
 
     fn notification_for(&self, m: &Message, ctx: &Ctx) -> Notification {
-        let author = m.author.display_name().to_owned();
+        let author = self.author_name(m.guild_id, m).to_owned();
         let title = match self.channels.get(&m.channel_id) {
             Some(c) if c.kind.is_private() => author.clone(),
             Some(c) => {
@@ -1106,7 +1186,8 @@ impl ChatState {
         };
         let body = if ctx.notification_preview {
             let blocks = super::markdown::parse(&m.content);
-            let mut text = super::markdown::to_plain(&blocks, &|i| self.resolve_mention(i));
+            let mut text =
+                super::markdown::to_plain(&blocks, &|i| self.resolve_mention(m.guild_id, i));
             if text.is_empty() && !m.attachments.is_empty() {
                 text = tr("Sent an attachment").into();
             }
@@ -1126,12 +1207,16 @@ impl ChatState {
     }
 
     /// Text for mention nodes (`@name`, `#channel`, `@role`).
-    pub fn resolve_mention(&self, i: &super::markdown::Inline) -> Option<String> {
+    pub fn resolve_mention(
+        &self,
+        guild: Option<GuildId>,
+        i: &super::markdown::Inline,
+    ) -> Option<String> {
         use super::markdown::Inline;
         match i {
             Inline::UserMention(id) => Some(format!(
                 "@{}",
-                self.user_name(*id).unwrap_or(tr("unknown-user"))
+                self.name_in(guild, *id).unwrap_or(tr("unknown-user"))
             )),
             Inline::ChannelMention(id) => Some(format!(
                 "#{}",
@@ -1360,13 +1445,14 @@ impl ChatState {
 
     /// Names of users currently typing in `c`.
     pub fn typing_names(&self, c: ChannelId, now_ms: u64) -> Vec<String> {
+        let guild = self.channels.get(&c).and_then(|ch| ch.guild_id);
         self.typing
             .get(&c)
             .map(|list| {
                 list.iter()
                     .filter(|t| t.until_ms > now_ms)
                     .map(|t| {
-                        self.user_name(t.user_id)
+                        self.name_in(guild, t.user_id)
                             .unwrap_or(tr("Someone"))
                             .to_owned()
                     })
@@ -1396,10 +1482,20 @@ impl ChatState {
         older_page: bool,
         full: bool,
     ) {
+        let chan_guild = self.channels.get(&c).and_then(|ch| ch.guild_id);
         for m in &msgs {
             self.users
                 .entry(m.author.id)
                 .or_insert_with(|| m.author.clone());
+            // Pages that carry member objects teach the authors' nicknames
+            // (only when none is known yet: a page can be older than the
+            // live events).
+            if let Some(g) = m.guild_id.or(chan_guild)
+                && m.has_member
+                && !self.member_nicks.contains_key(&(g, m.author.id))
+            {
+                self.set_nick(g, m.author.id, m.author_nick.as_deref());
+            }
         }
         let w = self.messages.entry(c).or_default();
         w.loading = false;
@@ -1449,6 +1545,7 @@ impl ChatState {
         let author_roles = guild_id
             .and_then(|g| self.my_roles.get(&g).cloned())
             .unwrap_or_default();
+        let my_nick = self.nick(guild_id, me.id).map(str::to_owned);
         let m = Message {
             id: Snowflake::from_timestamp_ms(now_ms, fastrand::u64(0..4096)),
             channel_id: c,
@@ -1463,6 +1560,8 @@ impl ChatState {
             mentions: vec![],
             mention_roles: vec![],
             mention_everyone: false,
+            author_nick: my_nick,
+            has_member: false,
             author_roles,
             reply_to: reply,
             referenced,
@@ -1570,6 +1669,92 @@ mod tests {
             .map(|u| u.display_name().to_lowercase())
             .collect();
         assert!(names.windows(2).all(|w| w[0] <= w[1]), "{names:?}");
+    }
+
+    fn member(g: GuildId, u: u64, nick: Option<&str>) -> MemberInfo {
+        MemberInfo {
+            guild: g,
+            user: Snowflake(u),
+            roles: vec![],
+            nick: nick.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn names_resolve_nick_then_global_then_username_per_guild() {
+        let mut s = loaded();
+        let g = mock::GUILD_RUST;
+        let other = mock::GUILD_ICED;
+        let alice = s.users[&Snowflake(2)].clone();
+        // No nickname: the global display name.
+        assert_eq!(s.display_name(Some(g), &alice), "Alice");
+        s.apply_event(&Event::MemberRoles(vec![member(g, 2, Some("Ali"))]), &ctx());
+        assert_eq!(s.display_name(Some(g), &alice), "Ali");
+        assert_eq!(s.name_in(Some(g), Snowflake(2)), Some("Ali"));
+        // Never leaks into another guild or into DMs.
+        assert_eq!(s.display_name(Some(other), &alice), "Alice");
+        assert_eq!(s.display_name(None, &alice), "Alice");
+        // Without a global name: the username.
+        let mut bare = alice.clone();
+        bare.global_name = None;
+        assert_eq!(s.display_name(Some(other), &bare), "alice.dev");
+        // Typing names use the channel's guild.
+        let c = mock::CH_GENERAL;
+        s.typing.insert(
+            c,
+            vec![Typing {
+                user_id: Snowflake(2),
+                until_ms: u64::MAX,
+            }],
+        );
+        assert_eq!(s.typing_names(c, 0), vec!["Ali".to_string()]);
+    }
+
+    #[test]
+    fn member_updates_set_change_and_remove_nicknames() {
+        let mut s = loaded();
+        let g = mock::GUILD_RUST;
+        s.apply_event(
+            &Event::MemberRoles(vec![member(g, 3, Some("Builder"))]),
+            &ctx(),
+        );
+        assert_eq!(s.nick(Some(g), Snowflake(3)), Some("Builder"));
+        s.apply_event(
+            &Event::MemberRoles(vec![member(g, 3, Some("Bobby"))]),
+            &ctx(),
+        );
+        assert_eq!(s.nick(Some(g), Snowflake(3)), Some("Bobby"));
+        // nick = null: removed.
+        s.apply_event(&Event::MemberRoles(vec![member(g, 3, None)]), &ctx());
+        assert_eq!(s.nick(Some(g), Snowflake(3)), None);
+        assert_eq!(s.name_in(Some(g), Snowflake(3)), Some("Bob"));
+    }
+
+    #[test]
+    fn message_members_teach_nicknames_and_author_names_use_them() {
+        let mut s = loaded();
+        let g = mock::GUILD_RUST;
+        let mut m = mock::text_message(mock::CH_GENERAL, Snowflake(9_000), mock::user(6), "hi");
+        m.guild_id = Some(g);
+        m.has_member = true;
+        m.author_nick = Some("Evie".into());
+        s.apply_event(&Event::MessageCreate(Box::new(m.clone())), &ctx());
+        assert_eq!(s.nick(Some(g), Snowflake(6)), Some("Evie"));
+        assert_eq!(s.author_name(Some(g), &m), "Evie");
+        // A later member update wins over the message's snapshot.
+        s.apply_event(&Event::MemberRoles(vec![member(g, 6, None)]), &ctx());
+        let mut cached = m.clone();
+        cached.author_nick = None;
+        assert_eq!(s.author_name(Some(g), &cached), "Eve");
+        // A cached message keeps its nickname when nothing else is known.
+        assert_eq!(s.author_name(Some(g), &m), "Evie");
+        // A live message without a nickname removes it.
+        let mut plain = m.clone();
+        plain.id = Snowflake(9_001);
+        plain.author_nick = None;
+        s.apply_event(&Event::MemberRoles(vec![member(g, 6, Some("E"))]), &ctx());
+        s.apply_event(&Event::MessageCreate(Box::new(plain)), &ctx());
+        assert_eq!(s.nick(Some(g), Snowflake(6)), None);
     }
 
     fn loaded() -> ChatState {
@@ -2079,6 +2264,10 @@ mod tests {
         assert!(s.can_manage_messages(mock::CH_GENERAL));
         // Unknown channel.
         assert!(!s.can_manage_messages(Snowflake(999_999)));
+        // Pins are open in DMs, suppressing others' embeds is not.
+        assert!(!s.can_suppress_others_embeds(mock::DM_ALICE));
+        assert!(!s.can_suppress_others_embeds(mock::DM_GROUP));
+        assert!(s.can_suppress_others_embeds(mock::CH_GENERAL));
     }
 
     #[test]

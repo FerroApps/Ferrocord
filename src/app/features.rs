@@ -161,6 +161,7 @@ impl App {
         self.panels.open = None;
         self.rail.menu = None;
         self.ctx_menu = None;
+        self.image_menu = None;
     }
 
     // -- popovers ------------------------------------------------------------------
@@ -723,7 +724,14 @@ impl App {
             self.chat
                 .users
                 .values()
-                .find(|u| u.username.to_lowercase() == n || u.display_name().to_lowercase() == n)
+                .find(|u| {
+                    u.username.to_lowercase() == n
+                        || u.display_name().to_lowercase() == n
+                        || self
+                            .chat
+                            .nick(guild, u.id)
+                            .is_some_and(|k| k.to_lowercase() == n)
+                })
                 .map(|u| u.id)
         };
         let channel = |name: &str| {

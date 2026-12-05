@@ -18,8 +18,8 @@ pub struct Lightbox {
     /// Picture size (or just its aspect ratio when the real size is unknown).
     pub width: u32,
     pub height: u32,
-    /// Original file, for "Open in browser".
-    pub url: Option<String>,
+    /// The original file (copy, save, link), when known.
+    pub image: Option<crate::app::media_menu::ImageRef>,
 }
 
 impl std::fmt::Debug for Lightbox {

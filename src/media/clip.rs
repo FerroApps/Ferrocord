@@ -25,6 +25,8 @@ pub struct Clip {
     pub height: Option<u32>,
     /// Poster frame (an image URL), if any.
     pub poster: Option<String>,
+    /// ThumbHash (base64) drawn blurred until the poster has loaded.
+    pub placeholder: Option<String>,
 }
 
 /// Whether the path part of `url` ends with a video extension.
@@ -39,9 +41,32 @@ pub fn has_video_extension(url: &str) -> bool {
 
 /// `base` with Discord's poster-frame query: the media proxy renders the
 /// first frame of a video as an image when asked for a still format.
+/// The rest of the query stays: attachment URLs are signed (`ex`, `is`,
+/// `hm`) and the proxy answers 404 without the signature, which left every
+/// video without a poster. Existing `format` / `width` / `height` are
+/// replaced.
 pub fn poster_url(base: &str, width: u32, height: u32) -> String {
-    let base = base.split(['?', '#']).next().unwrap_or(base);
-    format!("{base}?format=webp&width={width}&height={height}")
+    let base = base.split('#').next().unwrap_or(base);
+    let (path, query) = base.split_once('?').unwrap_or((base, ""));
+    let mut parts: Vec<&str> = query
+        .split('&')
+        .filter(|kv| {
+            let k = kv.split('=').next().unwrap_or_default();
+            !kv.is_empty() && !matches!(k, "format" | "width" | "height")
+        })
+        .collect();
+    let tail = format!("format=webp&width={width}&height={height}");
+    parts.push(&tail);
+    format!("{path}?{}", parts.join("&"))
+}
+
+impl Clip {
+    /// Cache key of the decoded [`Self::placeholder`].
+    pub fn placeholder_key(&self) -> Option<String> {
+        self.placeholder
+            .as_ref()
+            .map(|_| format!("thumbhash:{}", self.id))
+    }
 }
 
 impl Clip {
@@ -70,6 +95,7 @@ impl Clip {
             width: a.width,
             height: a.height,
             poster,
+            placeholder: a.placeholder.clone(),
         })
     }
 
@@ -111,6 +137,7 @@ impl Clip {
             width: v.width,
             height: v.height,
             poster,
+            placeholder: None,
         })
     }
 
@@ -143,6 +170,7 @@ mod tests {
             content_type: ct.map(Into::into),
             width: Some(1280),
             height: Some(720),
+            placeholder: None,
         }
     }
 
@@ -166,10 +194,15 @@ mod tests {
         );
         assert_eq!(c.inline_size(), (400, 225));
         assert_eq!(c.id, "att:9");
-        // A query already on the proxy URL is replaced, not doubled.
+        // The signature of the proxy URL stays (else: 404, no poster);
+        // size and format are replaced, not doubled.
         assert_eq!(
-            poster_url("https://m.example/x.mp4?ex=1&hm=2", 10, 20),
-            "https://m.example/x.mp4?format=webp&width=10&height=20"
+            poster_url("https://m.example/x.mp4?ex=1&is=3&hm=2", 10, 20),
+            "https://m.example/x.mp4?ex=1&is=3&hm=2&format=webp&width=10&height=20"
+        );
+        assert_eq!(
+            poster_url("https://m.example/x.mp4?ex=1&width=5&format=png#f", 10, 20),
+            "https://m.example/x.mp4?ex=1&format=webp&width=10&height=20"
         );
     }
 

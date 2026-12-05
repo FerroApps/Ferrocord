@@ -411,6 +411,29 @@ pub struct WireMemberUpdate {
     pub roles: Vec<Snowflake>,
     #[serde(default)]
     pub user: Option<WireUser>,
+    /// `null` / absent: no server nickname (the payload is complete).
+    #[serde(default)]
+    pub nick: Option<String>,
+}
+
+/// GUILD_MEMBERS_CHUNK payload (only the parts we keep).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireMembersChunk {
+    pub guild_id: Snowflake,
+    #[serde(default)]
+    pub members: Vec<WireMember>,
+}
+
+impl WireMember {
+    /// The domain member of guild `g`; `None` without a user id.
+    pub fn info(&self, g: Snowflake) -> Option<MemberInfo> {
+        Some(MemberInfo {
+            guild: g,
+            user: self.user_id.or(self.user.as_ref().map(|u| u.id))?,
+            roles: self.roles.clone(),
+            nick: self.nick.clone().filter(|n| !n.is_empty()),
+        })
+    }
 }
 
 /// Permission bits arrive as a decimal string (older payloads: a number).
@@ -546,6 +569,8 @@ pub struct WireAttachment {
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
 }
 
 impl From<WireAttachment> for Attachment {
@@ -559,6 +584,7 @@ impl From<WireAttachment> for Attachment {
             content_type: w.content_type,
             width: w.width,
             height: w.height,
+            placeholder: w.placeholder.filter(|p| !p.is_empty() && p.len() <= 64),
         }
     }
 }
@@ -962,6 +988,12 @@ impl WireMessage {
             mentions: self.mentions.iter().map(|u| u.id).collect(),
             mention_roles: self.mention_roles,
             mention_everyone: self.mention_everyone,
+            has_member: self.member.is_some(),
+            author_nick: self
+                .member
+                .as_ref()
+                .and_then(|m| m.nick.clone())
+                .filter(|n| !n.is_empty()),
             author_roles: self.member.map(|m| m.roles).unwrap_or_default(),
             reply_to,
             referenced,
@@ -1246,6 +1278,7 @@ impl WireReady {
         let mut channels = Vec::new();
         let mut guilds = Vec::new();
         let mut my_roles = Vec::new();
+        let mut own_members = Vec::new();
 
         let mut voice_states = Vec::new();
         for (idx, mut g) in self.guilds.into_iter().enumerate() {
@@ -1260,6 +1293,7 @@ impl WireReady {
                 })
             {
                 my_roles.push((guild.id, m.roles.clone()));
+                own_members.extend(m.info(guild.id));
             }
             channels.extend(chans);
             guilds.push(guild);
@@ -1360,6 +1394,7 @@ impl WireReady {
             read_states,
             guild_order,
             my_roles,
+            members: own_members,
             muted_guilds,
             muted_channels,
             suppress_everyone,
@@ -1649,17 +1684,13 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
         }
         "READY_SUPPLEMENTAL" => {
             let r: WireReadySupplemental = serde_json::from_value(d)?;
-            let mut roles = Vec::new();
+            let mut members = Vec::new();
             for (idx, g) in r.guilds.iter().enumerate() {
                 if let Some(ms) = r.merged_members.get(idx) {
-                    for m in ms {
-                        if let Some(uid) = m.user_id.or(m.user.as_ref().map(|u| u.id)) {
-                            roles.push((g.id, uid, m.roles.clone()));
-                        }
-                    }
+                    members.extend(ms.iter().filter_map(|m| m.info(g.id)));
                 }
             }
-            Event::MemberRoles(roles)
+            Event::MemberRoles(members)
         }
         "USER_SETTINGS_UPDATE" => {
             // Legacy settings: only the server folders matter here (the
@@ -1825,12 +1856,26 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
                 role_id: r.role_id,
             }
         }
-        "GUILD_MEMBER_UPDATE" => {
+        "GUILD_MEMBER_UPDATE" | "GUILD_MEMBER_ADD" => {
             let m: WireMemberUpdate = serde_json::from_value(d)?;
             let Some(u) = m.user else {
                 return Ok(None);
             };
-            Event::MemberRoles(vec![(m.guild_id, u.id, m.roles)])
+            Event::MemberRoles(vec![MemberInfo {
+                guild: m.guild_id,
+                user: u.id,
+                roles: m.roles,
+                nick: m.nick.filter(|n| !n.is_empty()),
+            }])
+        }
+        "GUILD_MEMBERS_CHUNK" => {
+            let c: WireMembersChunk = serde_json::from_value(d)?;
+            Event::MemberRoles(
+                c.members
+                    .iter()
+                    .filter_map(|m| m.info(c.guild_id))
+                    .collect(),
+            )
         }
         "GUILD_MEMBER_LIST_UPDATE" => {
             let u: WireMemberListUpdate = serde_json::from_value(d)?;
@@ -1972,6 +2017,63 @@ mod tests {
         assert_eq!(p.d["token"], "tok");
         assert_eq!(p.d["properties"]["browser"], "Chrome");
         assert_eq!(p.d["capabilities"], super::CAPABILITIES);
+    }
+
+    #[test]
+    fn member_events_carry_nicknames() {
+        let ev = parse_dispatch(
+            "GUILD_MEMBER_UPDATE",
+            serde_json::json!({"guild_id": "1", "roles": ["5"], "nick": "Nick",
+                "user": {"id": "2", "username": "u"}}),
+        )
+        .unwrap();
+        let Some(Event::MemberRoles(m)) = ev else {
+            panic!("not a member event");
+        };
+        assert_eq!(m[0].nick.as_deref(), Some("Nick"));
+        assert_eq!(m[0].roles, vec![Snowflake(5)]);
+        let ev = parse_dispatch(
+            "GUILD_MEMBER_UPDATE",
+            serde_json::json!({"guild_id": "1", "roles": [], "nick": null,
+                "user": {"id": "2", "username": "u"}}),
+        )
+        .unwrap();
+        let Some(Event::MemberRoles(m)) = ev else {
+            panic!("not a member event");
+        };
+        assert_eq!(m[0].nick, None);
+        let ev = parse_dispatch(
+            "GUILD_MEMBERS_CHUNK",
+            serde_json::json!({"guild_id": "1", "members": [
+                {"user": {"id": "3", "username": "a"}, "nick": "A", "roles": []},
+                {"user": {"id": "4", "username": "b"}, "roles": []}]}),
+        )
+        .unwrap();
+        let Some(Event::MemberRoles(m)) = ev else {
+            panic!("not a member event");
+        };
+        assert_eq!(m.len(), 2);
+        assert_eq!(
+            (m[0].user, m[0].nick.as_deref(), m[1].nick.as_deref()),
+            (Snowflake(3), Some("A"), None)
+        );
+    }
+
+    #[test]
+    fn message_member_nick_is_kept() {
+        let ev = parse_dispatch(
+            "MESSAGE_CREATE",
+            serde_json::json!({"id": "10", "channel_id": "11", "guild_id": "1",
+                "author": {"id": "2", "username": "u"}, "content": "x",
+                "timestamp": "2024-01-01T00:00:00+00:00", "type": 0,
+                "member": {"nick": "Nick", "roles": []}}),
+        )
+        .unwrap();
+        let Some(Event::MessageCreate(m)) = ev else {
+            panic!("not a message");
+        };
+        assert!(m.has_member);
+        assert_eq!(m.author_nick.as_deref(), Some("Nick"));
     }
 
     #[test]

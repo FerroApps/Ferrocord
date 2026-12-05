@@ -534,6 +534,10 @@ pub struct Attachment {
     pub content_type: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// ThumbHash (base64) of the picture / first video frame, drawn
+    /// blurred while the real one loads.
+    #[serde(default)]
+    pub placeholder: Option<String>,
 }
 
 impl fmt::Debug for Attachment {
@@ -747,6 +751,15 @@ pub struct Message {
     pub mention_everyone: bool,
     /// Role ids of the author in this guild (from `member`), for colour.
     pub author_roles: Vec<RoleId>,
+    /// The author's server nickname when the message carried a `member`
+    /// (gateway messages); a fallback for names, see
+    /// `ChatState::author_name`.
+    #[serde(default)]
+    pub author_nick: Option<String>,
+    /// Whether the payload carried a `member` object (then `author_nick`
+    /// is authoritative: `None` = no nickname). Not cached.
+    #[serde(skip)]
+    pub has_member: bool,
     pub reply_to: Option<MessageId>,
     /// Snapshot of the replied-to message for the reply header.
     #[serde(default)]
@@ -915,6 +928,8 @@ pub struct ReadyData {
     pub guild_order: Vec<GuildId>,
     /// Role ids of the current user per guild.
     pub my_roles: Vec<(GuildId, Vec<RoleId>)>,
+    /// Member objects READY carried (the current user's, per guild).
+    pub members: Vec<MemberInfo>,
     /// Muted guilds / channels from user guild settings.
     pub muted_guilds: Vec<GuildId>,
     pub muted_channels: Vec<ChannelId>,
@@ -938,6 +953,24 @@ pub struct ReadyData {
     pub voice_states: Vec<VoiceState>,
     /// Friends, friend requests, blocks and implicit relationships.
     pub relationships: Vec<Relationship>,
+}
+
+/// A guild member object as the gateway sends it (READY_SUPPLEMENTAL,
+/// GUILD_MEMBER_ADD / _UPDATE, GUILD_MEMBERS_CHUNK): the complete state,
+/// so `nick: None` means "no server nickname".
+#[derive(Clone, PartialEq)]
+pub struct MemberInfo {
+    pub guild: GuildId,
+    pub user: UserId,
+    pub roles: Vec<RoleId>,
+    pub nick: Option<String>,
+}
+
+impl fmt::Debug for MemberInfo {
+    /// Nicknames are personal data: never printed.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "MemberInfo({}, {})", self.guild, self.user)
+    }
 }
 
 /// A member shown in the member list.
@@ -1182,6 +1215,8 @@ mod tests {
             mention_roles: vec![],
             mention_everyone: false,
             author_roles: vec![],
+            author_nick: None,
+            has_member: false,
             reply_to: None,
             referenced: None,
             reactions: vec![],

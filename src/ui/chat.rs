@@ -20,6 +20,7 @@ use crate::app::actions::{composer_id, edit_id, search_id};
 use crate::app::composer;
 use crate::app::emoji::{self, PickerTarget};
 use crate::app::lightbox::{Lightbox, proxy_resized};
+use crate::app::media_menu::ImageRef;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
 use crate::app::{App, Message, Ui, View, emoji_url, jump, now_ms, preview_key};
@@ -392,6 +393,8 @@ fn message<'a>(
     let mut body = column![].spacing(4).width(Length::Fill);
     if let Some(e) = editing {
         body = body.push(edit_box(app, e));
+    } else if let Some(s) = app.selecting(m.id) {
+        body = body.push(select_box(app, s));
     } else if !m.content.is_empty() && (!m.content_is_gif_link() || !app.show_embeds()) {
         let content = markdown::render(app, m.id, &m.content, base, app.chat_font());
         if m.edited {
@@ -462,7 +465,7 @@ fn message<'a>(
             cosmetics::name(
                 app,
                 &m.author,
-                m.author.display_name(),
+                app.chat.author_name(m.guild_id.or(c.guild_id), m),
                 app.chat_font(),
                 INTER_MEDIUM,
                 name_color
@@ -610,13 +613,15 @@ fn reply_header<'a>(
                     &model::Message {
                         author: a.clone(),
                         author_roles: vec![],
+                        author_nick: None,
+                        has_member: false,
                         ..m.clone()
                     },
                 )
                 .map(theme::from_int)
                 .unwrap_or(p.text_secondary);
             inner = inner.push(avatar(app, a, 16.0)).push(emoji_text(
-                format!("@{}", a.display_name()),
+                format!("@{}", app.chat.display_name(m.guild_id.or(c.guild_id), a)),
                 14.0,
                 color,
                 INTER_MEDIUM,
@@ -797,6 +802,36 @@ fn edit_box<'a>(app: &'a App, e: &'a crate::app::actions::Editing) -> El<'a> {
     .into()
 }
 
+/// "Select Text": the message text in a read-only editor (no border, the
+/// chat's own size and colour) with a line saying how to copy and leave.
+fn select_box<'a>(app: &'a App, s: &'a crate::app::text_select::Selecting) -> El<'a> {
+    use crate::app::text_select::{SELECT_ID, SelectUi};
+    let p = app.theme.palette;
+    let input = text_editor(&s.content)
+        .id(iced::widget::Id::new(SELECT_ID))
+        .on_action(|a| ui(Ui::Select(SelectUi::Action(a))))
+        .size(app.chat_font())
+        .font(INTER)
+        .padding(0)
+        .style(theme::editor(p, Color::TRANSPARENT));
+    let done = button(text(tr("Done")).size(12).color(p.link))
+        .padding(0)
+        .on_press(ui(Ui::Select(SelectUi::Close)))
+        .style(theme::link_button(p));
+    column![
+        input,
+        row![
+            text(tr("Ctrl+C copies the selection. Escape to finish."))
+                .size(12)
+                .color(p.text_muted),
+            done,
+        ]
+        .spacing(8)
+    ]
+    .spacing(4)
+    .into()
+}
+
 fn detached_bar<'a>(app: &'a App, c: &Channel) -> El<'a> {
     let p = app.theme.palette;
     let detached = app.chat.messages.get(&c.id).is_some_and(|w| w.detached);
@@ -962,7 +997,7 @@ fn compact_line<'a>(
             cosmetics::name(
                 app,
                 &m.author,
-                m.author.display_name(),
+                app.chat.author_name(m.guild_id.or(c.guild_id), m),
                 app.chat_font(),
                 INTER_MEDIUM,
                 name_color,
@@ -1006,7 +1041,7 @@ fn attachment<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
             full,
             width: nw,
             height: nh,
-            url: Some(a.url.clone()),
+            image: Some(ImageRef::attachment(a, &key)),
         };
         return image_box(app, &key, a.width, a.height, zoom);
     }
@@ -1148,7 +1183,7 @@ fn reply_bar<'a>(app: &'a App, c: &Channel) -> Option<El<'a>> {
     let mut row_ = row![
         text(tr("Replying to ")).size(14).color(p.text_secondary),
         container(emoji_text(
-            r.author.display_name(),
+            app.chat.display_name(c.guild_id, &r.author),
             14.0,
             p.text_primary,
             INTER_SEMIBOLD,

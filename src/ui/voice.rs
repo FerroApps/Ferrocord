@@ -86,11 +86,12 @@ pub fn channel_members<'a>(app: &'a App, channel: ChannelId) -> Option<El<'a>> {
     if members.is_empty() {
         return None;
     }
+    let guild = app.chat.channels.get(&channel).and_then(|c| c.guild_id);
     let mut col = column![].spacing(2);
     for v in members {
         let u = member_user(app, v);
         let speaking = app.voice.is_speaking(u.id);
-        let name = u.display_name().to_owned();
+        let name = app.chat.display_name(guild, &u).to_owned();
         let row_el = row![
             speaking_avatar(app, &u, 20.0, speaking),
             text(super::ellipsize(&name, 120.0, 14.0, false))
@@ -397,9 +398,10 @@ pub fn user_menu(app: &App) -> Option<El<'_>> {
     let p = app.theme.palette;
     let me = app.chat.me_id();
     let (vol, muted) = app.voice.user_volume(m.user);
+    let guild = app.voice.conn.as_ref().and_then(|c| c.guild);
     let name = app
         .chat
-        .user_name(m.user)
+        .name_in(guild, m.user)
         .unwrap_or(tr("Unknown"))
         .to_owned();
     let card: El<'_> = if me == Some(m.user) {
@@ -475,7 +477,7 @@ pub fn call_message<'a>(app: &'a App, m: &'a Message, now: u64) -> El<'a> {
     let who = if Some(m.author.id) == me {
         tr("You").to_owned()
     } else {
-        m.author.display_name().to_owned()
+        app.chat.author_name(m.guild_id, m).to_owned()
     };
     let missed = me.is_some_and(|me| me != m.author.id && !call.participants.contains(&me));
     let line = match call.ended_ms {
