@@ -6,6 +6,7 @@
 //! plain rail order). Persisting goes through
 //! [`Folders::to_wire`] and `RestClient::set_guild_folders`.
 
+use crate::i18n::tr;
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
@@ -245,7 +246,7 @@ pub fn folder_label<'a>(f: &GuildFolder, name_of: impl Fn(GuildId) -> Option<&'a
     }
     let names: Vec<&str> = f.guild_ids.iter().filter_map(|g| name_of(*g)).collect();
     if names.is_empty() {
-        "Unnamed folder".into()
+        tr("Unnamed folder").into()
     } else {
         names.join(", ")
     }

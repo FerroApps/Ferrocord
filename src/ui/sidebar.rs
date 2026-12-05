@@ -1,6 +1,7 @@
 //! Second column: guild channel list (categories, unread/mention state) or
 //! the DM list, plus the user panel at the bottom.
 
+use crate::i18n::tr;
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Length, Padding};
 
@@ -268,7 +269,7 @@ fn dm_header(app: &App) -> El<'_> {
     container(
         button(
             container(
-                text("Find or start a conversation")
+                text(tr("Find or start a conversation"))
                     .size(14)
                     .font(INTER_MEDIUM)
                     .color(p.text_muted)
@@ -346,7 +347,7 @@ fn dm_list(app: &App, open: Option<ChannelId>) -> El<'_> {
         home_entry(
             app,
             Icon::Users,
-            "Friends",
+            tr("Friends"),
             page == Some(HomePage::Friends),
             crate::app::friends::incoming_count(&app.chat),
             FriendsUi::OpenFriends,
@@ -354,13 +355,13 @@ fn dm_list(app: &App, open: Option<ChannelId>) -> El<'_> {
         home_entry(
             app,
             Icon::Mail,
-            "Message Requests",
+            tr("Message Requests"),
             page == Some(HomePage::Requests),
             app.chat.message_requests(false).len(),
             FriendsUi::OpenRequests,
         ),
         row![
-            text("DIRECT MESSAGES")
+            text(tr("DIRECT MESSAGES"))
                 .size(12)
                 .font(INTER_SEMIBOLD)
                 .color(p.text_muted)

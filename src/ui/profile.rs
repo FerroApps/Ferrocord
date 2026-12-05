@@ -4,6 +4,7 @@
 //! activity / custom status, bio, member-since dates, roles and mutual
 //! servers / friends, plus the profile-effect overlay on the popout.
 
+use crate::i18n::tr;
 use chrono::{DateTime, Local};
 use iced::widget::{Space, column, container, image, row, scrollable, text};
 use iced::{Alignment, Background, Border, Color, Gradient, Length, Padding, Point, Radians, Size};
@@ -57,7 +58,7 @@ fn known_user(app: &App, id: UserId, profile: Option<&Profile>) -> User {
         .or_else(|| app.chat.users.get(&id).cloned())
         .unwrap_or_else(|| User {
             id,
-            username: "Unknown".into(),
+            username: tr("Unknown").into(),
             ..User::default()
         })
 }
@@ -183,7 +184,7 @@ fn body<'a>(
     if user.bot {
         name_row = name_row.push(
             container(
-                text("BOT")
+                text(tr("BOT"))
                     .size(10)
                     .font(INTER_SEMIBOLD)
                     .color(p.accent_text),
@@ -240,7 +241,7 @@ fn body<'a>(
         if !pr.bio.is_empty() {
             sections = sections.push(section(
                 app,
-                "ABOUT ME",
+                tr("ABOUT ME"),
                 super::markdown::render(
                     app,
                     Snowflake(user.id.0 ^ (1 << 62)),
@@ -252,17 +253,21 @@ fn body<'a>(
         }
         sections = sections.push(section(
             app,
-            "MEMBER SINCE",
+            tr("MEMBER SINCE"),
             member_since(app, user, pr, guild),
         ));
         if guild.is_some() && !pr.roles.is_empty() {
-            sections = sections.push(section(app, "ROLES", roles(app, pr, guild)));
+            sections = sections.push(section(app, tr("ROLES"), roles(app, pr, guild)));
         }
         if !pr.mutual_guilds.is_empty() || pr.mutual_friends_count > 0 {
             sections = sections.push(mutual(app, pr));
         }
     } else {
-        sections = sections.push(text("Loading profile\u{2026}").size(13).color(p.text_muted));
+        sections = sections.push(
+            text(tr("Loading profile\u{2026}"))
+                .size(13)
+                .color(p.text_muted),
+        );
     }
     let inner = container(sections)
         .padding(12)
@@ -278,7 +283,7 @@ fn body<'a>(
             iced::widget::button(
                 row![
                     super::icons::icon(super::icons::Icon::Phone, 16.0, p.header_text),
-                    text(if in_call { "In Call" } else { "Call" })
+                    text(if in_call { tr("In Call") } else { tr("Call") })
                         .size(14)
                         .font(INTER_SEMIBOLD)
                         .color(p.header_text),
@@ -338,7 +343,7 @@ fn custom_status<'a>(app: &'a App, a: &Activity) -> El<'a> {
 fn activity<'a>(app: &'a App, a: &Activity) -> El<'a> {
     let p = app.theme.palette;
     let header = match a.kind {
-        ActivityKind::Playing => "PLAYING A GAME".to_owned(),
+        ActivityKind::Playing => tr("PLAYING A GAME").to_owned(),
         k => k.verb().to_uppercase(),
     };
     let art: El<'a> = match a

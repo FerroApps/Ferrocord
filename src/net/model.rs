@@ -4,6 +4,7 @@
 //! parsed, optional fields are flattened and user-account quirks (READY
 //! deduplication, `properties` objects) are resolved.
 
+use crate::i18n::tr;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -229,7 +230,7 @@ impl Channel {
             .filter_map(|id| user_name(*id))
             .collect();
         if names.is_empty() {
-            "Unknown".into()
+            tr("Unknown").into()
         } else {
             names.join(", ")
         }
@@ -511,10 +512,10 @@ impl Presence {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Online => "Online",
-            Self::Idle => "Idle",
-            Self::Dnd => "Do Not Disturb",
-            Self::Offline => "Invisible",
+            Self::Online => tr("Online"),
+            Self::Idle => tr("Idle"),
+            Self::Dnd => tr("Do Not Disturb"),
+            Self::Offline => tr("Invisible"),
         }
     }
 

@@ -5,6 +5,7 @@
 //! `page` is the "Plugins" category of the settings screen. Text and number
 //! settings are bound to `Page::drafts`, filled when the page opens.
 
+use crate::i18n::{tr, trf};
 use iced::widget::{Space, button, column, container, row, text, text_input, toggler, tooltip};
 use iced::{Alignment, Length, Padding};
 
@@ -25,7 +26,7 @@ fn pm(m: PluginMsg) -> Message {
 pub fn page(app: &App) -> El<'_> {
     let t = &app.theme;
     let p = t.palette;
-    let title = text("Plugins")
+    let title = text(tr("Plugins"))
         .size(t.metrics.font_l)
         .font(INTER_SEMIBOLD)
         .color(p.header_text);
@@ -46,13 +47,13 @@ pub fn page(app: &App) -> El<'_> {
     .color(p.text_muted);
 
     let mut tools = row![
-        button(text("Open plugins folder").size(t.metrics.font_s))
+        button(text(tr("Open plugins folder")).size(t.metrics.font_s))
             .padding(Padding::from([6, 12]))
             .on_press_maybe(
                 (app.plugins.dir.is_some() && !app.cfg.mock).then(|| pm(PluginMsg::OpenFolder))
             )
             .style(theme::secondary_button(p)),
-        button(text("Reload plugins").size(t.metrics.font_s))
+        button(text(tr("Reload plugins")).size(t.metrics.font_s))
             .padding(Padding::from([6, 12]))
             .on_press_maybe(app.plugins.dir.is_some().then(|| pm(PluginMsg::Reload)))
             .style(theme::secondary_button(p)),
@@ -60,14 +61,18 @@ pub fn page(app: &App) -> El<'_> {
     .spacing(8)
     .align_y(Alignment::Center);
     if app.plugins.page.scanning {
-        tools = tools.push(text("Scanning…").size(t.metrics.font_s).color(p.text_muted));
+        tools = tools.push(
+            text(tr("Scanning…"))
+                .size(t.metrics.font_s)
+                .color(p.text_muted),
+        );
     }
 
     let mut list = column![].spacing(10);
     match (&app.plugins.dir, &app.plugins.scan) {
         (None, _) => {
             list = list.push(
-                text("Plugins are unavailable (no configuration folder).")
+                text(tr("Plugins are unavailable (no configuration folder)."))
                     .size(t.metrics.font_m)
                     .color(p.text_muted),
             );
@@ -76,9 +81,9 @@ pub fn page(app: &App) -> El<'_> {
             let found = scan.as_ref().map_or(&[][..], |s| s.found.as_slice());
             if found.is_empty() && !app.plugins.page.scanning {
                 list = list.push(
-                    text(format!(
-                        "No plugins installed. Plugins go in {}",
-                        dir.display()
+                    text(trf(
+                        tr("No plugins installed. Plugins go in {folder}"),
+                        &[("folder", &dir.display())],
                     ))
                     .size(t.metrics.font_m)
                     .color(p.text_muted),
@@ -111,8 +116,9 @@ pub fn page(app: &App) -> El<'_> {
     let dropped = app.plugins.dropped_events();
     if dropped > 0 {
         list = list.push(
-            text(format!(
-                "{dropped} events were skipped because plugins were too slow."
+            text(trf(
+                tr("{dropped} events were skipped because plugins were too slow."),
+                &[("dropped", &dropped)],
             ))
             .size(t.metrics.font_s)
             .color(p.text_muted),
@@ -175,35 +181,41 @@ fn card<'a>(app: &'a App, f: &'a Found) -> El<'a> {
             .permissions
             .iter()
             .map(|x| match x {
-                crate::plugins::manifest::Permission::ReadMessages => "read messages",
+                crate::plugins::manifest::Permission::ReadMessages => tr("read messages"),
                 crate::plugins::manifest::Permission::ReadPresence => "presence",
-                crate::plugins::manifest::Permission::TransformOutgoing => "edit outgoing text",
-                crate::plugins::manifest::Permission::SendMessages => "send messages",
+                crate::plugins::manifest::Permission::TransformOutgoing => tr("edit outgoing text"),
+                crate::plugins::manifest::Permission::SendMessages => tr("send messages"),
                 crate::plugins::manifest::Permission::Reactions => "reactions",
                 crate::plugins::manifest::Permission::Clipboard => "clipboard",
-                crate::plugins::manifest::Permission::Composer => "message box",
+                crate::plugins::manifest::Permission::Composer => tr("message box"),
                 crate::plugins::manifest::Permission::Storage => "storage",
                 crate::plugins::manifest::Permission::Network => "network",
-                crate::plugins::manifest::Permission::Decorations => "message badges",
+                crate::plugins::manifest::Permission::Decorations => tr("message badges"),
             })
             .collect();
         col = col.push(
-            text(format!("Permissions: {}", names.join(", ")))
-                .size(t.metrics.font_xs)
-                .color(p.text_muted),
+            text(trf(
+                tr("Permissions: {list}"),
+                &[("list", &names.join(", "))],
+            ))
+            .size(t.metrics.font_xs)
+            .color(p.text_muted),
         );
     }
     if !m.network_hosts.is_empty() {
         col = col.push(
-            text(format!("Connects to: {}", m.network_hosts.join(", ")))
-                .size(t.metrics.font_xs)
-                .color(p.text_muted),
+            text(trf(
+                tr("Connects to: {hosts}"),
+                &[("hosts", &m.network_hosts.join(", "))],
+            ))
+            .size(t.metrics.font_xs)
+            .color(p.text_muted),
         );
     }
     if !m.commands.is_empty() {
         let cmds: Vec<String> = m.commands.iter().map(|c| format!("/{}", c.name)).collect();
         col = col.push(
-            text(format!("Commands: {}", cmds.join(" ")))
+            text(trf(tr("Commands: {list}"), &[("list", &cmds.join(" "))]))
                 .size(t.metrics.font_xs)
                 .color(p.text_muted),
         );
@@ -302,7 +314,7 @@ fn prompt<'a>(app: &'a App, f: &'a Found) -> El<'a> {
     let mut perms = column![].spacing(6);
     if m.permissions.is_empty() {
         perms = perms.push(
-            text("It asks for no permissions.")
+            text(tr("It asks for no permissions."))
                 .size(t.metrics.font_s)
                 .color(p.text_secondary),
         );
@@ -328,21 +340,21 @@ fn prompt<'a>(app: &'a App, f: &'a Found) -> El<'a> {
     }
     column![
         header(app, m),
-        text(format!("Enable \u{201c}{}\u{201d}? It will be able to:", m.name))
+        text(trf(tr("Enable \u{201c}{name}\u{201d}? It will be able to:"), &[("name", &m.name)]))
             .size(t.metrics.font_m)
             .font(INTER_MEDIUM)
             .color(p.text_normal),
         perms,
-        text("Plugins are third-party code. Ferrocord limits them to these permissions, but only enable plugins you trust.")
+        text(tr("Plugins are third-party code. Ferrocord limits them to these permissions, but only enable plugins you trust."))
             .size(t.metrics.font_xs)
             .color(p.text_muted),
         row![
             Space::new().width(Length::Fill),
-            button(text("Cancel").size(14))
+            button(text(tr("Cancel")).size(14))
                 .padding(Padding::from([8, 16]))
                 .on_press(pm(PluginMsg::CancelPrompt))
                 .style(theme::secondary_button(p)),
-            button(text("Enable").size(14).color(p.accent_text))
+            button(text(tr("Enable")).size(14).color(p.accent_text))
                 .padding(Padding::from([8, 16]))
                 .on_press(pm(PluginMsg::ConfirmEnable))
                 .style(theme::primary_button(p)),

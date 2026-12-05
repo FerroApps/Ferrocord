@@ -399,3 +399,31 @@ rule; mock and screenshot mode never touch the network).
   file arrived intact, not who built it. Releases are not signed yet;
   signing them (minisign or cosign) needs a CI secret the maintainer must
   add, after which the updater can verify the signature before installing.
+
+## 13. Translations (i18n)
+
+`src/i18n/` holds the UI languages: English (the source, written in the code)
+and Spanish (`es.rs`, the catalog). No crate is involved, and nothing is read
+from disk: the catalog is compiled in.
+
+- `tr("Mute")` returns the text in the current language. English returns the
+  literal itself; Spanish looks it up in `ES` and falls back to the English
+  when an entry is missing.
+- `trf(tr("Delete {count} messages?"), &[("count", &n)])` fills `{name}`
+  placeholders in a translated sentence. Translate whole sentences with their
+  placeholders, never glue fragments, and pick singular and plural strings in
+  code.
+- The language is a global set once at boot (`App::boot`, from
+  `LocalSettings::language`) and again when the user changes it
+  (Settings > Language > App language). `LangPref::System` follows
+  `system_lang()`: `FERRO_LANG`, then `LC_ALL` / `LC_MESSAGES` / `LANG`, then
+  the Windows user locale. The helper processes (`ferrocord-login`,
+  `ferrocord-player`) get the app's language in `FERRO_LANG`.
+- Not translated: tracing and logs, protocol and API strings, ids, CLI help,
+  test fixtures, brand names and anything Discord or the user sends.
+
+Adding a string: wrap the literal in `tr(...)` (or `trf(tr(...), ...)` with
+placeholders), add the `(English, Spanish)` pair to the catalog, and keep the
+placeholder names identical. The `every_tr_literal_is_in_the_catalog` test in
+`i18n/mod.rs` fails until the entry exists; the other tests check for
+duplicate keys, empty values and mismatched placeholders.

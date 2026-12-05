@@ -49,6 +49,8 @@ fn main() {
         "ferrocord-login",
         "ferrocord-login (started by ferrocord, with FERROCORD_LOGIN_DATA_DIR set)",
     );
+    // The app passes its UI language in FERRO_LANG (see `i18n::system_lang`).
+    ferrocord::i18n::set_lang(ferrocord::i18n::system_lang());
     let Some(dir) = std::env::var_os(web_login::DATA_DIR_ENV).map(PathBuf::from) else {
         fail(code::FAILED, "no data directory given");
     };
@@ -66,7 +68,7 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = match WindowBuilder::new()
-        .with_title("Log in to Discord \u{2014} Ferrocord")
+        .with_title(ferrocord::i18n::tr("Log in to Discord \u{2014} Ferrocord"))
         .with_inner_size(LogicalSize::new(1000.0, 780.0))
         .with_min_inner_size(LogicalSize::new(480.0, 600.0))
         .build(&event_loop)

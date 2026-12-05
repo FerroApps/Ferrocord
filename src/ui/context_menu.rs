@@ -1,6 +1,7 @@
 //! Right-click menus: users, channels / DMs (and the shared card the
 //! server menu in `ui::rail` is drawn with).
 
+use crate::i18n::{tr, trf};
 use iced::widget::{button, column, container, row, rule, text};
 use iced::{Alignment, Length, Padding, Point, Size};
 
@@ -131,11 +132,15 @@ pub(super) fn user_rows_for_tests(app: &App, user: UserId) -> Vec<Row> {
 fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
     let mut rows = vec![Row::item(
         Icon::UserRound,
-        "Profile",
+        tr("Profile"),
         Ui::OpenProfile { user, guild },
     )];
     if app.open_channel().is_some() {
-        rows.push(Row::item(Icon::AtSign, "Mention", Ui::MentionUser(user)));
+        rows.push(Row::item(
+            Icon::AtSign,
+            tr("Mention"),
+            Ui::MentionUser(user),
+        ));
     }
     if let Some(g) = guild {
         rows.extend(member_rows(app, g, user));
@@ -144,7 +149,7 @@ fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
     if let Some(u) = app.chat.users.get(&user) {
         rows.push(Row::item(
             Icon::Copy,
-            "Copy Username",
+            tr("Copy Username"),
             Ui::CopyToClipboard(u.username.clone()),
         ));
     }
@@ -153,7 +158,7 @@ fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
     if app.developer_mode() {
         rows.push(Row::item(
             Icon::Copy,
-            "Copy User ID",
+            tr("Copy User ID"),
             Ui::CopyToClipboard(user.to_string()),
         ));
     }
@@ -168,11 +173,11 @@ fn member_rows(app: &App, g: GuildId, user: UserId) -> Vec<Row> {
     if !app.assignable_roles(g).is_empty() {
         rows.push(Row::item(
             Icon::ShieldCheck,
-            "Roles",
+            tr("Roles"),
             Ui::Roles(RoleUi::OpenMemberRoles { guild: g, user }),
         ));
     }
-    let name = app.chat.user_name(user).unwrap_or("Member").to_string();
+    let name = app.chat.user_name(user).unwrap_or(tr("Member")).to_string();
     let modr = |kind| {
         Ui::Roles(RoleUi::OpenModeration {
             guild: g,
@@ -183,21 +188,21 @@ fn member_rows(app: &App, g: GuildId, user: UserId) -> Vec<Row> {
     if app.can_moderate(g, user, MODERATE_MEMBERS) {
         rows.push(Row::item(
             Icon::BellOff,
-            format!("Timeout {name}"),
+            trf(tr("Timeout {name}"), &[("name", &name)]),
             modr(ModKind::Timeout),
         ));
     }
     if app.can_moderate(g, user, KICK_MEMBERS) {
         rows.push(Row::danger(
             Icon::LogOut,
-            format!("Kick {name}"),
+            trf(tr("Kick {name}"), &[("name", &name)]),
             modr(ModKind::Kick),
         ));
     }
     if app.can_moderate(g, user, BAN_MEMBERS) {
         rows.push(Row::danger(
             Icon::X,
-            format!("Ban {name}"),
+            trf(tr("Ban {name}"), &[("name", &name)]),
             modr(ModKind::Ban),
         ));
     }
@@ -217,7 +222,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
     {
         rows.push(Row::item(
             Icon::UserRound,
-            "Profile",
+            tr("Profile"),
             Ui::OpenProfile {
                 user: *u,
                 guild: None,
@@ -228,25 +233,25 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
         if app.chat.is_unread(c) || app.chat.mention_count(c) > 0 {
             rows.push(Row::item(
                 Icon::Check,
-                "Mark As Read",
+                tr("Mark As Read"),
                 Ui::MarkChannelRead(c),
             ));
         }
         let what = if ch.guild_id.is_some() {
-            "Channel"
+            tr("Channel")
         } else {
-            "Conversation"
+            tr("Conversation")
         };
         if app.chat.is_channel_muted(c) {
             rows.push(Row::item(
                 Icon::Bell,
-                format!("Unmute {what}"),
+                trf(tr("Unmute {what}"), &[("what", &what)]),
                 Ui::UnmuteChannel(c),
             ));
         } else {
             rows.push(Row::item(
                 Icon::BellOff,
-                format!("Mute {what}"),
+                trf(tr("Mute {what}"), &[("what", &what)]),
                 Ui::MuteChannel(c, MuteDuration::Forever),
             ));
         }
@@ -266,13 +271,13 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
     {
         rows.push(Row::item(
             Icon::Copy,
-            "Copy User ID",
+            tr("Copy User ID"),
             Ui::CopyToClipboard(u.to_string()),
         ));
     }
     rows.push(Row::item(
         Icon::Copy,
-        "Copy Channel ID",
+        tr("Copy Channel ID"),
         Ui::CopyToClipboard(c.to_string()),
     ));
     rows
@@ -289,12 +294,16 @@ fn channel_admin_rows(app: &App, ch: &Channel) -> Vec<Row> {
     }
     let c = |u: ChannelUi| Ui::Channel(u);
     let category = ch.kind == ChannelKind::Category;
-    let what = if category { "Category" } else { "Channel" };
+    let what = if category {
+        tr("Category")
+    } else {
+        tr("Channel")
+    };
     let mut rows = vec![Row::Separator];
     if category && app.can_manage_channels(g) {
         rows.push(Row::item(
             Icon::Plus,
-            "Create Channel",
+            tr("Create Channel"),
             c(ChannelUi::OpenCreate {
                 guild: g,
                 parent: Some(ch.id),
@@ -304,26 +313,26 @@ fn channel_admin_rows(app: &App, ch: &Channel) -> Vec<Row> {
     }
     rows.push(Row::item(
         Icon::Pencil,
-        format!("Edit {what}"),
+        trf(tr("Edit {what}"), &[("what", &what)]),
         c(ChannelUi::OpenEdit(ch.id)),
     ));
     if reorder(&app.chat, ch.id, -1).is_some() {
         rows.push(Row::item(
             Icon::ArrowUp,
-            "Move Up",
+            tr("Move Up"),
             c(ChannelUi::Move(ch.id, -1)),
         ));
     }
     if reorder(&app.chat, ch.id, 1).is_some() {
         rows.push(Row::item(
             Icon::ArrowDown,
-            "Move Down",
+            tr("Move Down"),
             c(ChannelUi::Move(ch.id, 1)),
         ));
     }
     rows.push(Row::danger(
         Icon::Trash,
-        format!("Delete {what}"),
+        trf(tr("Delete {what}"), &[("what", &what)]),
         c(ChannelUi::AskDelete(ch.id)),
     ));
     rows
@@ -336,21 +345,21 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
     if app.can_invite(g) {
         rows.push(Row::item(
             Icon::Users,
-            "Invite People",
+            tr("Invite People"),
             admin(AdminUi::OpenInvite(g)),
         ));
     }
     if app.can_open_server_settings(g) {
         rows.push(Row::item(
             Icon::Settings,
-            "Server Settings",
+            tr("Server Settings"),
             admin(AdminUi::OpenSettings(g)),
         ));
     }
     if app.can_manage_channels(g) {
         rows.push(Row::item(
             Icon::Plus,
-            "Create Channel",
+            tr("Create Channel"),
             Ui::Channel(ChannelUi::OpenCreate {
                 guild: g,
                 parent: None,
@@ -359,7 +368,7 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
         ));
         rows.push(Row::item(
             Icon::Folder,
-            "Create Category",
+            tr("Create Category"),
             Ui::Channel(ChannelUi::OpenCreate {
                 guild: g,
                 parent: None,
@@ -372,18 +381,22 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
     }
     let b = app.chat.guild_badge(g);
     if b.unread || b.mentions > 0 {
-        rows.push(Row::item(Icon::Check, "Mark As Read", Ui::MarkGuildRead(g)));
+        rows.push(Row::item(
+            Icon::Check,
+            tr("Mark As Read"),
+            Ui::MarkGuildRead(g),
+        ));
     }
     if app.chat.muted_guilds.contains(&g) {
         rows.push(Row::item(
             Icon::Bell,
-            "Unmute Server",
+            tr("Unmute Server"),
             Ui::MuteGuild(g, false),
         ));
     } else {
         rows.push(Row::item(
             Icon::BellOff,
-            "Mute Server",
+            tr("Mute Server"),
             Ui::MuteGuild(g, true),
         ));
     }
@@ -394,14 +407,14 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
         } else {
             Icon::AtSign
         },
-        "Suppress @everyone",
+        tr("Suppress @everyone"),
         Ui::SuppressEveryone(g, !suppressed),
     ));
     if app.developer_mode() {
         rows.push(Row::Separator);
         rows.push(Row::item(
             Icon::Copy,
-            "Copy Server ID",
+            tr("Copy Server ID"),
             Ui::CopyToClipboard(g.to_string()),
         ));
     }
@@ -410,7 +423,7 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
         rows.push(Row::Separator);
         rows.push(Row::danger(
             Icon::LogOut,
-            "Leave Server",
+            tr("Leave Server"),
             admin(AdminUi::AskLeave(g)),
         ));
     }

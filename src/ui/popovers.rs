@@ -1,6 +1,7 @@
 //! Popovers under the channel header: notification settings (bell), pinned
 //! messages and the mentions inbox.
 
+use crate::i18n::{tr, trf};
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Length, Padding, Point, Size};
 
@@ -132,28 +133,35 @@ fn channel_label(app: &App, c: &model::Channel) -> String {
 fn bell(app: &App) -> El<'_> {
     let p = app.theme.palette;
     let Some(c) = app.open_channel().and_then(|c| app.chat.channels.get(&c)) else {
-        return container(text("Open a channel first").size(14).color(p.text_muted))
-            .padding(16)
-            .width(BELL_W)
-            .style(theme::popup(p))
-            .into();
+        return container(
+            text(tr("Open a channel first"))
+                .size(14)
+                .color(p.text_muted),
+        )
+        .padding(16)
+        .width(BELL_W)
+        .style(theme::popup(p))
+        .into();
     };
     let label = channel_label(app, c);
     let notify = app.chat.channel_notify(c.id);
     let muted = app.chat.is_channel_muted(c.id);
-    let mut col = column![title(app, "Notification Settings")].padding(Padding::ZERO.bottom(8));
+    let mut col = column![title(app, tr("Notification Settings"))].padding(Padding::ZERO.bottom(8));
 
-    col = col.push(section(app, format!("Mute {label}")));
+    col = col.push(section(app, trf(tr("Mute {label}"), &[("label", &label)])));
     let mut list = column![].spacing(2).padding(Padding::from([0, 8]));
     if muted {
         let until = match notify.mute_end_ms {
-            Some(end) => format!("Muted until {}", format_timestamp(end, now_ms())),
-            None => "Muted until you turn it back on".to_owned(),
+            Some(end) => trf(
+                tr("Muted until {time}"),
+                &[("time", &format_timestamp(end, now_ms()))],
+            ),
+            None => tr("Muted until you turn it back on").to_owned(),
         };
         list = list.push(
             button(
                 column![
-                    text(format!("Unmute {label}"))
+                    text(trf(tr("Unmute {label}"), &[("label", &label)]))
                         .size(14)
                         .font(INTER_MEDIUM)
                         .color(p.text_normal),
@@ -173,7 +181,7 @@ fn bell(app: &App) -> El<'_> {
     }
     col = col.push(list);
 
-    col = col.push(section(app, "Notification Settings".into()));
+    col = col.push(section(app, tr("Notification Settings").into()));
     let mut levels = column![].spacing(2).padding(Padding::from([0, 8]));
     for l in [
         NotifyLevel::Default,
@@ -182,7 +190,7 @@ fn bell(app: &App) -> El<'_> {
         NotifyLevel::Nothing,
     ] {
         let label = if l == NotifyLevel::Default && c.kind.is_private() {
-            "Use Default"
+            tr("Use Default")
         } else {
             l.label()
         };
@@ -225,7 +233,7 @@ fn message_card<'a>(app: &'a App, m: &'a Msg, place: String, actions: Vec<El<'a>
     let now = now_ms();
     let snippet = truncate_chars(&super::plain_text(app, &m.content).replace('\n', " "), 220);
     let snippet = if snippet.is_empty() && !m.attachments.is_empty() {
-        "Sent an attachment".to_owned()
+        tr("Sent an attachment").to_owned()
     } else {
         snippet
     };
@@ -301,7 +309,7 @@ fn pins(app: &App) -> El<'_> {
     let mut col = column![].spacing(8).padding(Padding::from([4, 12]));
     if s.loading && s.items.is_empty() {
         col = col.push(
-            container(text("Loading\u{2026}").size(14).color(p.text_muted))
+            container(text(tr("Loading\u{2026}")).size(14).color(p.text_muted))
                 .padding(24)
                 .center_x(Length::Fill),
         );
@@ -315,8 +323,8 @@ fn pins(app: &App) -> El<'_> {
         col = col.push(empty_state(
             app,
             Icon::Pin,
-            "No pinned messages",
-            "This channel doesn't have any pinned messages\u{2026} yet.",
+            tr("No pinned messages"),
+            tr("This channel doesn't have any pinned messages\u{2026} yet."),
         ));
     }
     for m in &s.items {
@@ -328,7 +336,7 @@ fn pins(app: &App) -> El<'_> {
             .unwrap_or_default();
         let mut actions: Vec<El<'_>> = vec![small_button(
             app,
-            "Jump",
+            tr("Jump"),
             Ui::JumpTo {
                 channel: m.channel_id,
                 message: m.id,
@@ -346,9 +354,12 @@ fn pins(app: &App) -> El<'_> {
         col = col.push(message_card(app, m, place, actions));
     }
     let heading = if s.items.is_empty() {
-        "Pinned Messages".to_owned()
+        tr("Pinned Messages").to_owned()
     } else {
-        format!("Pinned Messages ({})", s.items.len())
+        trf(
+            tr("Pinned Messages ({count})"),
+            &[("count", &s.items.len())],
+        )
     };
     container(column![title(app, &heading), scroller(app, col)])
         .width(PINS_W)
@@ -362,11 +373,11 @@ fn inbox(app: &App) -> El<'_> {
     let s = &app.panels.inbox;
     let in_guild = matches!(app.view, View::Guild { .. });
     let mut head = row![
-        text("Inbox")
+        text(tr("Inbox"))
             .size(16)
             .font(INTER_SEMIBOLD)
             .color(p.header_text),
-        text("Mentions").size(13).color(p.text_secondary),
+        text(tr("Mentions")).size(13).color(p.text_secondary),
         Space::new().width(Length::Fill),
     ]
     .spacing(12)
@@ -384,7 +395,7 @@ fn inbox(app: &App) -> El<'_> {
                         14.0,
                         p.text_normal
                     ),
-                    text("This Server").size(12).font(INTER_SEMIBOLD),
+                    text(tr("This Server")).size(12).font(INTER_SEMIBOLD),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
@@ -408,7 +419,7 @@ fn inbox(app: &App) -> El<'_> {
     let mut col = column![].spacing(8).padding(Padding::from([4, 12]));
     if s.loading && s.items.is_empty() {
         col = col.push(
-            container(text("Loading\u{2026}").size(14).color(p.text_muted))
+            container(text(tr("Loading\u{2026}")).size(14).color(p.text_muted))
                 .padding(24)
                 .center_x(Length::Fill),
         );
@@ -422,8 +433,8 @@ fn inbox(app: &App) -> El<'_> {
         col = col.push(empty_state(
             app,
             Icon::Inbox,
-            "Nothing to see here yet",
-            "When someone mentions you, it will show up here.",
+            tr("Nothing to see here yet"),
+            tr("When someone mentions you, it will show up here."),
         ));
     }
     for m in &s.items {
@@ -437,7 +448,7 @@ fn inbox(app: &App) -> El<'_> {
                     .unwrap_or_default();
                 format!("{guild} \u{203A} {}", channel_label(app, c))
             }
-            None => "Unknown channel".to_owned(),
+            None => tr("Unknown channel").to_owned(),
         };
         col = col.push(message_card(
             app,
@@ -445,7 +456,7 @@ fn inbox(app: &App) -> El<'_> {
             place,
             vec![small_button(
                 app,
-                "Jump",
+                tr("Jump"),
                 Ui::JumpTo {
                     channel: m.channel_id,
                     message: m.id,
@@ -455,13 +466,13 @@ fn inbox(app: &App) -> El<'_> {
     }
     if s.has_more && !s.loading {
         col = col.push(
-            button(text("Load more").size(13).color(p.accent_text))
+            button(text(tr("Load more")).size(13).color(p.accent_text))
                 .padding(Padding::from([6, 14]))
                 .on_press(ui(Ui::InboxMore))
                 .style(theme::primary_button(p)),
         );
     } else if s.loading && !s.items.is_empty() {
-        col = col.push(text("Loading\u{2026}").size(13).color(p.text_muted));
+        col = col.push(text(tr("Loading\u{2026}")).size(13).color(p.text_muted));
     }
     container(column![header, scroller(app, col)])
         .width(INBOX_W)

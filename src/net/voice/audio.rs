@@ -3,6 +3,7 @@
 //! microphone and speakers with `cpal` on a dedicated thread (cpal streams
 //! are not `Send`), only while a call is connected; tests use a fake.
 
+use crate::i18n::tr;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -168,7 +169,7 @@ fn open_streams(
             Err(e) => tracing::warn!(error = %e, "microphone unavailable"),
         }
     }
-    let dev = out_dev.ok_or_else(|| "No audio output device".to_owned())?;
+    let dev = out_dev.ok_or_else(|| tr("No audio output device").to_owned())?;
     streams.push(build_output(&dev, output)?);
     for s in &streams {
         s.play().map_err(|e| e.to_string())?;

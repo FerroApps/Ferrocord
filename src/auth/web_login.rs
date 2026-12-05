@@ -28,6 +28,7 @@
 //! Lines that are not such objects are ignored. The data directory is given
 //! in the `FERROCORD_LOGIN_DATA_DIR` environment variable.
 
+use crate::i18n::{tr, trf};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -229,8 +230,11 @@ impl WebLoginFailure {
                  Ferrocord. Reinstall Ferrocord, or scan the QR code instead."
             ),
             WebLoginFailure::NoWebEngine => no_web_engine_message().into(),
-            WebLoginFailure::Crashed(d) => format!(
-                "Discord's login page closed unexpectedly ({d}). Try again, or scan the QR code."
+            WebLoginFailure::Crashed(d) => trf(
+                tr(
+                    "Discord's login page closed unexpectedly ({d}). Try again, or scan the QR code.",
+                ),
+                &[("d", &d)],
             ),
         }
     }
@@ -365,6 +369,7 @@ async fn run(
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args)
         .env(DATA_DIR_ENV, dir)
+        .env("FERRO_LANG", crate::i18n::lang().code())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -1,5 +1,6 @@
 //! Search results panel (replaces the member list while searching).
 
+use crate::i18n::{tr, trf};
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Length, Padding};
 
@@ -16,13 +17,13 @@ pub fn view(app: &App) -> El<'_> {
     let p = app.theme.palette;
     let s = &app.search;
     let title = if s.loading {
-        "Searching\u{2026}".to_owned()
+        tr("Searching\u{2026}").to_owned()
     } else if let Some(e) = &s.error {
         e.clone()
     } else if s.total == 1 {
         "1 Result".to_owned()
     } else {
-        format!("{} Results", s.total)
+        trf(tr("{count} Results"), &[("count", &s.total)])
     };
     let header = container(
         row![
@@ -50,11 +51,11 @@ pub fn view(app: &App) -> El<'_> {
             container(
                 column![
                     icon(Icon::Search, 48.0, p.text_muted),
-                    text("No results")
+                    text(tr("No results"))
                         .size(16)
                         .font(INTER_SEMIBOLD)
                         .color(p.header_text),
-                    text("We searched far and wide. Try different words.")
+                    text(tr("We searched far and wide. Try different words."))
                         .size(14)
                         .color(p.text_secondary),
                 ]
@@ -69,13 +70,16 @@ pub fn view(app: &App) -> El<'_> {
         col = col.push(result_card(app, m, now));
     }
     let pager = row![
-        pager_button(app, "Previous", s.has_prev(), Ui::SearchPage(false)),
-        text(format!("Page {} of {}", s.page(), s.pages()))
-            .size(12)
-            .color(p.text_muted)
-            .width(Length::Fill)
-            .align_x(Alignment::Center),
-        pager_button(app, "Next", s.has_next(), Ui::SearchPage(true)),
+        pager_button(app, tr("Previous"), s.has_prev(), Ui::SearchPage(false)),
+        text(trf(
+            tr("Page {page} of {pages}"),
+            &[("page", &s.page()), ("pages", &s.pages())],
+        ))
+        .size(12)
+        .color(p.text_muted)
+        .width(Length::Fill)
+        .align_x(Alignment::Center),
+        pager_button(app, tr("Next"), s.has_next(), Ui::SearchPage(true)),
     ]
     .align_y(Alignment::Center)
     .padding(Padding::from([8, 12]));
@@ -116,12 +120,12 @@ fn result_card<'a>(app: &'a App, m: &'a Msg, now: u64) -> El<'a> {
     let place = match channel {
         Some(c) if c.kind.is_private() => c.label(|u| app.chat.user_name(u)),
         Some(c) => format!("#{}", c.name.as_deref().unwrap_or("channel")),
-        None => "unknown channel".to_owned(),
+        None => tr("unknown channel").to_owned(),
     };
     let snippet =
         model::truncate_chars(&super::plain_text(app, &m.content).replace('\n', " "), 260);
     let snippet = if snippet.is_empty() && !m.attachments.is_empty() {
-        "Sent an attachment".to_owned()
+        tr("Sent an attachment").to_owned()
     } else {
         snippet
     };

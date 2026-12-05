@@ -10,6 +10,7 @@
 //! unless a newer change of the same setting is already queued, and shows
 //! a toast.
 
+use crate::i18n::{tr, trf};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -79,30 +80,30 @@ impl Category {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::MyAccount => "My Account",
-            Self::Profiles => "Profiles",
-            Self::Privacy => "Privacy & Safety",
-            Self::Status => "Activity & Status",
-            Self::Appearance => "Appearance",
-            Self::Accessibility => "Accessibility",
-            Self::VoiceVideo => "Voice & Video",
-            Self::Chat => "Chat",
-            Self::Notifications => "Notifications",
-            Self::Keybinds => "Keybinds",
-            Self::Language => "Language",
-            Self::Advanced => "Advanced",
-            Self::Updates => "Updates",
-            Self::Plugins => "Plugins",
+            Self::MyAccount => tr("My Account"),
+            Self::Profiles => tr("Profiles"),
+            Self::Privacy => tr("Privacy & Safety"),
+            Self::Status => tr("Activity & Status"),
+            Self::Appearance => tr("Appearance"),
+            Self::Accessibility => tr("Accessibility"),
+            Self::VoiceVideo => tr("Voice & Video"),
+            Self::Chat => tr("Chat"),
+            Self::Notifications => tr("Notifications"),
+            Self::Keybinds => tr("Keybinds"),
+            Self::Language => tr("Language"),
+            Self::Advanced => tr("Advanced"),
+            Self::Updates => tr("Updates"),
+            Self::Plugins => tr("Plugins"),
         }
     }
 
     /// Sidebar heading the category sits under (`None`: same as above).
     pub fn heading(self) -> Option<&'static str> {
         match self {
-            Self::MyAccount => Some("USER SETTINGS"),
-            Self::Status => Some("ACTIVITY SETTINGS"),
-            Self::Appearance => Some("APP SETTINGS"),
-            Self::Plugins => Some("PLUGINS"),
+            Self::MyAccount => Some(tr("USER SETTINGS")),
+            Self::Status => Some(tr("ACTIVITY SETTINGS")),
+            Self::Appearance => Some(tr("APP SETTINGS")),
+            Self::Plugins => Some(tr("PLUGINS")),
             _ => None,
         }
     }
@@ -150,6 +151,10 @@ pub struct LocalSettings {
     pub taskbar_flash: bool,
     /// Show message text in notifications (else only the sender).
     pub notify_preview: bool,
+    /// The app's own UI language (Settings > Language); `System` follows
+    /// the operating system.
+    #[serde(default)]
+    pub language: crate::i18n::LangPref,
 }
 
 impl Default for LocalSettings {
@@ -162,6 +167,7 @@ impl Default for LocalSettings {
             unread_badge: true,
             taskbar_flash: true,
             notify_preview: true,
+            language: crate::i18n::LangPref::System,
         }
     }
 }
@@ -199,6 +205,7 @@ pub enum LocalChange {
     UnreadBadge(bool),
     TaskbarFlash(bool),
     NotifyPreview(bool),
+    Language(crate::i18n::LangPref),
 }
 
 impl LocalSettings {
@@ -211,6 +218,7 @@ impl LocalSettings {
             LocalChange::UnreadBadge(v) => self.unread_badge = v,
             LocalChange::TaskbarFlash(v) => self.taskbar_flash = v,
             LocalChange::NotifyPreview(v) => self.notify_preview = v,
+            LocalChange::Language(v) => self.language = v,
         }
         *self = self.clone().clamped();
     }
@@ -399,7 +407,7 @@ impl Expiry {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Never => "Don't clear",
+            Self::Never => tr("Don't clear"),
             Self::Minutes30 => "30 minutes",
             Self::Hour1 => "1 hour",
             Self::Hours4 => "4 hours",
@@ -676,7 +684,7 @@ impl Spoilers {
         match self {
             Self::OnClick => "ON_CLICK",
             Self::IfModerator => "IF_MODERATOR",
-            Self::Always => "ALWAYS",
+            Self::Always => tr("ALWAYS"),
         }
     }
 }
@@ -1037,6 +1045,9 @@ impl App {
             }
             SettingsUi::Local(c) => {
                 self.settings.local.apply(c);
+                if let LocalChange::Language(pref) = c {
+                    crate::i18n::apply(pref);
+                }
                 self.apply_settings();
                 self.save_local_settings()
             }
@@ -1123,7 +1134,9 @@ impl App {
                     self.voice.control.clone(),
                 ) {
                     Ok(t) => self.settings.mic_test = Some(t),
-                    Err(e) => self.toast = Some(format!("Microphone test failed: {e}")),
+                    Err(e) => {
+                        self.toast = Some(trf(tr("Microphone test failed: {e}"), &[("e", &e)]))
+                    }
                 }
                 Task::none()
             }
@@ -1225,7 +1238,7 @@ impl App {
                     self.after_synced_change(&Edit::CustomStatus(None));
                 }
                 self.apply_settings();
-                self.toast = Some(format!("Could not save your settings: {e}"));
+                self.toast = Some(trf(tr("Could not save your settings: {e}"), &[("e", &e)]));
                 Task::none()
             }
             SettingsDone::Profile(Ok((pronouns, bio))) => {
@@ -1275,7 +1288,8 @@ impl App {
                                 user.global_name = old_name;
                             }
                         }
-                        self.toast = Some(format!("Could not save your profile: {e}"));
+                        self.toast =
+                            Some(trf(tr("Could not save your profile: {e}"), &[("e", &e)]));
                     }
                 }
                 Task::none()

@@ -2,6 +2,7 @@
 //! commands and context-menu actions. Everything a plugin can do is
 //! declared here, so the host can show it before running any plugin code.
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 
 use ferrocord_plugin_sdk::abi::{ABI_VERSION, EVENT_NAMES, SettingValue};
@@ -38,18 +39,18 @@ impl Permission {
     /// What the permission prompt says.
     pub fn describe(self) -> &'static str {
         match self {
-            Self::ReadMessages => "Read messages in the channels you open",
-            Self::ReadPresence => "See when people come online or go idle",
-            Self::TransformOutgoing => "Change the text of messages before you send them",
+            Self::ReadMessages => tr("Read messages in the channels you open"),
+            Self::ReadPresence => tr("See when people come online or go idle"),
+            Self::TransformOutgoing => tr("Change the text of messages before you send them"),
             Self::SendMessages => {
-                "Send messages as you, only when you run its command or menu item"
+                tr("Send messages as you, only when you run its command or menu item")
             }
-            Self::Reactions => "Add reactions as you, only when you pick its menu item",
-            Self::Clipboard => "Copy text to the clipboard when you pick its menu item",
-            Self::Composer => "Insert text into your message box when you ask it to",
-            Self::Storage => "Keep a small private store on this computer",
-            Self::Network => "Connect to the internet hosts listed below",
-            Self::Decorations => "Add badges and notes under messages",
+            Self::Reactions => tr("Add reactions as you, only when you pick its menu item"),
+            Self::Clipboard => tr("Copy text to the clipboard when you pick its menu item"),
+            Self::Composer => tr("Insert text into your message box when you ask it to"),
+            Self::Storage => tr("Keep a small private store on this computer"),
+            Self::Network => tr("Connect to the internet hosts listed below"),
+            Self::Decorations => tr("Add badges and notes under messages"),
         }
     }
 

@@ -5,6 +5,7 @@
 //! hover), so the row never changes size under the pointer. Every colour
 //! comes from `ui::theme`.
 
+use crate::i18n::{tr, trf};
 use iced::widget::{
     Space, button, column, container, image, opaque, progress_bar, row, slider, stack, text,
 };
@@ -63,12 +64,17 @@ pub fn inline<'a>(app: &'a App, clip: &Clip) -> El<'a> {
         Some(pb) => match &pb.phase {
             Phase::Downloading { received, total } => {
                 let label = match total {
-                    Some(t) if *t > 0 => format!(
-                        "Downloading {} of {}",
-                        human_size(*received),
-                        human_size(*t)
+                    Some(t) if *t > 0 => trf(
+                        tr("Downloading {received} of {total}"),
+                        &[
+                            ("received", &human_size(*received)),
+                            ("total", &human_size(*t)),
+                        ],
                     ),
-                    _ => format!("Downloading {}", human_size(*received)),
+                    _ => trf(
+                        tr("Downloading {received}"),
+                        &[("received", &human_size(*received))],
+                    ),
                 };
                 vec![
                     base,
@@ -96,7 +102,7 @@ pub fn inline<'a>(app: &'a App, clip: &Clip) -> El<'a> {
                     app,
                     wf,
                     hf,
-                    text("Starting\u{2026}")
+                    text(tr("Starting\u{2026}"))
                         .size(13)
                         .color(theme::video_fg())
                         .into(),
@@ -260,7 +266,7 @@ fn failure_box<'a>(app: &'a App, clip: &Clip, why: &'a str, w: f32, h: f32) -> E
         button(
             row![
                 icon(Icon::ExternalLink, 14.0, p.accent_text),
-                text("Open externally").size(13).font(INTER_SEMIBOLD),
+                text(tr("Open externally")).size(13).font(INTER_SEMIBOLD),
             ]
             .spacing(6)
             .align_y(Alignment::Center)
@@ -268,7 +274,7 @@ fn failure_box<'a>(app: &'a App, clip: &Clip, why: &'a str, w: f32, h: f32) -> E
         .padding(Padding::from([6, 12]))
         .style(theme::primary_button(p))
         .on_press(ui(Ui::OpenUrl(clip.url.clone()))),
-        button(text("Close").size(13).font(INTER_SEMIBOLD))
+        button(text(tr("Close")).size(13).font(INTER_SEMIBOLD))
             .padding(Padding::from([6, 12]))
             .style(theme::video_control(p))
             .on_press(ui(Ui::CloseVideo)),

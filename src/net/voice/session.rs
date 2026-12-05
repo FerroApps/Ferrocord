@@ -2,6 +2,7 @@
 //! and binary frames and returns actions for the async runner. DAVE
 //! opcodes are handed to [`Dave`].
 
+use crate::i18n::tr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -90,12 +91,12 @@ pub enum CloseKind {
 pub fn close_kind(code: Option<u16>) -> CloseKind {
     match code {
         Some(4014) => CloseKind::Fatal("Disconnected"),
-        Some(4022) => CloseKind::Fatal("The call ended"),
-        Some(4021) => CloseKind::Fatal("Rate limited by the voice server"),
-        Some(4004) => CloseKind::Fatal("Voice authentication failed"),
-        Some(4017) => CloseKind::Fatal("This call requires end-to-end encryption"),
-        Some(4016) => CloseKind::Fatal("Unsupported encryption mode"),
-        Some(4011) => CloseKind::Fatal("Voice server not found"),
+        Some(4022) => CloseKind::Fatal(tr("The call ended")),
+        Some(4021) => CloseKind::Fatal(tr("Rate limited by the voice server")),
+        Some(4004) => CloseKind::Fatal(tr("Voice authentication failed")),
+        Some(4017) => CloseKind::Fatal(tr("This call requires end-to-end encryption")),
+        Some(4016) => CloseKind::Fatal(tr("Unsupported encryption mode")),
+        Some(4011) => CloseKind::Fatal(tr("Voice server not found")),
         Some(4006) | Some(4009) => CloseKind::Rejoin,
         Some(1000) => CloseKind::Fatal("Disconnected"),
         _ => CloseKind::Resume,
@@ -281,13 +282,13 @@ impl Session {
                     })
                     .unwrap_or_default();
                 let (Some(ssrc), Some(ip), Some(port)) = (ssrc, ip, port) else {
-                    return vec![Action::Fatal("Malformed voice READY".into())];
+                    return vec![Action::Fatal(tr("Malformed voice READY").into())];
                 };
                 if ip.parse::<std::net::IpAddr>().is_err() {
-                    return vec![Action::Fatal("Malformed voice READY".into())];
+                    return vec![Action::Fatal(tr("Malformed voice READY").into())];
                 }
                 let Some(mode) = Mode::choose(&modes) else {
-                    return vec![Action::Fatal("No supported encryption mode".into())];
+                    return vec![Action::Fatal(tr("No supported encryption mode").into())];
                 };
                 self.ssrc = Some(ssrc);
                 self.mode = Some(mode);
@@ -309,10 +310,10 @@ impl Session {
                         .collect()
                 });
                 let (Some(mode), Some(key)) = (mode, key) else {
-                    return vec![Action::Fatal("Malformed session description".into())];
+                    return vec![Action::Fatal(tr("Malformed session description").into())];
                 };
                 if key.len() != 32 {
-                    return vec![Action::Fatal("Malformed session description".into())];
+                    return vec![Action::Fatal(tr("Malformed session description").into())];
                 }
                 let version = u16_of("dave_protocol_version").unwrap_or(0);
                 let (dave, out) = Dave::new(self.id.user_id, self.id.channel_id, version);
