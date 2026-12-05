@@ -581,6 +581,12 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
             action: Ui::CopyText(m),
             danger: false,
         });
+        v.push(Item {
+            icon: Icon::MessageSquareText,
+            label: tr("Select Text"),
+            action: Ui::Select(crate::app::text_select::SelectUi::Open(m)),
+            danger: false,
+        });
     }
     v.push(Item {
         icon: Icon::Link,

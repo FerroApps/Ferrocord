@@ -92,6 +92,7 @@ impl App {
     pub(super) fn reset_channel_ui(&mut self) {
         self.reply = None;
         self.editing = None;
+        self.selecting = None;
         self.menu = None;
         self.emoji_picker = None;
         // A picker left open would send to the newly opened channel.
@@ -517,6 +518,7 @@ impl App {
         if !self.is_mine(msg) || !matches!(msg.kind, 0 | 19) {
             return Task::none();
         }
+        self.selecting = None;
         self.editing = Some(Editing {
             channel: c,
             message: m,
@@ -705,7 +707,7 @@ impl App {
             self.status_menu = false;
             return Task::none();
         }
-        if self.editing.take().is_some() {
+        if self.editing.take().is_some() || self.selecting.take().is_some() {
             return focus(composer_id());
         }
         if self.search.panel_visible() || self.search.open {

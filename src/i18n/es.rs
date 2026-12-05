@@ -696,6 +696,12 @@ pub static ES: &[(&str, &str)] = &[
     ("Edit Message", "Editar mensaje"),
     ("Reply", "Responder"),
     ("Copy Text", "Copiar texto"),
+    ("Select Text", "Seleccionar texto"),
+    ("Done", "Listo"),
+    (
+        "Ctrl+C copies the selection. Escape to finish.",
+        "Ctrl+C copia la selección. Escape para terminar.",
+    ),
     ("Copy Message Link", "Copiar enlace del mensaje"),
     ("Copy Message ID", "Copiar ID del mensaje"),
     ("Delete Message", "Eliminar mensaje"),

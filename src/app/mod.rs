@@ -44,6 +44,7 @@ pub mod servers;
 pub mod settings;
 pub mod state;
 pub mod stickers;
+pub mod text_select;
 mod updates;
 pub mod upload;
 pub mod video;
@@ -212,6 +213,8 @@ pub struct App {
     pub lightbox: Option<lightbox::Lightbox>,
     /// The right-click menu of an image.
     pub image_menu: Option<media_menu::ImageMenu>,
+    /// The message whose text is open for selection ("Select Text").
+    pub selecting: Option<text_select::Selecting>,
     boot_at: Instant,
     first_frame_logged: bool,
     fonts_ready: bool,
@@ -389,6 +392,7 @@ impl App {
             pending_link: None,
             lightbox: None,
             image_menu: None,
+            selecting: None,
             boot_at,
             first_frame_logged: false,
             fonts_ready: false,
@@ -1435,6 +1439,7 @@ impl App {
             Ui::Roles(r) => self.update_roles(r),
             Ui::Friends(f) => self.update_friends(f),
             Ui::Media(m) => self.update_media(m),
+            Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
                 if f && let Some(c) = self.open_channel() {

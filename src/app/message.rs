@@ -212,6 +212,8 @@ pub enum Ui {
     Admin(super::guild_admin::AdminUi),
     /// Image menu / viewer actions (copy, save, link).
     Media(super::media_menu::MediaUi),
+    /// "Select Text" on a message.
+    Select(super::text_select::SelectUi),
     /// Channel administration (create, edit, delete, move).
     Channel(super::channel_admin::ChannelUi),
     /// Roles page and member moderation.

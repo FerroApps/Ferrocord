@@ -393,6 +393,8 @@ fn message<'a>(
     let mut body = column![].spacing(4).width(Length::Fill);
     if let Some(e) = editing {
         body = body.push(edit_box(app, e));
+    } else if let Some(s) = app.selecting(m.id) {
+        body = body.push(select_box(app, s));
     } else if !m.content.is_empty() && (!m.content_is_gif_link() || !app.show_embeds()) {
         let content = markdown::render(app, m.id, &m.content, base, app.chat_font());
         if m.edited {
@@ -795,6 +797,36 @@ fn edit_box<'a>(app: &'a App, e: &'a crate::app::actions::Editing) -> El<'a> {
             text(tr(" • enter to ")).size(12).color(p.text_muted),
             link(tr("save"), Ui::SubmitEdit),
         ]
+    ]
+    .spacing(4)
+    .into()
+}
+
+/// "Select Text": the message text in a read-only editor (no border, the
+/// chat's own size and colour) with a line saying how to copy and leave.
+fn select_box<'a>(app: &'a App, s: &'a crate::app::text_select::Selecting) -> El<'a> {
+    use crate::app::text_select::{SELECT_ID, SelectUi};
+    let p = app.theme.palette;
+    let input = text_editor(&s.content)
+        .id(iced::widget::Id::new(SELECT_ID))
+        .on_action(|a| ui(Ui::Select(SelectUi::Action(a))))
+        .size(app.chat_font())
+        .font(INTER)
+        .padding(0)
+        .style(theme::editor(p, Color::TRANSPARENT));
+    let done = button(text(tr("Done")).size(12).color(p.link))
+        .padding(0)
+        .on_press(ui(Ui::Select(SelectUi::Close)))
+        .style(theme::link_button(p));
+    column![
+        input,
+        row![
+            text(tr("Ctrl+C copies the selection. Escape to finish."))
+                .size(12)
+                .color(p.text_muted),
+            done,
+        ]
+        .spacing(8)
     ]
     .spacing(4)
     .into()

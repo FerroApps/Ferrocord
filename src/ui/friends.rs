@@ -568,7 +568,16 @@ fn request_row<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         .messages
         .get(&c.id)
         .and_then(|w| w.messages.back())
-        .map(|m| super::plain_text(app, &m.content))
+        .map(|m| {
+            super::plain_text(
+                app,
+                app.chat
+                    .channels
+                    .get(&m.channel_id)
+                    .and_then(|c| c.guild_id),
+                &m.content,
+            )
+        })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| tr("Sent you a message").into());
     let busy = app.friends.busy_requests.contains(&c.id);
