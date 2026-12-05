@@ -85,6 +85,9 @@ sys-locale = "0.3"
 iana-time-zone = "0.1"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
 arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
+# Native Wayland drag and drop (`src/wayland_dnd`): the window's raw wl_display / wl_surface
+# (already in the tree via iced/winit, same 0.6).
+raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "gif", "webp"] }
 # Voice: Discord's mandatory audio/video E2EE (DAVE, MLS via OpenMLS), pure Rust.
 davey = "0.2"
@@ -154,6 +157,11 @@ resvg = { version = "0.45", default-features = false }
 # In-app updater: reads the release tarball (`update::extract`, our own
 # safe extraction on top of its header parser); no xattr support needed.
 tar = { version = "0.4", default-features = false }
+# Native Wayland drag and drop (`src/wayland_dnd`): a data device on winit's own display.
+# All three are already in the tree via winit / smithay-client-toolkit with these features.
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+rustix = { version = "1", features = ["event", "pipe"] }
 
 [dev-dependencies]
 # Fake voice gateway (MLS external sender) for the DAVE loopback test; same

@@ -30,6 +30,8 @@ pub enum Message {
     Plugin(super::plugins::PluginMsg),
     /// In-app updater (`crate::update`).
     Update(crate::update::UpdateMsg),
+    /// Native Wayland drag and drop (`app::dnd`).
+    Dnd(super::dnd::DndMsg),
 }
 
 /// User input.
