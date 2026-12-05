@@ -783,6 +783,7 @@ and an answer below it with `inline code` and a [link](https://example.com)",
                 content_type: Some("image/png".into()),
                 width: Some(400),
                 height: Some(225),
+                placeholder: None,
             }];
         }
         out.push(m);
@@ -954,6 +955,7 @@ fn showcase() -> Vec<Message> {
         content_type: Some("image/png".into()),
         width: Some(400),
         height: Some(225),
+        placeholder: None,
     }];
     let mut c = gm(
         CH_SHOWCASE,
@@ -972,6 +974,7 @@ fn showcase() -> Vec<Message> {
         content_type: Some("application/pdf".into()),
         width: None,
         height: None,
+        placeholder: None,
     }];
     let mut d = gm(CH_SHOWCASE, 95, 0, 5, &[ROLE_BOT], "");
     d.embeds = vec![Embed {
@@ -1052,6 +1055,21 @@ fn showcase() -> Vec<Message> {
         content_type: Some("video/mp4".into()),
         width: Some(1280),
         height: Some(720),
+        placeholder: None,
+    }];
+    // A video whose poster is not loaded (the mock has no media proxy):
+    // its ThumbHash placeholder is drawn blurred instead.
+    let mut v2 = gm(CH_SHOWCASE, 0, 0, 4, &[], "");
+    v2.attachments = vec![Attachment {
+        id: Snowflake(5004),
+        filename: "crash-repro.mp4".into(),
+        size: 6_595_215,
+        url: "mock://video/2".into(),
+        proxy_url: None,
+        content_type: Some("video/mp4".into()),
+        width: Some(1280),
+        height: Some(720),
+        placeholder: Some(MOCK_THUMBHASH.into()),
     }];
     // An animated GIF attachment (plays by itself, see `app::media_anim`).
     let mut i = gm(CH_SHOWCASE, 0, 1, 5, &[], "");
@@ -1064,9 +1082,13 @@ fn showcase() -> Vec<Message> {
         content_type: Some("image/gif".into()),
         width: Some(MOCK_ANIM_SIZE.0),
         height: Some(MOCK_ANIM_SIZE.1),
+        placeholder: None,
     }];
-    vec![d, b, c, a, e, f, g, h, v, i]
+    vec![d, b, c, a, e, f, g, h, v, v2, i]
 }
+
+/// ThumbHash of a gradient (see `media::thumbhash` tests).
+pub const MOCK_THUMBHASH: &str = "4AcKPZxwd3dweHiIiHiIiHCACPd4";
 
 /// The MP4 of the mock `gifv` embed (its frames come from
 /// [`mock_gifv_frames`]; the still is `mock://gif/1`).

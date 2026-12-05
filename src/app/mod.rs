@@ -662,6 +662,7 @@ impl App {
                     channel: Some(mock::CH_SHOWCASE),
                 };
                 self.chat.mark_read(mock::CH_SHOWCASE);
+                self.decode_placeholders();
             }
             Some(s @ (ScreenshotScreen::Video | ScreenshotScreen::VideoFullscreen)) => {
                 self.auth = AuthState::LoggedIn {
@@ -2408,7 +2409,37 @@ impl App {
     }
 
     /// Fetches avatars / icons / attachment previews that are visible now.
+    /// Decodes the ThumbHash placeholders of the videos near the bottom of
+    /// the open channel (the same window `request_images` fetches) whose
+    /// poster has not arrived: tiny (<= 32 x 32), decoded once here, never
+    /// in `view`.
+    fn decode_placeholders(&mut self) {
+        let Some(w) = self.open_channel().and_then(|c| self.chat.messages.get(&c)) else {
+            return;
+        };
+        let mut fresh = Vec::new();
+        for m in w.messages.iter().rev().take(60) {
+            for c in m.attachments.iter().filter_map(Clip::from_attachment) {
+                if let (Some(key), Some(hash)) = (c.placeholder_key(), &c.placeholder)
+                    && self.images.get(&key).is_none()
+                    && c.poster
+                        .as_deref()
+                        .is_none_or(|p| self.images.get(p).is_none())
+                    && let Some(img) = crate::media::thumbhash::decode_base64(hash)
+                {
+                    fresh.push((key, img));
+                }
+            }
+        }
+        for (key, (w, h, px)) in fresh {
+            let size = px.len();
+            self.images
+                .insert(key, iced::widget::image::Handle::from_rgba(w, h, px), size);
+        }
+    }
+
     fn request_images(&mut self) -> Task<Message> {
+        self.decode_placeholders();
         let profiles = self.request_profiles();
         if self.cfg.mock {
             return profiles;

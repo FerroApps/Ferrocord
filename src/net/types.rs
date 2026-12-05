@@ -569,6 +569,8 @@ pub struct WireAttachment {
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
 }
 
 impl From<WireAttachment> for Attachment {
@@ -582,6 +584,7 @@ impl From<WireAttachment> for Attachment {
             content_type: w.content_type,
             width: w.width,
             height: w.height,
+            placeholder: w.placeholder.filter(|p| !p.is_empty() && p.len() <= 64),
         }
     }
 }

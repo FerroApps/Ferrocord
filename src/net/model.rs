@@ -534,6 +534,10 @@ pub struct Attachment {
     pub content_type: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// ThumbHash (base64) of the picture / first video frame, drawn
+    /// blurred while the real one loads.
+    #[serde(default)]
+    pub placeholder: Option<String>,
 }
 
 impl fmt::Debug for Attachment {

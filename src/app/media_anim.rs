@@ -355,6 +355,7 @@ mod tests {
             content_type: ct.map(Into::into),
             width: None,
             height: None,
+            placeholder: None,
         }
     }
 

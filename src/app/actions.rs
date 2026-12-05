@@ -1691,6 +1691,7 @@ fn mock_upload_stream(
                         content_type: None,
                         width: None,
                         height: None,
+                        placeholder: None,
                     })
                     .collect();
                 return Some((UploadEvent::Done(Ok(Box::new(m))), i + 1));
