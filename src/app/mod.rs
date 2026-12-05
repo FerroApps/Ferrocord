@@ -8,6 +8,7 @@ pub mod channel_admin;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
+pub mod dnd;
 pub mod embeds;
 pub mod emoji;
 pub mod features;
@@ -214,6 +215,9 @@ pub struct App {
     /// Main-window lifecycle (visible / hidden to the tray).
     pub win: WindowState,
     window_id: Option<iced::window::Id>,
+    /// Native Wayland file drops for the open window (`None` elsewhere:
+    /// X11 / XWayland, Windows and macOS get winit's `FileDropped`).
+    dnd: Option<dnd::WindowDnd>,
     /// Size and position remembered while the window is closed.
     geometry: Option<Geometry>,
     pub prefs: Prefs,
@@ -362,6 +366,7 @@ impl App {
             window_opened: false,
             win,
             window_id: None,
+            dnd: None,
             geometry: None,
             prefs,
             autostart: false,
@@ -1196,6 +1201,7 @@ impl App {
             Message::Voice(ev) => self.on_voice_event(ev),
             Message::Plugin(m) => self.on_plugin(m),
             Message::Update(m) => self.on_update(m),
+            Message::Dnd(m) => self.on_dnd(m),
         };
         let task = match self.toast_timer(toast_before) {
             Some(t) => Task::batch([task, t]),
@@ -2658,6 +2664,9 @@ impl App {
         }
         if let Some(p) = self.plugin_subscription() {
             subs.push(p);
+        }
+        if let Some(d) = self.dnd_subscription() {
+            subs.push(d);
         }
         if self.cfg.mock {
             return Subscription::batch(subs);
