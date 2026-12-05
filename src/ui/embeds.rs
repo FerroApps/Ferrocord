@@ -15,6 +15,7 @@ use crate::app::embeds::{
 use crate::app::lightbox::Lightbox;
 use crate::app::media_menu::ImageRef;
 use crate::app::{App, Message, Ui, now_ms};
+use crate::i18n::tr;
 use crate::media::clip::Clip;
 use crate::net::model::{self as model, Embed};
 
@@ -180,7 +181,16 @@ fn media_slot<'a>(
         .center_y(h)
         .style(theme::rounded_bg(app.theme.palette.bg_app, radius))
         .into(),
-        None => placeholder(app, b.w, b.h, Icon::Image),
+        None => placeholder(
+            app,
+            b.w,
+            b.h,
+            // A failed download shows as broken, not as loading forever.
+            match b.key.as_deref() {
+                Some(k) if app.image_failed(k) => Icon::TriangleAlert,
+                _ => Icon::Image,
+            },
+        ),
     }
 }
 
@@ -335,27 +345,41 @@ fn video_view<'a>(
         return video::inline(app, &clip);
     }
     let poster = media_slot(app, m, b, ContentFit::Contain, 4.0, spoiler);
-    let play = container(icon(Icon::Play, 26.0, Color::WHITE))
-        .width(56)
-        .height(56)
-        .center_x(56)
-        .center_y(56)
-        .style(theme::rounded_bg(
-            Color {
-                a: 0.65,
-                ..Color::BLACK
-            },
-            28.0,
-        ));
+    // Not playable here (an HLS stream, a page, an iframe player): say where
+    // the click goes instead of showing a play button that cannot play.
+    let play: El<'a> = container(
+        row![
+            icon(Icon::ExternalLink, 18.0, Color::WHITE),
+            text(tr("Open in browser"))
+                .size(14)
+                .font(INTER_SEMIBOLD)
+                .color(Color::WHITE),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([10, 16]))
+    .style(theme::rounded_bg(
+        Color {
+            a: 0.65,
+            ..Color::BLACK
+        },
+        22.0,
+    ))
+    .into();
     let overlay = container(play)
         .width(b.w as f32)
         .height(b.h as f32)
         .center_x(b.w as f32)
         .center_y(b.h as f32);
-    let stacked: El<'a> = stack![poster, overlay].into();
     let msg = match embeds::video_action(e, &|u| app.is_allowed_media(u)) {
         VideoAction::Browser(u) => Some(Ui::ConfirmLink(u)),
         _ => None,
+    };
+    let stacked: El<'a> = if msg.is_some() {
+        stack![poster, overlay].into()
+    } else {
+        poster
     };
     let mut btn = button(stacked).padding(0).style(theme::link_button(p));
     if let Some(msg) = msg {

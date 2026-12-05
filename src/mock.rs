@@ -1084,7 +1084,71 @@ fn showcase() -> Vec<Message> {
         height: Some(MOCK_ANIM_SIZE.1),
         placeholder: None,
     }];
-    vec![d, b, c, a, e, f, g, h, v, v2, i]
+    vec![
+        d,
+        b,
+        c,
+        a,
+        e,
+        f,
+        g,
+        h,
+        v,
+        v2,
+        i,
+        x_video_post(),
+        x_photos_post(),
+    ]
+}
+
+/// An x.com-style post with a video: author, text, footer, the video on
+/// the media proxy (plays inline) and its thumbnail as the poster.
+fn x_video_post() -> Message {
+    let url = "https://x.example.com/ferris/status/2";
+    let mut m = gm(CH_SHOWCASE, 0, 2, 3, &[], url);
+    m.embeds = vec![Embed {
+        kind: Some("rich".into()),
+        url: Some(url.into()),
+        description: Some("New crab walk just dropped".into()),
+        color: Some(0x000000),
+        author_name: Some("Ferris (@ferris)".into()),
+        author_url: Some("https://x.example.com/ferris".into()),
+        footer: Some("X".into()),
+        thumbnail: Some(proxied("mock://embed/tw2", 400, 267)),
+        video: Some(EmbedVideo {
+            url: "https://video.example.com/crab.mp4?tag=12".into(),
+            proxy_url: Some("mock://video/crab.mp4".into()),
+            width: Some(1280),
+            height: Some(720),
+        }),
+        ..Default::default()
+    }];
+    m
+}
+
+/// An x.com-style post with two photos: two embeds sharing one `url`,
+/// grouped into one card with a 2-image grid.
+fn x_photos_post() -> Message {
+    let url = "https://x.example.com/ferris/status/3";
+    let mut m = gm(CH_SHOWCASE, 0, 3, 2, &[], url);
+    m.embeds = vec![
+        Embed {
+            kind: Some("rich".into()),
+            url: Some(url.into()),
+            description: Some("Two photos from RustConf".into()),
+            author_name: Some("Alice (@alice)".into()),
+            footer: Some("X".into()),
+            image: Some(proxied("mock://embed/tw3", 400, 267)),
+            ..Default::default()
+        },
+        Embed {
+            kind: Some("rich".into()),
+            url: Some(url.into()),
+            image: Some(proxied("mock://embed/tw4", 400, 267)),
+            ..Default::default()
+        },
+    ];
+    m
 }
 
 /// ThumbHash of a gradient (see `media::thumbhash` tests).

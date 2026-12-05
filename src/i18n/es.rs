@@ -1704,4 +1704,5 @@ pub static ES: &[(&str, &str)] = &[
         "The image could not be saved.",
         "No se pudo guardar la imagen.",
     ),
+    ("Open in browser", "Abrir en el navegador"),
 ];

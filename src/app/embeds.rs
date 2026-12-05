@@ -158,6 +158,35 @@ pub struct Plan {
 
 /// Videos the card shows as a poster with a play button: not GIFs, which are
 /// drawn bare.
+/// A second URL to try when a picture from Discord's media proxy could not
+/// be decoded (AVIF, HEIC, odd WebP...): the same file converted to PNG by
+/// the proxy. `None` for other hosts or when a format is already asked.
+pub fn proxy_png_fallback(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let host = u.host_str()?;
+    let proxy = host == "media.discordapp.net"
+        || (host.starts_with("images-ext-") && host.ends_with(".discordapp.net"));
+    if !proxy || u.query_pairs().any(|(k, _)| k == "format") {
+        return None;
+    }
+    let sep = if u.query().is_some() { '&' } else { '?' };
+    Some(format!("{url}{sep}format=png"))
+}
+
+/// The poster of a video embed: its thumbnail / image through the proxy,
+/// else the first frame the media proxy renders from the video itself.
+pub fn video_poster(e: &Embed, w: u32, h: u32) -> Option<String> {
+    if let Some(m) = e.thumbnail.as_ref().or(e.image.as_ref()) {
+        return Some(m.download_url().to_owned());
+    }
+    let p = e.video.as_ref()?.proxy_url.as_deref()?;
+    let u = url::Url::parse(p).ok()?;
+    let host = u.host_str()?;
+    (host == "media.discordapp.net"
+        || (host.starts_with("images-ext-") && host.ends_with(".discordapp.net")))
+    .then(|| crate::media::clip::poster_url(p, w, h))
+}
+
 pub fn is_video_card(e: &Embed) -> bool {
     e.video.is_some() && e.kind.as_deref() != Some("gifv")
 }
@@ -196,7 +225,7 @@ pub fn plan(g: &Group<'_>) -> Plan {
         // Scale up as well: posters of 320x180 still fill the card.
         let (bw, bh) = fit_size(w * 100, h * 100, MAX_MEDIA_W, MAX_MEDIA_H);
         p.large = Some(MediaBox {
-            key: poster.map(|m| m.download_url().to_owned()),
+            key: video_poster(e, bw, bh),
             link: poster.map(|m| m.url.clone()),
             w: bw,
             h: bh,
@@ -708,6 +737,116 @@ mod tests {
         e.video.as_mut().unwrap().url = "file:///x".into();
         assert_eq!(video_action(&e, &allow), VideoAction::None);
         assert_eq!(video_action(&Embed::default(), &allow), VideoAction::None);
+    }
+
+    #[test]
+    fn x_style_videos_and_posters() {
+        let allow = |u: &str| u.starts_with("https://images-ext-1.discordapp.net/");
+        let proxied = "https://images-ext-1.discordapp.net/external/h/%3Ftag%3D12/https/video.twimg.com/v/a.mp4";
+        let mut e = Embed {
+            kind: Some("rich".into()),
+            url: Some("https://x.com/u/status/1".into()),
+            video: Some(EmbedVideo {
+                url: "https://video.twimg.com/v/a.mp4?tag=12".into(),
+                proxy_url: Some(proxied.into()),
+                width: Some(1280),
+                height: Some(720),
+            }),
+            ..Default::default()
+        };
+        // MP4 on the proxy: plays inline.
+        assert_eq!(video_action(&e, &allow), VideoAction::Play(proxied.into()));
+        // No thumbnail: the proxy renders the poster from the video itself.
+        let poster = video_poster(&e, 400, 225).unwrap();
+        assert!(
+            poster.starts_with(proxied) && poster.ends_with("format=webp&width=400&height=225")
+        );
+        // A thumbnail wins (through its proxy URL).
+        e.thumbnail = Some(EmbedMedia {
+            url: "https://pbs.twimg.com/t.jpg".into(),
+            proxy_url: Some(
+                "https://images-ext-1.discordapp.net/external/t/https/pbs.twimg.com/t.jpg".into(),
+            ),
+            width: Some(1280),
+            height: Some(720),
+        });
+        assert!(
+            video_poster(&e, 400, 225)
+                .unwrap()
+                .ends_with("pbs.twimg.com/t.jpg")
+        );
+        // HLS only: the post opens in the browser, never a dead play button.
+        if let Some(v) = e.video.as_mut() {
+            v.url = "https://video.twimg.com/v/a.m3u8".into();
+            v.proxy_url = Some(
+                "https://images-ext-1.discordapp.net/external/h/https/video.twimg.com/v/a.m3u8"
+                    .into(),
+            );
+        }
+        assert_eq!(
+            video_action(&e, &allow),
+            VideoAction::Browser("https://x.com/u/status/1".into())
+        );
+        // The original host is never fetched for the poster either.
+        e.thumbnail = None;
+        if let Some(v) = e.video.as_mut() {
+            v.proxy_url = None;
+        }
+        assert_eq!(video_poster(&e, 400, 225), None);
+    }
+
+    #[test]
+    fn photo_posts_sharing_a_url_become_one_gallery() {
+        let url = "https://x.com/u/status/9";
+        let lead = Embed {
+            url: Some(url.into()),
+            description: Some("two photos".into()),
+            image: Some(media("a", 800, 600)),
+            ..Default::default()
+        };
+        let more = Embed {
+            url: Some(url.into()),
+            image: Some(media("b", 800, 600)),
+            ..Default::default()
+        };
+        let other = Embed {
+            url: Some("https://x.com/u/status/10".into()),
+            image: Some(media("c", 800, 600)),
+            ..Default::default()
+        };
+        let embeds = [lead, more, other];
+        let groups = group_embeds(&embeds);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].images().len(), 2);
+        assert_eq!(plan(&groups[0]).grid.len(), 2);
+        assert_eq!(groups[1].images().len(), 1);
+    }
+
+    #[test]
+    fn undecodable_proxy_pictures_retry_as_png() {
+        assert_eq!(
+            proxy_png_fallback(
+                "https://images-ext-1.discordapp.net/external/h/https/a.example/p.avif"
+            ),
+            Some(
+                "https://images-ext-1.discordapp.net/external/h/https/a.example/p.avif?format=png"
+                    .into()
+            )
+        );
+        assert_eq!(
+            proxy_png_fallback("https://media.discordapp.net/attachments/1/2/p.heic?ex=1&hm=2"),
+            Some("https://media.discordapp.net/attachments/1/2/p.heic?ex=1&hm=2&format=png".into())
+        );
+        // Already converted, or not the proxy: no second try.
+        assert_eq!(
+            proxy_png_fallback("https://media.discordapp.net/a/p?format=webp"),
+            None
+        );
+        assert_eq!(
+            proxy_png_fallback("https://cdn.discordapp.com/a/p.avif"),
+            None
+        );
+        assert_eq!(proxy_png_fallback("mock://embed/x"), None);
     }
 
     #[test]

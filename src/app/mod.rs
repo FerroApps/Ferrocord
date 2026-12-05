@@ -254,6 +254,30 @@ pub fn now_ms() -> u64 {
     mock::now_ms()
 }
 
+/// Downloads a picture and checks it decodes within the limits; failures
+/// are logged without the URL (signed / personal) and give `None`.
+async fn fetch_picture(rest: &crate::net::rest::RestClient, url: &str) -> Option<Vec<u8>> {
+    let b = match rest.fetch_bytes(url).await {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::debug!(error = %e, "picture download failed");
+            return None;
+        }
+    };
+    let checked = tokio::task::spawn_blocking(move || {
+        crate::net::rest::check_image_dimensions(&b).map(|_| b)
+    })
+    .await
+    .ok()?;
+    match checked {
+        Ok(b) => Some(b),
+        Err(e) => {
+            tracing::debug!(error = %e, "picture not decodable");
+            None
+        }
+    }
+}
+
 impl App {
     pub fn boot(cfg: Config) -> (Self, Task<Message>) {
         let boot_at = crate::config::PROCESS_START
@@ -2593,15 +2617,14 @@ impl App {
                 let rest = self.rest.clone();
                 Task::perform(
                     async move {
-                        let bytes = match rest.fetch_bytes(&url).await {
-                            Ok(b) => tokio::task::spawn_blocking(move || {
-                                crate::net::rest::check_image_dimensions(&b).map(|_| b)
-                            })
-                            .await
-                            .ok()
-                            .and_then(|r| r.ok()),
-                            Err(_) => None,
-                        };
+                        let mut bytes = fetch_picture(&rest, &url).await;
+                        // A proxied picture we cannot decode (AVIF, HEIC...):
+                        // ask the proxy for the same picture as PNG.
+                        if bytes.is_none()
+                            && let Some(alt) = embeds::proxy_png_fallback(&url)
+                        {
+                            bytes = fetch_picture(&rest, &alt).await;
+                        }
                         (url, bytes)
                     },
                     |(key, bytes)| Message::Done(Done::Image { key, bytes }),
@@ -2635,11 +2658,18 @@ impl App {
 
     /// Whether `url` may be downloaded (Discord's CDN / media proxy only).
     pub fn is_allowed_media(&self, url: &str) -> bool {
-        self.rest.is_allowed_media_url(url)
+        // Mock media "plays" through the scripted mock player.
+        (self.cfg.mock && url.starts_with("mock://")) || self.rest.is_allowed_media_url(url)
     }
 
     pub fn image(&self, key: &str) -> Option<&iced::widget::image::Handle> {
         self.images.get(key)
+    }
+
+    /// Whether `key` failed to download or decode (a broken picture, not
+    /// "loading").
+    pub fn image_failed(&self, key: &str) -> bool {
+        self.images.is_failed(key)
     }
 
     /// The picker still of the GIF with this page URL.
