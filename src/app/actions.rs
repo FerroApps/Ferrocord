@@ -593,7 +593,11 @@ impl App {
             return Task::none();
         };
         let allowed = self.chat.message(c, m).is_some_and(|msg| {
-            super::embeds::can_suppress(msg, self.is_mine(msg), self.chat.can_manage_messages(c))
+            super::embeds::can_suppress(
+                msg,
+                self.is_mine(msg),
+                self.chat.can_suppress_others_embeds(c),
+            )
         });
         if !allowed {
             return Task::none();

@@ -22,7 +22,7 @@ use crate::net::model::{self as model, Embed};
 /// card), with the "X" that suppresses them when the user may.
 pub fn message_embeds<'a>(app: &'a App, m: &'a model::Message) -> Vec<El<'a>> {
     let mine = Some(m.author.id) == app.chat.me_id();
-    let can = embeds::can_suppress(m, mine, app.chat.can_manage_messages(m.channel_id));
+    let can = embeds::can_suppress(m, mine, app.chat.can_suppress_others_embeds(m.channel_id));
     embeds::group_embeds(embeds::visible_embeds(m))
         .into_iter()
         .map(|g| {

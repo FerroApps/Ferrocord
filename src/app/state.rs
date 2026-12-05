@@ -474,6 +474,18 @@ impl ChatState {
         self.channel_permissions(c) & permissions::MANAGE_MESSAGES != 0
     }
 
+    /// Whether the user may suppress the embeds of OTHER people's messages
+    /// in `c`: only in a server channel, with Manage Messages there. In
+    /// DMs and group DMs (whose permissions read as "all" for pins) nobody
+    /// may, not even the group owner: the API answers "Missing
+    /// Permissions".
+    pub fn can_suppress_others_embeds(&self, c: ChannelId) -> bool {
+        self.channels
+            .get(&c)
+            .is_some_and(|ch| ch.guild_id.is_some())
+            && self.can_manage_messages(c)
+    }
+
     /// A channel of `g` where the current user may create an invite: `pref`
     /// when allowed there, else the first one in list order.
     pub fn invite_channel(&self, g: GuildId, pref: Option<ChannelId>) -> Option<ChannelId> {
@@ -2252,6 +2264,10 @@ mod tests {
         assert!(s.can_manage_messages(mock::CH_GENERAL));
         // Unknown channel.
         assert!(!s.can_manage_messages(Snowflake(999_999)));
+        // Pins are open in DMs, suppressing others' embeds is not.
+        assert!(!s.can_suppress_others_embeds(mock::DM_ALICE));
+        assert!(!s.can_suppress_others_embeds(mock::DM_GROUP));
+        assert!(s.can_suppress_others_embeds(mock::CH_GENERAL));
     }
 
     #[test]
