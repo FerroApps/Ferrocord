@@ -403,6 +403,13 @@ pub fn ready() -> ReadyData {
         read_states,
         guild_order: vec![GUILD_RUST, GUILD_ICED, GUILD_LINUX, GUILD_GAMES, GUILD_CAFE],
         my_roles: vec![(GUILD_RUST, vec![ROLE_MEMBER])],
+        // Carol has a server nickname in the Rust server only.
+        members: vec![MemberInfo {
+            guild: GUILD_RUST,
+            user: Snowflake(4),
+            roles: vec![ROLE_MEMBER],
+            nick: rust_nick(4).map(str::to_owned),
+        }],
         muted_guilds: vec![],
         muted_channels: vec![],
         suppress_everyone: vec![],
@@ -500,12 +507,17 @@ pub fn relationships() -> Vec<Relationship> {
     .collect()
 }
 
+/// Server nicknames in the mock Rust server.
+pub fn rust_nick(n: u64) -> Option<&'static str> {
+    (n == 4).then_some("Crab Carol")
+}
+
 /// Member list of the mock Rust server, as the server would send it.
 pub fn member_list() -> MemberListUpdate {
     let member = |n: u64, roles: &[RoleId], presence: Presence| {
         MemberItem::Member(Box::new(MemberEntry {
             user: user(n),
-            nick: None,
+            nick: rust_nick(n).map(str::to_owned),
             roles: roles.to_vec(),
             presence,
             activities: cosmetics::activities(n),
@@ -564,6 +576,8 @@ pub fn text_message(channel: ChannelId, id: MessageId, author: User, content: &s
         mention_roles: vec![],
         mention_everyone: false,
         author_roles: vec![],
+        author_nick: None,
+        has_member: false,
         reply_to: None,
         referenced: None,
         reactions: vec![],

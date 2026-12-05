@@ -463,7 +463,7 @@ fn message<'a>(
             cosmetics::name(
                 app,
                 &m.author,
-                m.author.display_name(),
+                app.chat.author_name(m.guild_id.or(c.guild_id), m),
                 app.chat_font(),
                 INTER_MEDIUM,
                 name_color
@@ -611,13 +611,15 @@ fn reply_header<'a>(
                     &model::Message {
                         author: a.clone(),
                         author_roles: vec![],
+                        author_nick: None,
+                        has_member: false,
                         ..m.clone()
                     },
                 )
                 .map(theme::from_int)
                 .unwrap_or(p.text_secondary);
             inner = inner.push(avatar(app, a, 16.0)).push(emoji_text(
-                format!("@{}", a.display_name()),
+                format!("@{}", app.chat.display_name(m.guild_id.or(c.guild_id), a)),
                 14.0,
                 color,
                 INTER_MEDIUM,
@@ -963,7 +965,7 @@ fn compact_line<'a>(
             cosmetics::name(
                 app,
                 &m.author,
-                m.author.display_name(),
+                app.chat.author_name(m.guild_id.or(c.guild_id), m),
                 app.chat_font(),
                 INTER_MEDIUM,
                 name_color,
@@ -1149,7 +1151,7 @@ fn reply_bar<'a>(app: &'a App, c: &Channel) -> Option<El<'a>> {
     let mut row_ = row![
         text(tr("Replying to ")).size(14).color(p.text_secondary),
         container(emoji_text(
-            r.author.display_name(),
+            app.chat.display_name(c.guild_id, &r.author),
             14.0,
             p.text_primary,
             INTER_SEMIBOLD,

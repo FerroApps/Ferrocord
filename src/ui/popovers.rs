@@ -239,7 +239,14 @@ fn message_card<'a>(app: &'a App, m: &'a Msg, place: String, actions: Vec<El<'a>
     };
     let head = row![
         emoji_text(
-            m.author.display_name(),
+            app.chat.author_name(
+                m.guild_id.or_else(|| app
+                    .chat
+                    .channels
+                    .get(&m.channel_id)
+                    .and_then(|c| c.guild_id)),
+                m
+            ),
             15.0,
             p.header_text,
             INTER_MEDIUM,

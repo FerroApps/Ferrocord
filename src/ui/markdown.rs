@@ -25,6 +25,8 @@ struct Ctx<'a> {
     app: &'a App,
     msg: MessageId,
     revealed: bool,
+    /// Guild of the open channel: user mentions show server nicknames.
+    guild: Option<crate::net::model::GuildId>,
 }
 
 /// Renders a message body. `base` is the normal text colour.
@@ -34,6 +36,10 @@ pub fn render<'a>(app: &'a App, msg: MessageId, content: &str, base: Color, size
     let ctx = Ctx {
         app,
         msg,
+        guild: app
+            .open_channel()
+            .and_then(|c| app.chat.channels.get(&c))
+            .and_then(|c| c.guild_id),
         // "Show spoiler content": always, or in channels we moderate.
         revealed: app.revealed_spoilers.contains(&msg) || app.spoilers_revealed(app.open_channel()),
     };
@@ -363,7 +369,11 @@ fn inline<'a>(
                 let label = match i {
                     Inline::Everyone => "@everyone".to_string(),
                     Inline::Here => "@here".to_string(),
-                    other => ctx.app.chat.resolve_mention(other).unwrap_or_default(),
+                    other => ctx
+                        .app
+                        .chat
+                        .resolve_mention(ctx.guild, other)
+                        .unwrap_or_default(),
                 };
                 let color = match i {
                     Inline::RoleMention(id) => ctx

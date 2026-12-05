@@ -360,11 +360,10 @@ fn delete_role(app: &App) -> Option<El<'_>> {
     ))
 }
 
-fn user_name(app: &App, u: UserId) -> String {
+fn user_name(app: &App, g: GuildId, u: UserId) -> String {
     app.chat
-        .users
-        .get(&u)
-        .map(|u| u.display_name().to_owned())
+        .name_in(Some(g), u)
+        .map(str::to_owned)
         .unwrap_or_else(|| tr("this member").into())
 }
 
@@ -429,7 +428,7 @@ fn member_roles<'a>(
                 format!(
                     "{title} \u{2014} {name}",
                     title = tr("Roles"),
-                    name = user_name(app, user)
+                    name = user_name(app, g, user)
                 )
             ),
             note(
@@ -446,7 +445,7 @@ fn member_roles<'a>(
 fn moderate<'a>(app: &'a App, f: &'a ModForm) -> El<'a> {
     let t = &app.theme;
     let p = t.palette;
-    let name = user_name(app, f.user);
+    let name = user_name(app, f.guild, f.user);
     let (title, what, verb) = match f.kind {
         ModKind::Timeout => (
             trf(tr("Timeout {name}"), &[("name", &name)]),

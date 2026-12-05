@@ -977,10 +977,21 @@ fn delete_dialog(app: &App, c: ChannelId, m: MessageId) -> El<'_> {
             row![
                 avatar(app, &msg.author, 40.0),
                 column![
-                    text(msg.author.display_name().to_owned())
-                        .size(15)
-                        .font(INTER_MEDIUM)
-                        .color(p.header_text),
+                    text(
+                        app.chat
+                            .author_name(
+                                msg.guild_id.or_else(|| app
+                                    .chat
+                                    .channels
+                                    .get(&c)
+                                    .and_then(|ch| ch.guild_id)),
+                                msg
+                            )
+                            .to_owned()
+                    )
+                    .size(15)
+                    .font(INTER_MEDIUM)
+                    .color(p.header_text),
                     text(truncate_chars(&msg.content.replace('\n', " "), 140))
                         .size(14)
                         .color(p.text_normal),
