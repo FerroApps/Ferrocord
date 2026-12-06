@@ -1828,4 +1828,33 @@ pub static ES: &[(&str, &str)] = &[
         "¿Eliminar \u{201c}{name}\u{201d}? Se borrarán sus archivos, ajustes y datos guardados.",
     ),
     ("Installed · v{version}", "Instalado · v{version}"),
+    (
+        "The secret could not be saved in the system keyring.",
+        "No se pudo guardar el secreto en el llavero del sistema.",
+    ),
+    ("The secret is too long.", "El secreto es demasiado largo."),
+    (
+        "Enter a public domain name such as api.example.com (no IP addresses, local names or Discord hosts).",
+        "Escribe un nombre de dominio público como api.example.com (sin direcciones IP, nombres locales ni servidores de Discord).",
+    ),
+    (
+        "At most {count} hosts can be added to a plugin.",
+        "Se pueden añadir como máximo {count} servidores a un complemento.",
+    ),
+    (
+        "and the hosts you add on its card, now:",
+        "y los servidores que añadas en su tarjeta; ahora:",
+    ),
+    ("none yet", "ninguno todavía"),
+    ("Extra hosts", "Servidores adicionales"),
+    (
+        "Hosts you add here can be reached by this plugin too (HTTPS only, public domain names).",
+        "Este complemento también podrá conectarse a los servidores que añadas aquí (solo HTTPS y nombres de dominio públicos).",
+    ),
+    ("Add host", "Añadir servidor"),
+    (
+        "Saved: type to replace",
+        "Guardado: escribe para reemplazarlo",
+    ),
+    ("Not set", "Sin definir"),
 ];

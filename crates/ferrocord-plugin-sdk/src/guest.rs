@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use crate::abi::{
     self, ActionInput, CommandInput, Event, HttpResponse, LoadInfo, SettingChanged, TransformInput,
-    TransformOutput, hook,
+    TransformOutput, UsersResult, hook,
 };
 
 /// Implement the hooks you need; every method has a no-op default.
@@ -25,6 +25,15 @@ pub trait Plugin {
     fn transform(&mut self, _input: TransformInput) -> Option<String> {
         None
     }
+    /// Like [`Self::transform`], with an optional short toast after the
+    /// send (`notice`, e.g. "2 links cleaned"). Override this one instead
+    /// of `transform` to use it; the default wraps `transform`.
+    fn transform_output(&mut self, input: TransformInput) -> TransformOutput {
+        TransformOutput {
+            text: self.transform(input),
+            notice: None,
+        }
+    }
     /// A `/command` from the manifest's `[[commands]]`, typed by the user.
     fn command(&mut self, _input: CommandInput) {}
     /// A message context-menu action from the manifest's `[[actions]]`.
@@ -33,6 +42,8 @@ pub trait Plugin {
     fn setting_changed(&mut self, _key: String, _value: abi::SettingValue) {}
     /// Answer to an earlier [`crate::host::http_fetch`].
     fn http_response(&mut self, _response: HttpResponse) {}
+    /// Answer to an earlier [`crate::host::lookup_users`].
+    fn users(&mut self, _result: UsersResult) {}
 }
 
 thread_local! {
@@ -94,8 +105,8 @@ pub unsafe fn dispatch<P: Plugin>(plugin: &mut P, hook_id: i32, ptr: i32, len: i
         hook::UNLOAD => plugin.unload(),
         hook::EVENT => plugin.on_event(arg!(Event)),
         hook::TRANSFORM => {
-            let text = plugin.transform(arg!(TransformInput));
-            return match abi::encode(&TransformOutput { text }) {
+            let out = plugin.transform_output(arg!(TransformInput));
+            return match abi::encode(&out) {
                 Ok(b) => set_output(b),
                 Err(_) => -1,
             };
@@ -107,6 +118,7 @@ pub unsafe fn dispatch<P: Plugin>(plugin: &mut P, hook_id: i32, ptr: i32, len: i
             plugin.setting_changed(s.key, s.value);
         }
         hook::HTTP_RESPONSE => plugin.http_response(arg!(HttpResponse)),
+        hook::USERS => plugin.users(arg!(UsersResult)),
         _ => {}
     }
     0

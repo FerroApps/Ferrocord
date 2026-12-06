@@ -19,7 +19,7 @@ pub mod runtime;
 pub mod state;
 pub mod worker;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -37,6 +37,10 @@ use crate::net::model::{Message, Presence};
 pub const MAX_DECORATED: usize = 4096;
 /// HTTP requests one plugin may have in flight.
 pub const MAX_HTTP_INFLIGHT: u8 = 4;
+/// Message ids remembered as already restored (persisted decorations).
+const MAX_RESTORED: usize = 20_000;
+/// One transform notice per plugin per this many milliseconds.
+pub const NOTICE_INTERVAL_MS: u64 = 5_000;
 
 /// Decorations attached by plugins, keyed by message id.
 #[derive(Default)]
@@ -140,8 +144,11 @@ impl PendingInstall {
 pub struct Page {
     /// Plugin whose permissions are being shown before enabling.
     pub prompt: Option<String>,
-    /// Text being typed into string/int settings, by (plugin, key).
+    /// Text being typed into string/int/secret settings, by (plugin, key).
+    /// Secret drafts start empty and are never filled from the keyring.
     pub drafts: HashMap<(String, String), String>,
+    /// The "add a host" box of each plugin with `user_network_hosts`.
+    pub host_drafts: HashMap<String, String>,
     pub scanning: bool,
     pub tab: Tab,
     pub catalog: Catalog,
@@ -199,6 +206,15 @@ pub struct Plugins {
     pub http: Option<reqwest::Client>,
     /// ETag of the catalog index last fetched this session.
     pub catalog_etag: Option<String>,
+    /// The keyring (or the in-memory store in mock mode / tests) that the
+    /// plugin thread reads `secret` settings from.
+    pub secrets: Option<Arc<dyn crate::auth::secrets::SecretStore>>,
+    /// The logged-in user, handed to plugins with `read_messages`.
+    me: Option<abi::SelfUser>,
+    /// Messages whose persisted decorations were already asked for.
+    restored: HashSet<u64>,
+    /// When each plugin's last transform notice was shown.
+    pub notice_shown: HashMap<String, u64>,
 }
 
 impl Plugins {
@@ -219,6 +235,84 @@ impl Plugins {
             http_inflight: HashMap::new(),
             http: None,
             catalog_etag: None,
+            secrets: None,
+            me: None,
+            restored: HashSet::new(),
+            notice_shown: HashMap::new(),
+        }
+    }
+
+    /// The logged-in user changed (READY). Stored for plugins started
+    /// later; cheap when no plugin runs.
+    pub fn set_self(&mut self, me: Option<abi::SelfUser>) {
+        if self.me == me {
+            return;
+        }
+        self.me.clone_from(&me);
+        if let Some(r) = &self.running {
+            r.handle.send(worker::Job::SetSelf(me));
+        }
+    }
+
+    /// Whether any running plugin may decorate messages.
+    pub fn decorates(&self) -> bool {
+        self.active()
+            .iter()
+            .any(|m| m.has(manifest::Permission::Decorations))
+    }
+
+    /// Asks the plugin thread to re-apply persisted decorations of the
+    /// given (just loaded) messages; each message is asked for once.
+    pub fn restore(&mut self, ids: impl IntoIterator<Item = u64>) {
+        if !self.decorates() {
+            return;
+        }
+        if self.restored.len() > MAX_RESTORED {
+            self.restored.clear();
+        }
+        let fresh: Vec<u64> = ids
+            .into_iter()
+            .filter(|id| self.restored.insert(*id))
+            .take(worker::MAX_RESTORE)
+            .collect();
+        if !fresh.is_empty() {
+            self.send(worker::Job::Restore(fresh));
+        }
+    }
+
+    /// Forgets `id`'s decorations: on screen, on the plugin thread and in
+    /// the store file (`kv_path`; on a detached thread, since the plugin
+    /// thread may be stopping).
+    pub fn forget_decorations(&mut self, id: &str) {
+        self.decorations.remove_plugin(id);
+        self.send(worker::Job::ForgetDecorations(id.to_owned()));
+        // Restores must run again for the next plugin that persists.
+        self.restored.clear();
+        if let Some(path) = self.kv_path.clone().filter(|p| p.is_file()) {
+            let id = id.to_owned();
+            drop(install::detached("ferrocord-plugin-forget", move || {
+                let _ = kv::Kv::new(Some(path)).clear_decorations(&id);
+            }));
+        }
+    }
+
+    /// The user changed the hosts they added to `id`.
+    pub fn set_user_hosts(&mut self, id: &str, hosts: Vec<String>) {
+        self.send(worker::Job::SetHosts {
+            id: id.to_owned(),
+            hosts,
+        });
+    }
+
+    /// Whether a transform notice of `id` may be shown now (rate limit);
+    /// records it if so.
+    pub fn take_notice_slot(&mut self, id: &str, now_ms: u64) -> bool {
+        match self.notice_shown.get(id) {
+            Some(t) if now_ms.saturating_sub(*t) < NOTICE_INTERVAL_MS => false,
+            _ => {
+                self.notice_shown.insert(id.to_owned(), now_ms);
+                true
+            }
         }
     }
 
@@ -252,6 +346,10 @@ impl Plugins {
             match worker::spawn(self.kv_path.clone(), tx, crate::app::now_ms) {
                 Ok(handle) => {
                     self.generation += 1;
+                    if self.me.is_some() {
+                        handle.send(worker::Job::SetSelf(self.me.clone()));
+                    }
+                    self.restored.clear();
                     self.running = Some(Running {
                         handle,
                         generation: self.generation,
@@ -271,12 +369,14 @@ impl Plugins {
 
     /// Loads `m` from `source` (enabling must already be recorded).
     pub fn load(&mut self, m: &Manifest, source: worker::Source) {
-        let settings = self
-            .state
-            .plugins
-            .get(&m.id)
-            .map(|r| r.settings.clone())
-            .unwrap_or_default();
+        let record = self.state.plugins.get(&m.id);
+        let settings = record.map(|r| r.settings.clone()).unwrap_or_default();
+        let user_hosts = record.map(|r| r.extra_hosts(m)).unwrap_or_default();
+        // Only a plugin that declares secrets gets the store.
+        let secrets = self
+            .secrets
+            .clone()
+            .filter(|_| m.secret_keys().next().is_some());
         let Some(r) = self.ensure_running() else {
             return;
         };
@@ -285,6 +385,8 @@ impl Plugins {
             manifest: m.clone(),
             source,
             settings,
+            user_hosts,
+            secrets,
         })));
     }
 
@@ -366,13 +468,11 @@ impl Plugins {
             .find(|m| m.commands.iter().any(|c| c.name == name))
     }
 
-    /// Context-menu actions: (plugin id, action id, label).
-    pub fn actions(&self) -> impl Iterator<Item = (&str, &str, &str)> {
-        self.active().iter().flat_map(|m| {
-            m.actions
-                .iter()
-                .map(move |a| (m.id.as_str(), a.id.as_str(), a.label.as_str()))
-        })
+    /// Context-menu actions: (plugin id, action).
+    pub fn actions(&self) -> impl Iterator<Item = (&str, &manifest::ActionSpec)> {
+        self.active()
+            .iter()
+            .flat_map(|m| m.actions.iter().map(move |a| (m.id.as_str(), a)))
     }
 
     /// Queues an observer event if any plugin listens to it.

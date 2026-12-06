@@ -304,11 +304,11 @@ fn repeated_faults_disable_the_plugin_and_the_app_keeps_running() {
     );
     let (tx, mut rx) = mpsc::channel(64);
     let mut w = Worker::new(None, tx, || 1_000);
-    w.job(Job::Load(Box::new(LoadSpec {
-        manifest: manifest("", ""),
-        source: Source::Bytes(wasm),
-        settings: BTreeMap::new(),
-    })));
+    w.job(Job::Load(Box::new(LoadSpec::new(
+        manifest("", ""),
+        Source::Bytes(wasm),
+        BTreeMap::new(),
+    ))));
     assert_eq!(
         drain(&mut rx),
         [Out::Loaded {

@@ -15,7 +15,7 @@ use crate::app::plugins::PluginMsg;
 use crate::app::{App, Message};
 use crate::net::model::MessageId;
 use crate::plugins::catalog::{self, Blocked};
-use crate::plugins::manifest::{Manifest, Permission, SettingKind};
+use crate::plugins::manifest::{self, Manifest, Permission, SettingKind};
 use crate::plugins::package::Found;
 use crate::plugins::{Catalog, PendingInstall, Tab};
 use crate::plugins::{Decoration, DecorationKind, abi::SettingValue};
@@ -405,6 +405,17 @@ fn store_card<'a>(app: &'a App, e: &'a catalog::Entry) -> El<'a> {
 
 /// The permissions list of a prompt (sensitive ones brighter), with hosts.
 fn permission_list<'a>(app: &'a App, perms: &'a [Permission], hosts: &'a [String]) -> El<'a> {
+    permission_list_with(app, perms, hosts, None)
+}
+
+/// [`permission_list`], plus the hosts the user added (`Some` for a plugin
+/// with `user_network_hosts`).
+fn permission_list_with<'a>(
+    app: &'a App,
+    perms: &'a [Permission],
+    hosts: &'a [String],
+    user_hosts: Option<Vec<String>>,
+) -> El<'a> {
     let t = &app.theme;
     let p = t.palette;
     let mut col = column![].spacing(6);
@@ -433,6 +444,31 @@ fn permission_list<'a>(app: &'a App, perms: &'a [Permission], hosts: &'a [String
                 .font(theme::MONO)
                 .color(p.header_text),
         );
+    }
+    if let Some(user) = user_hosts {
+        col = col.push(
+            text(format!(
+                "      {}",
+                tr("and the hosts you add on its card, now:")
+            ))
+            .size(t.metrics.font_s)
+            .color(p.text_secondary),
+        );
+        if user.is_empty() {
+            col = col.push(
+                text(format!("      {}", tr("none yet")))
+                    .size(t.metrics.font_s)
+                    .color(p.text_muted),
+            );
+        }
+        for h in user {
+            col = col.push(
+                text(format!("      {h}"))
+                    .size(t.metrics.font_s)
+                    .font(theme::MONO)
+                    .color(p.header_text),
+            );
+        }
     }
     col.into()
 }
@@ -640,6 +676,9 @@ fn card<'a>(app: &'a App, f: &'a Found) -> El<'a> {
             .color(p.text_muted),
         );
     }
+    if m.user_network_hosts {
+        col = col.push(user_hosts(app, m));
+    }
     if !m.ignored_keys.is_empty() {
         col = col.push(
             text(trf(
@@ -685,6 +724,134 @@ fn card<'a>(app: &'a App, f: &'a Found) -> El<'a> {
         .into()
 }
 
+/// The hosts the user added to a plugin with `user_network_hosts`, and a
+/// box to add one.
+fn user_hosts<'a>(app: &'a App, m: &'a Manifest) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let added = app
+        .plugins
+        .state
+        .plugins
+        .get(&m.id)
+        .map(|r| r.extra_hosts(m))
+        .unwrap_or_default();
+    let mut col = column![
+        text(tr("Extra hosts"))
+            .size(t.metrics.font_s)
+            .color(p.text_normal),
+        text(tr(
+            "Hosts you add here can be reached by this plugin too (HTTPS only, public domain names)."
+        ))
+        .size(t.metrics.font_xs)
+        .color(p.text_muted),
+    ]
+    .spacing(4);
+    for h in added {
+        col = col.push(
+            row![
+                text(h.clone())
+                    .size(t.metrics.font_s)
+                    .font(theme::MONO)
+                    .color(p.header_text)
+                    .width(Length::Fill),
+                button(text(tr("Remove")).size(t.metrics.font_xs))
+                    .padding(Padding::from([3, 8]))
+                    .on_press(pm(PluginMsg::RemoveHost(m.id.clone(), h)))
+                    .style(theme::secondary_button(p)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    let draft = app
+        .plugins
+        .page
+        .host_drafts
+        .get(&m.id)
+        .map_or("", String::as_str);
+    let id = m.id.clone();
+    let full = app
+        .plugins
+        .state
+        .plugins
+        .get(&m.id)
+        .is_some_and(|r| r.user_hosts.len() >= manifest::MAX_USER_HOSTS);
+    let can_add = !draft.trim().is_empty() && !full;
+    col = col.push(
+        row![
+            text_input("api.example.com", draft)
+                .on_input(move |s| pm(PluginMsg::EditHost(id.clone(), s)))
+                .on_submit_maybe(can_add.then(|| pm(PluginMsg::AddHost(m.id.clone()))))
+                .size(t.metrics.font_s)
+                .padding(6)
+                .width(Length::Fill)
+                .style(theme::input(p, p.bg_app)),
+            button(text(tr("Add host")).size(t.metrics.font_xs))
+                .padding(Padding::from([5, 10]))
+                .on_press_maybe(can_add.then(|| pm(PluginMsg::AddHost(m.id.clone()))))
+                .style(theme::secondary_button(p)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    );
+    col.into()
+}
+
+/// A `secret` setting: a masked box (empty: never filled from the
+/// keyring), Save and Clear, and whether a value is stored.
+fn secret_control<'a>(app: &'a App, m: &'a Manifest, key: &'a str) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let id = m.id.clone();
+    let k = key.to_owned();
+    let draft = app
+        .plugins
+        .page
+        .drafts
+        .get(&(m.id.clone(), key.to_owned()))
+        .map_or("", String::as_str);
+    let set = app
+        .plugins
+        .state
+        .plugins
+        .get(&m.id)
+        .is_some_and(|r| r.secrets_set.iter().any(|s| s == key));
+    let save = (!draft.is_empty()).then(|| pm(PluginMsg::SaveSecret(m.id.clone(), key.to_owned())));
+    let mut r = row![
+        text_input(
+            if set {
+                tr("Saved: type to replace")
+            } else {
+                tr("Not set")
+            },
+            draft
+        )
+        .secure(true)
+        .on_input(move |s| pm(PluginMsg::EditSecret(id.clone(), k.clone(), s)))
+        .on_submit_maybe(save.clone())
+        .size(t.metrics.font_s)
+        .padding(6)
+        .width(160)
+        .style(theme::input(p, p.bg_app)),
+        button(text(tr("Save")).size(t.metrics.font_xs))
+            .padding(Padding::from([5, 10]))
+            .on_press_maybe(save)
+            .style(theme::secondary_button(p)),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if set {
+        r = r.push(
+            button(text(tr("Clear")).size(t.metrics.font_xs))
+                .padding(Padding::from([5, 10]))
+                .on_press(pm(PluginMsg::ClearSecret(m.id.clone(), key.to_owned())))
+                .style(theme::secondary_button(p)),
+        );
+    }
+    r.into()
+}
+
 fn setting_row<'a>(
     app: &'a App,
     m: &'a Manifest,
@@ -705,6 +872,7 @@ fn setting_row<'a>(
     .width(Length::Fill);
     let (id, key) = (m.id.clone(), s.key.clone());
     let control: El<'a> = match (&s.kind, v) {
+        (SettingKind::Secret { .. }, _) => secret_control(app, m, &s.key),
         (SettingKind::Bool, v) => toggler(v.as_bool().unwrap_or(false))
             .on_toggle(move |b| pm(PluginMsg::SetBool(id.clone(), key.clone(), b)))
             .size(18.0)
@@ -762,7 +930,15 @@ fn prompt<'a>(app: &'a App, f: &'a Found) -> El<'a> {
     let t = &app.theme;
     let p = t.palette;
     let m = &f.manifest;
-    let perms = permission_list(app, &m.permissions, &m.network_hosts);
+    let user_hosts = m.user_network_hosts.then(|| {
+        app.plugins
+            .state
+            .plugins
+            .get(&m.id)
+            .map(|r| r.extra_hosts(m))
+            .unwrap_or_default()
+    });
+    let perms = permission_list_with(app, &m.permissions, &m.network_hosts, user_hosts);
     column![
         header(app, m),
         text(trf(tr("Enable \u{201c}{name}\u{201d}? It will be able to:"), &[("name", &m.name)]))
@@ -805,11 +981,10 @@ pub fn decorations<'a>(app: &'a App, m: MessageId) -> Option<El<'a>> {
         match d.kind {
             DecorationKind::Line if !d.text.is_empty() => {
                 any_line = true;
-                lines = lines.push(
-                    text(d.text.as_str())
-                        .size(t.metrics.font_s)
-                        .color(p.text_muted),
-                );
+                let line = text(d.text.as_str())
+                    .size(t.metrics.font_s)
+                    .color(p.text_muted);
+                lines = lines.push(with_tooltip(app, line, d.tooltip.as_deref()));
             }
             DecorationKind::Badge | DecorationKind::Highlight if !d.text.is_empty() => {
                 any_badge = true;
@@ -837,33 +1012,55 @@ fn badge<'a>(app: &'a App, d: &'a Decoration) -> El<'a> {
     let pill = container(text(d.text.as_str()).size(t.metrics.font_xs))
         .padding(Padding::from([1, 6]))
         .style(theme::plugin_badge(p, d.kind == DecorationKind::Highlight));
-    match &d.tooltip {
+    with_tooltip(app, pill, d.tooltip.as_deref())
+}
+
+/// `content` with a host-rendered tooltip (any decoration kind).
+fn with_tooltip<'a>(app: &'a App, content: impl Into<El<'a>>, tip: Option<&'a str>) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    match tip {
         Some(tip) => tooltip(
-            pill,
-            container(
-                text(tip.as_str())
-                    .size(t.metrics.font_s)
-                    .color(p.text_normal),
-            )
-            .padding(6)
-            .style(theme::popup(p)),
+            content,
+            container(text(tip).size(t.metrics.font_s).color(p.text_normal))
+                .padding(6)
+                .style(theme::popup(p)),
             tooltip::Position::Top,
         )
         .into(),
-        None => pill.into(),
+        None => content.into(),
     }
 }
 
-/// Context-menu entries the running plugins add to a message.
+/// Context-menu entries the running plugins add to a message (actions
+/// whose `when` conditions hold for it).
 pub fn menu_entries(app: &App, m: MessageId) -> Vec<(String, Message)> {
+    if !app.plugins.is_running() {
+        return Vec::new();
+    }
+    let facts = app
+        .open_channel()
+        .and_then(|c| app.chat.message(c, m))
+        .map(|msg| manifest::MessageFacts {
+            mine: Some(msg.author.id) == app.chat.me_id(),
+            has_links: manifest::has_link(&msg.content),
+            has_attachments: !msg.attachments.is_empty(),
+            has_embeds: !msg.embeds.is_empty(),
+            has_content: !msg.content.trim().is_empty(),
+            in_guild: msg.guild_id.is_some(),
+        });
+    let Some(facts) = facts else {
+        return Vec::new();
+    };
     app.plugins
         .actions()
-        .map(|(plugin, action, label)| {
+        .filter(|(_, a)| a.applies(&facts))
+        .map(|(plugin, a)| {
             (
-                label.to_owned(),
+                a.label.clone(),
                 pm(PluginMsg::Action {
                     plugin: plugin.to_owned(),
-                    action: action.to_owned(),
+                    action: a.id.clone(),
                     message: m,
                 }),
             )
