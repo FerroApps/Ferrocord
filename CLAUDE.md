@@ -9,7 +9,7 @@ Video (camera / Go Live) is not implemented yet: see `docs/voice.md` §6.
 
 ## Commands
 - `cargo run -- --mock` — run with mock data (no network, in-memory stores).
-- `cargo run -- --mock --screenshot <login|login-captcha|login-web|login-web-failed|guild|dms|embeds|voice|call|incoming-call|gifs|gif-trending|gif-favorites|emoji-locked|emoji-recent|stickers-locked|settings|settings-<profiles|privacy|status|appearance|accessibility|voice|chat|notifications|keybinds|language|advanced|updates>|plugins|plugin-prompt|plugin-decorations|update-banner|reactions|members-large|server-menu|server-settings|server-invite|leave-server|delete-server|channel-menu|create-channel|edit-channel|server-roles|member-menu|member-roles|ban-member|friends|friends-pending|friends-add|message-requests|switcher> out.png` — render a screen to PNG
+- `cargo run -- --mock --screenshot <login|login-captcha|login-web|login-web-failed|guild|dms|embeds|voice|call|incoming-call|gifs|gif-trending|gif-favorites|emoji-locked|emoji-recent|stickers-locked|settings|settings-<profiles|privacy|status|appearance|accessibility|voice|chat|notifications|keybinds|language|advanced|updates>|plugins|plugin-prompt|plugins-store|plugin-decorations|update-banner|reactions|members-large|server-menu|server-settings|server-invite|leave-server|delete-server|channel-menu|create-channel|edit-channel|server-roles|member-menu|member-roles|ban-member|friends|friends-pending|friends-add|message-requests|switcher> out.png` — render a screen to PNG
   (headless: `ICED_BACKEND=tiny-skia xvfb-run -a -s "-screen 0 1280x800x24" ...`).
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
 - `cargo build --release`. `ferrocord --version` / `-V` (also `ferrocord-player`, `ferrocord-login`).
@@ -109,6 +109,12 @@ CI (`.github/workflows/ci.yml`) runs fmt, clippy and tests on ubuntu-latest.
   gateway/REST access, a token, files or timers; account actions (`send_message`, reactions) need a user-action grant.
   wasmi needs its `auto-dispatch` feature (else debug builds overflow the stack on long wasm loops). Plugins never draw:
   new extension points must stay declarative and host-rendered.
+- Plugin store (docs/plugins.md §1.1-1.2): `plugins/install.rs` installs `.ferroplug`/`.zip` (updater's safe extractor ->
+  hidden staging in the plugins dir -> manifest + wasm instantiated under limits -> rename; installs OFF, upgrades keep
+  `state.json`), file work on `install::detached` threads. `plugins/catalog.rs`: `index.json` of FerroApps/Ferrocord-plugins
+  (`main`; `FERROCORD_PLUGIN_INDEX_URL`) fetched ONLY when the Browse tab opens (mock/screenshot: `mock_index`), ETag cache,
+  untrusted (cleaned text, https links, GitHub release downloads, SHA-256 + size checked). `plugin.toml` ignores unknown
+  TOP-LEVEL keys (warning) but never add a required field; store metadata belongs in `index.json`.
 - Animations never tick the app: draw them with `ui::anim_image` (self-playing, redraws only when its own
   next frame is due, on a shared 60 Hz grid, only while visible) with `App::anim_clock(phase)`; effect layers
   pass a `Timeline`. Size `anim::Class::limits` to the drawn size so typical assets keep every frame (frame
