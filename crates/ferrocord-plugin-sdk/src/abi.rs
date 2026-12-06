@@ -131,6 +131,10 @@ pub struct LoadInfo {
     pub plugin_id: String,
     /// Current values of every setting declared in the manifest.
     pub settings: BTreeMap<String, SettingValue>,
+    /// The app's UI language (`"en"`, `"es"`, ...), so a plugin can
+    /// localise its toasts and decorations. Empty from hosts older than
+    /// this field.
+    pub locale: String,
 }
 
 /// A chat message as plugins see it.

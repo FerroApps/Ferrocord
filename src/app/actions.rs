@@ -382,6 +382,11 @@ impl App {
                 )
             }
             Ui::FileDropped(path) => {
+                if self.settings_open
+                    && self.settings.category() == super::settings::Category::Plugins
+                {
+                    return self.on_plugin(super::plugins::PluginMsg::Dropped(path));
+                }
                 if self.open_chan().is_none() || self.editing.is_some() {
                     return Task::none();
                 }

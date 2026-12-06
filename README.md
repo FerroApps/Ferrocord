@@ -174,11 +174,14 @@ ICED_BACKEND=tiny-skia xvfb-run -a -s "-screen 0 1280x800x24" \
 > lets plugins send when you explicitly run their command or menu item, and
 > never ships such a plugin.
 
-Copy a plugin folder (or a `.ferroplug` file) into the plugins folder
-(`~/.config/ferrocord/plugins/` on Linux,
-`%APPDATA%\ferro\ferrocord\config\plugins\` on Windows), then open
-User Settings → Plugins (in the sidebar), press **Reload plugins** and enable it. There is
-no plugin store. Three examples live in [`examples/plugins/`](examples/plugins)
+Open User Settings → Plugins (in the sidebar): the **Browse** tab lists
+community plugins from [FerroApps/Ferrocord-plugins](https://github.com/FerroApps/Ferrocord-plugins)
+(fetched only when you open it), and **Install from file…** installs a
+`.ferroplug` package. You can also copy a plugin folder or `.ferroplug` file into
+the plugins folder (`~/.config/ferrocord/plugins/` on Linux,
+`%APPDATA%\ferro\ferrocord\config\plugins\` on Windows) and press **Reload
+plugins**. A new plugin is always off until you enable it and accept its
+permissions. Three examples live in [`examples/plugins/`](examples/plugins)
 (text replacements and `/shrug`, a word highlighter, "Copy as Quote"); writing
 your own is a few lines of Rust with the SDK in
 [`crates/ferrocord-plugin-sdk`](crates/ferrocord-plugin-sdk), or any language

@@ -137,6 +137,9 @@ pub struct Manifest {
     pub settings: Vec<SettingSpec>,
     pub commands: Vec<CommandSpec>,
     pub actions: Vec<ActionSpec>,
+    /// Unknown top-level keys that were ignored (a newer manifest format,
+    /// or a typo); shown on the Plugins page as a hint.
+    pub ignored_keys: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +166,27 @@ struct Raw {
     #[serde(default)]
     actions: Vec<RawAction>,
 }
+
+/// The top-level keys of [`Raw`]. Others are ignored with a warning, so a
+/// manifest written for a newer Ferrocord still loads here; inside
+/// `[[settings]]`, `[[commands]]` and `[[actions]]` unknown keys stay
+/// errors.
+const TOP_LEVEL_KEYS: [&str; 13] = [
+    "id",
+    "name",
+    "version",
+    "author",
+    "description",
+    "api_version",
+    "permissions",
+    "network_hosts",
+    "events",
+    "settings",
+    "commands",
+    "actions",
+    // Reserved for packaging tools; never read by the host.
+    "package",
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -197,7 +221,7 @@ struct RawAction {
 }
 
 /// `[a-z0-9]` then `[a-z0-9._-]`, 1..=max bytes.
-fn valid_ident(s: &str, max: usize, extra: &[char]) -> bool {
+pub fn valid_ident(s: &str, max: usize, extra: &[char]) -> bool {
     !s.is_empty()
         && s.len() <= max
         && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -236,13 +260,100 @@ pub fn valid_host(h: &str) -> bool {
             .is_some_and(|tld| tld.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// A plugin id: 1-64 characters of `a-z 0-9 . _ -`, starting with a
+/// letter or digit.
+pub fn valid_id(id: &str) -> bool {
+    valid_ident(id, 64, &['.', '_', '-'])
+}
+
+/// `https://host/...` with a real host, at most 300 bytes, no spaces,
+/// credentials or control characters. Used for links the user may open.
+pub fn valid_https_url(s: &str) -> bool {
+    if s.len() > 300 || s.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    url::Url::parse(s).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str().is_some_and(|h| !h.is_empty())
+            && u.username().is_empty()
+            && u.password().is_none()
+    })
+}
+
+/// A dotted version (`1`, `0.22`, `1.2.3`): up to four numeric parts.
+pub fn valid_version_number(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    parts.len() <= 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Compares two versions part by part: numeric parts as numbers
+/// (`1.10 > 1.9`), anything else as text; a missing part counts as 0, and
+/// a `-suffix` (pre-release) sorts before the plain version.
+pub fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let split = |v: &str| {
+        let v = v.trim().trim_start_matches('v');
+        match v.split_once('-') {
+            Some((core, pre)) => (core.to_owned(), Some(pre.to_owned())),
+            None => (v.to_owned(), None),
+        }
+    };
+    let ((ca, pa), (cb, pb)) = (split(a), split(b));
+    let (xa, xb): (Vec<&str>, Vec<&str>) = (ca.split('.').collect(), cb.split('.').collect());
+    for i in 0..xa.len().max(xb.len()) {
+        let (l, r) = (
+            xa.get(i).copied().unwrap_or("0"),
+            xb.get(i).copied().unwrap_or("0"),
+        );
+        let o = match (l.parse::<u64>(), r.parse::<u64>()) {
+            (Ok(l), Ok(r)) => l.cmp(&r),
+            _ => l.cmp(r),
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    match (pa, pb) {
+        (None, None) => Ordering::Equal,
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(l), Some(r)) => l.cmp(&r),
+    }
+}
+
+/// This build's version.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Whether this build is at least `min` (`""`: no minimum).
+pub fn app_satisfies(min: &str) -> bool {
+    min.is_empty() || version_cmp(APP_VERSION, min) != std::cmp::Ordering::Less
+}
+
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self, String> {
         if text.len() > MAX_MANIFEST_BYTES {
             return Err("plugin.toml is too large".into());
         }
-        let raw: Raw = toml::from_str(text).map_err(|e| format!("plugin.toml: {}", e.message()))?;
-        if !valid_ident(&raw.id, 64, &['.', '_', '-']) {
+        let mut table: toml::Table =
+            toml::from_str(text).map_err(|e| format!("plugin.toml: {}", e.message()))?;
+        let ignored_keys: Vec<String> = table
+            .keys()
+            .filter(|k| !TOP_LEVEL_KEYS.contains(&k.as_str()))
+            .take(16)
+            .map(|k| k.chars().take(40).collect())
+            .collect();
+        table.retain(|k, _| TOP_LEVEL_KEYS.contains(&k));
+        table.remove("package");
+        if !ignored_keys.is_empty() {
+            tracing::warn!(keys = ?ignored_keys, "plugin.toml: unknown top-level keys ignored");
+        }
+        let raw: Raw = toml::Value::Table(table)
+            .try_into()
+            .map_err(|e: toml::de::Error| format!("plugin.toml: {}", e.message()))?;
+        if !valid_id(&raw.id) {
             return Err("`id` must be 1-64 characters of a-z, 0-9, '.', '_' or '-'".into());
         }
         if raw.api_version != ABI_VERSION {
@@ -388,6 +499,7 @@ impl Manifest {
             settings,
             commands,
             actions,
+            ignored_keys,
         })
     }
 
@@ -489,12 +601,17 @@ label = "Do X"
             GOOD.replace("\"read_messages\", ", ""),
             GOOD.replace("\"message_create\"", "\"gateway_raw\""),
             GOOD.replace("default = 3", "default = 9"),
-            GOOD.replace("permissions = [", "token = true\npermissions = ["),
             GOOD.replace("\"network\", \"read", "\"read_token\", \"read"),
+            GOOD.replace("label = \"N\"", "label = \"N\"\ntoken = true"),
         ];
         for b in bad {
             assert!(Manifest::parse(&b).is_err(), "accepted:\n{b}");
         }
+        // An unknown top-level key grants nothing: it is ignored (newer
+        // manifest formats still load), and reported.
+        let m = Manifest::parse(&GOOD.replace("permissions = [", "token = true\npermissions = ["))
+            .unwrap();
+        assert_eq!(m.ignored_keys, ["token"]);
     }
 
     #[test]
@@ -515,5 +632,40 @@ label = "Do X"
             let m = Manifest::parse(&t).unwrap();
             assert_eq!(m.id, p);
         }
+    }
+
+    #[test]
+    fn unknown_top_level_keys_are_ignored_not_fatal() {
+        let base = "id = \"s\"\nname = \"S\"\nversion = \"1\"\napi_version = 1\n";
+        let m = Manifest::parse(base).unwrap();
+        assert!(m.ignored_keys.is_empty());
+        // A manifest from a newer Ferrocord (or a typo at the top level).
+        let m = Manifest::parse(&format!(
+            "{base}homepage = \"https://github.com/a/b\"\nfuture = {{ x = 1 }}\n"
+        ))
+        .unwrap();
+        assert_eq!(m.ignored_keys, ["future", "homepage"]);
+        // Unknown keys inside tables stay errors.
+        let bad = format!("{base}[[commands]]\nname = \"x\"\nsecret = true\n");
+        assert!(Manifest::parse(&bad).is_err());
+        let bad = format!("{base}[[actions]]\nid = \"x\"\nlabel = \"X\"\nrun = \"y\"\n");
+        assert!(Manifest::parse(&bad).is_err());
+        // Unknown permissions are refused (never silently dropped).
+        assert!(Manifest::parse(&format!("{base}permissions = [\"teleport\"]\n")).is_err());
+        // ABI mismatch is refused with a clear message.
+        let e = Manifest::parse(&base.replace("api_version = 1", "api_version = 2")).unwrap_err();
+        assert!(e.contains("plugin API 2"), "{e}");
+    }
+
+    #[test]
+    fn versions_compare_numerically() {
+        use std::cmp::Ordering::*;
+        assert_eq!(version_cmp("1.10.0", "1.9.9"), Greater);
+        assert_eq!(version_cmp("1.0", "1.0.0"), Equal);
+        assert_eq!(version_cmp("v2", "1.99"), Greater);
+        assert_eq!(version_cmp("1.0.0-beta", "1.0.0"), Less);
+        assert!(app_satisfies(""));
+        assert!(app_satisfies("0.0.1"));
+        assert!(!app_satisfies("9999"));
     }
 }

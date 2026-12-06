@@ -109,6 +109,14 @@ impl Kv {
             .map(drop)
             .map_err(|_| err::UNAVAILABLE)
     }
+
+    /// Removes everything `plugin` stored (uninstall).
+    pub fn clear(&mut self, plugin: &str) -> Result<(), i32> {
+        self.conn()?
+            .execute("DELETE FROM kv WHERE plugin = ?1", params![plugin])
+            .map(drop)
+            .map_err(|_| err::UNAVAILABLE)
+    }
 }
 
 #[cfg(test)]

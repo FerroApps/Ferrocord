@@ -450,6 +450,7 @@ impl Worker {
             api_version: abi::ABI_VERSION,
             plugin_id: p.manifest.id.clone(),
             settings: inst.env().settings.clone(),
+            locale: crate::i18n::lang().code().to_owned(),
         };
         let payload = abi::encode(&info).map_err(|e| e.to_string())?;
         catch_unwind(AssertUnwindSafe(|| {

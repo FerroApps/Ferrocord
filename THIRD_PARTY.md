@@ -9,6 +9,11 @@ fonts or artwork are included.
 | Twemoji emoji font (COLRv0 build of jdecked/twemoji 17.0 by Mozilla's twemoji-colr pipeline via `@sableclient/twemoji-font` 1.1.1; converted to TTF, renamed "Ferrocord Twemoji", hinting removed), graphics © Twitter, Inc, jdecked and other contributors | `assets/fonts/Twemoji.ttf` | Graphics: CC-BY 4.0; font build code: Apache-2.0 | [`assets/fonts/Twemoji-LICENSE.txt`](assets/fonts/Twemoji-LICENSE.txt) |
 | Lucide icons (45 SVGs, unmodified except for the removed licence comment), © Lucide Icons and Contributors, parts derived from Feather (© Cole Bemis) | `assets/icons/` | ISC (Feather parts: MIT) | [`assets/icons/LICENSE`](assets/icons/LICENSE) |
 
+Test fixture (not shipped): `tests/fixtures/plugins/fixembeds-1.0.0.ferroplug`
+is the FixEmbeds 1.0.0 plugin release by Dasemu
+([ferrocord-plugin-fixembeds](https://github.com/Dasemu/ferrocord-plugin-fixembeds)),
+MIT, unmodified; its licence text is the `LICENSE` file inside the package.
+
 `assets/icons/reply-spine.svg` is an original drawing (MIT, like the project).
 The `emojis` crate embeds Unicode emoji names and shortcodes (gemoji, MIT).
 

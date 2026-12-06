@@ -9,7 +9,9 @@
 //! the loaded plugins declared, decorations). The `App` glue lives in
 //! `app/plugins.rs`, the views in `ui/plugins.rs`.
 
+pub mod catalog;
 pub mod hostcalls;
+pub mod install;
 pub mod kv;
 pub mod manifest;
 pub mod package;
@@ -92,6 +94,47 @@ impl Decorations {
     }
 }
 
+/// Tabs of the Plugins page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Installed,
+    /// The community catalog.
+    Browse,
+}
+
+/// The community catalog as the Browse tab sees it.
+#[derive(Debug, Clone, Default)]
+pub enum Catalog {
+    /// Never opened: nothing fetched (zero cost when unused).
+    #[default]
+    Idle,
+    Loading,
+    Ready(Arc<catalog::Index>),
+    Failed(String),
+}
+
+/// What the install confirmation shows (permissions before installing).
+#[derive(Debug, Clone)]
+pub enum PendingInstall {
+    /// A package the user picked or dropped.
+    File {
+        path: PathBuf,
+        manifest: Box<Manifest>,
+    },
+    /// A catalog entry (downloaded on confirm).
+    Catalog(Box<catalog::Entry>),
+}
+
+impl PendingInstall {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::File { manifest, .. } => &manifest.id,
+            Self::Catalog(e) => &e.id,
+        }
+    }
+}
+
 /// State of the Plugins settings page.
 #[derive(Debug, Default)]
 pub struct Page {
@@ -100,6 +143,19 @@ pub struct Page {
     /// Text being typed into string/int settings, by (plugin, key).
     pub drafts: HashMap<(String, String), String>,
     pub scanning: bool,
+    pub tab: Tab,
+    pub catalog: Catalog,
+    /// The Browse tab's search box.
+    pub search: String,
+    /// Waiting for the user to confirm an install.
+    pub install: Option<PendingInstall>,
+    /// Waiting for the user to confirm removing this plugin.
+    pub uninstall: Option<String>,
+    /// An install / uninstall is running (the plugin id, or `""` while a
+    /// picked file is read).
+    pub busy: Option<String>,
+    /// Result of the last install / uninstall: (is an error, text).
+    pub notice: Option<(bool, String)>,
 }
 
 /// A transform waiting for the plugin thread before the send.
@@ -141,6 +197,8 @@ pub struct Plugins {
     next_grant: u64,
     pub http_inflight: HashMap<String, u8>,
     pub http: Option<reqwest::Client>,
+    /// ETag of the catalog index last fetched this session.
+    pub catalog_etag: Option<String>,
 }
 
 impl Plugins {
@@ -160,6 +218,7 @@ impl Plugins {
             next_grant: 0,
             http_inflight: HashMap::new(),
             http: None,
+            catalog_etag: None,
         }
     }
 
@@ -351,6 +410,11 @@ impl Plugins {
     /// Observer events dropped because plugins were too slow.
     pub fn dropped_events(&self) -> u64 {
         self.running.as_ref().map_or(0, |r| r.handle.dropped())
+    }
+
+    /// Path to the private store (for uninstall).
+    pub fn kv_path(&self) -> Option<&std::path::Path> {
+        self.kv_path.as_deref()
     }
 
     pub fn running_generation(&self) -> Option<u64> {
