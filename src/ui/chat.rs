@@ -1,6 +1,7 @@
 //! Main pane: channel header, grouped message list with embeds and
 //! attachments, composer and typing indicator.
 
+use crate::i18n::{tr, trf};
 use iced::widget::{
     Space, button, column, container, hover, mouse_area, progress_bar, rich_text, row, rule,
     scrollable, span, text, text_editor, text_input, tooltip,
@@ -19,6 +20,7 @@ use crate::app::actions::{composer_id, edit_id, search_id};
 use crate::app::composer;
 use crate::app::emoji::{self, PickerTarget};
 use crate::app::lightbox::{Lightbox, proxy_resized};
+use crate::app::media_menu::ImageRef;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
 use crate::app::{App, Message, Ui, View, emoji_url, jump, now_ms, preview_key};
@@ -52,8 +54,8 @@ pub fn view(app: &App) -> El<'_> {
 fn empty(app: &App) -> El<'_> {
     let p = app.theme.palette;
     let msg = match app.view {
-        View::Home(_) => "Pick a conversation on the left to start chatting.",
-        View::Guild { .. } => "This server has no text channels you can see.",
+        View::Home(_) => tr("Pick a conversation on the left to start chatting."),
+        View::Guild { .. } => tr("This server has no text channels you can see."),
     };
     container(
         column![
@@ -156,10 +158,10 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let members: El<'a> = tool(
         Icon::Users,
         match (in_guild, app.members_open) {
-            (true, true) => "Hide Member List",
-            (true, false) => "Show Member List",
-            (false, true) => "Hide User Profile",
-            (false, false) => "Show User Profile",
+            (true, true) => tr("Hide Member List"),
+            (true, false) => tr("Show Member List"),
+            (false, true) => tr("Hide User Profile"),
+            (false, false) => tr("Show User Profile"),
         },
         Ui::ToggleMembers,
         app.members_open,
@@ -167,7 +169,7 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let open = app.panels.open;
     let muted = app.chat.is_channel_muted(c.id);
     let searching = app.search.open || app.search.panel_visible();
-    let search_input = text_input("Search", &app.search.input)
+    let search_input = text_input(tr("Search"), &app.search.input)
         .id(search_id())
         .on_input(|s| Message::Ui(Ui::SearchChanged(s)))
         .on_submit(Message::Ui(Ui::SubmitSearch))
@@ -197,13 +199,13 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let tools = row![
         tool(
             if muted { Icon::BellOff } else { Icon::Bell },
-            "Notification Settings",
+            tr("Notification Settings"),
             Ui::TogglePopover(Popover::Bell),
             open == Some(Popover::Bell),
         ),
         tool(
             Icon::Pin,
-            "Pinned Messages",
+            tr("Pinned Messages"),
             Ui::TogglePopover(Popover::Pins),
             open == Some(Popover::Pins),
         ),
@@ -211,7 +213,7 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         search,
         tool(
             Icon::Inbox,
-            "Inbox",
+            tr("Inbox"),
             Ui::TogglePopover(Popover::Inbox),
             open == Some(Popover::Inbox),
         ),
@@ -226,9 +228,9 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
             tool(
                 Icon::Phone,
                 if in_call {
-                    "In Call"
+                    tr("In Call")
                 } else {
-                    "Start Voice Call"
+                    tr("Start Voice Call")
                 },
                 Ui::Voice(crate::app::voice::VoiceUi::StartCall(c.id)),
                 in_call,
@@ -259,16 +261,19 @@ fn welcome<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let (title, sub) = match c.kind {
         ChannelKind::Dm | ChannelKind::GroupDm => (
             channel_title(app, c),
-            format!(
-                "This is the beginning of your direct message history with {}.",
-                channel_title(app, c)
+            trf(
+                tr("This is the beginning of your direct message history with {user}."),
+                &[("user", &channel_title(app, c))],
             ),
         ),
         _ => (
-            format!("Welcome to #{}!", c.name.as_deref().unwrap_or("")),
-            format!(
-                "This is the start of the #{} channel.",
-                c.name.as_deref().unwrap_or("")
+            trf(
+                tr("Welcome to #{channel}!"),
+                &[("channel", &c.name.as_deref().unwrap_or(""))],
+            ),
+            trf(
+                tr("This is the start of the #{channel} channel."),
+                &[("channel", &c.name.as_deref().unwrap_or(""))],
             ),
         ),
     };
@@ -325,7 +330,7 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         Some(w) if w.reached_start => col = col.push(welcome(app, c)),
         Some(w) if w.loading => {
             col = col.push(
-                container(text("Loading messages…").size(14).color(p.text_muted))
+                container(text(tr("Loading messages…")).size(14).color(p.text_muted))
                     .padding(16)
                     .center_x(Length::Fill),
             );
@@ -388,12 +393,14 @@ fn message<'a>(
     let mut body = column![].spacing(4).width(Length::Fill);
     if let Some(e) = editing {
         body = body.push(edit_box(app, e));
+    } else if let Some(s) = app.selecting(m.id) {
+        body = body.push(select_box(app, s));
     } else if !m.content.is_empty() && (!m.content_is_gif_link() || !app.show_embeds()) {
         let content = markdown::render(app, m.id, &m.content, base, app.chat_font());
         if m.edited {
             body = body.push(column![
                 content,
-                text("(edited)").size(10).color(p.text_muted)
+                text(tr("(edited)")).size(10).color(p.text_muted)
             ]);
         } else {
             body = body.push(content);
@@ -420,7 +427,7 @@ fn message<'a>(
     }
     if m.failed {
         body = body.push(
-            text("Message could not be delivered.")
+            text(tr("Message could not be delivered."))
                 .size(12)
                 .color(p.danger),
         );
@@ -458,7 +465,7 @@ fn message<'a>(
             cosmetics::name(
                 app,
                 &m.author,
-                m.author.display_name(),
+                app.chat.author_name(m.guild_id.or(c.guild_id), m),
                 app.chat_font(),
                 INTER_MEDIUM,
                 name_color
@@ -474,7 +481,7 @@ fn message<'a>(
         if m.author.bot {
             name_row = name_row.push(
                 container(
-                    text("BOT")
+                    text(tr("BOT"))
                         .size(10)
                         .font(INTER_SEMIBOLD)
                         .color(p.accent_text),
@@ -591,7 +598,7 @@ fn reply_header<'a>(
     let mut r = row![spine].spacing(4).align_y(Alignment::Center);
     let target = pv.message_id.or(m.reply_to);
     let content: El<'a> = if pv.deleted {
-        text("Original message was deleted")
+        text(tr("Original message was deleted"))
             .size(14)
             .font(theme::INTER_ITALIC)
             .color(p.text_muted)
@@ -606,13 +613,15 @@ fn reply_header<'a>(
                     &model::Message {
                         author: a.clone(),
                         author_roles: vec![],
+                        author_nick: None,
+                        has_member: false,
                         ..m.clone()
                     },
                 )
                 .map(theme::from_int)
                 .unwrap_or(p.text_secondary);
             inner = inner.push(avatar(app, a, 16.0)).push(emoji_text(
-                format!("@{}", a.display_name()),
+                format!("@{}", app.chat.display_name(m.guild_id.or(c.guild_id), a)),
                 14.0,
                 color,
                 INTER_MEDIUM,
@@ -621,7 +630,7 @@ fn reply_header<'a>(
         }
         let snippet = pv.content.replace('\n', " ");
         let snippet = if snippet.is_empty() && pv.has_attachment {
-            "Click to see attachment".to_owned()
+            tr("Click to see attachment").to_owned()
         } else {
             snippet
         };
@@ -783,11 +792,41 @@ fn edit_box<'a>(app: &'a App, e: &'a crate::app::actions::Editing) -> El<'a> {
     column![
         input,
         row![
-            text("escape to ").size(12).color(p.text_muted),
-            link("cancel", Ui::CancelEdit),
-            text(" \u{2022} enter to ").size(12).color(p.text_muted),
-            link("save", Ui::SubmitEdit),
+            text(tr("escape to ")).size(12).color(p.text_muted),
+            link(tr("cancel"), Ui::CancelEdit),
+            text(tr(" • enter to ")).size(12).color(p.text_muted),
+            link(tr("save"), Ui::SubmitEdit),
         ]
+    ]
+    .spacing(4)
+    .into()
+}
+
+/// "Select Text": the message text in a read-only editor (no border, the
+/// chat's own size and colour) with a line saying how to copy and leave.
+fn select_box<'a>(app: &'a App, s: &'a crate::app::text_select::Selecting) -> El<'a> {
+    use crate::app::text_select::{SELECT_ID, SelectUi};
+    let p = app.theme.palette;
+    let input = text_editor(&s.content)
+        .id(iced::widget::Id::new(SELECT_ID))
+        .on_action(|a| ui(Ui::Select(SelectUi::Action(a))))
+        .size(app.chat_font())
+        .font(INTER)
+        .padding(0)
+        .style(theme::editor(p, Color::TRANSPARENT));
+    let done = button(text(tr("Done")).size(12).color(p.link))
+        .padding(0)
+        .on_press(ui(Ui::Select(SelectUi::Close)))
+        .style(theme::link_button(p));
+    column![
+        input,
+        row![
+            text(tr("Ctrl+C copies the selection. Escape to finish."))
+                .size(12)
+                .color(p.text_muted),
+            done,
+        ]
+        .spacing(8)
     ]
     .spacing(4)
     .into()
@@ -801,14 +840,14 @@ fn detached_bar<'a>(app: &'a App, c: &Channel) -> El<'a> {
     }
     container(
         row![
-            text("You're viewing older messages")
+            text(tr("You're viewing older messages"))
                 .size(14)
                 .font(INTER_MEDIUM)
                 .color(p.accent_text)
                 .width(Length::Fill),
             button(
                 row![
-                    text("Jump To Present")
+                    text(tr("Jump To Present"))
                         .size(14)
                         .font(INTER_SEMIBOLD)
                         .color(p.accent_text),
@@ -958,7 +997,7 @@ fn compact_line<'a>(
             cosmetics::name(
                 app,
                 &m.author,
-                m.author.display_name(),
+                app.chat.author_name(m.guild_id.or(c.guild_id), m),
                 app.chat_font(),
                 INTER_MEDIUM,
                 name_color,
@@ -1002,7 +1041,7 @@ fn attachment<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
             full,
             width: nw,
             height: nh,
-            url: Some(a.url.clone()),
+            image: Some(ImageRef::attachment(a, &key)),
         };
         return image_box(app, &key, a.width, a.height, zoom);
     }
@@ -1070,8 +1109,13 @@ fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
 fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let p = app.theme.palette;
     let placeholder = match c.kind {
-        ChannelKind::Dm | ChannelKind::GroupDm => format!("Message @{}", channel_title(app, c)),
-        _ => format!("Message #{}", c.name.as_deref().unwrap_or("")),
+        ChannelKind::Dm | ChannelKind::GroupDm => {
+            trf(tr("Message @{name}"), &[("name", &channel_title(app, c))])
+        }
+        _ => trf(
+            tr("Message #{name}"),
+            &[("name", &c.name.as_deref().unwrap_or(""))],
+        ),
     };
     let tool = |i: Icon, msg: Option<Ui>| -> El<'a> {
         match msg {
@@ -1137,9 +1181,9 @@ fn reply_bar<'a>(app: &'a App, c: &Channel) -> Option<El<'a>> {
     let r = app.reply.as_ref().filter(|r| r.channel == c.id)?;
     let mine = Some(r.author.id) == app.chat.me_id();
     let mut row_ = row![
-        text("Replying to ").size(14).color(p.text_secondary),
+        text(tr("Replying to ")).size(14).color(p.text_secondary),
         container(emoji_text(
-            r.author.display_name(),
+            app.chat.display_name(c.guild_id, &r.author),
             14.0,
             p.text_primary,
             INTER_SEMIBOLD,
@@ -1151,7 +1195,7 @@ fn reply_bar<'a>(app: &'a App, c: &Channel) -> Option<El<'a>> {
     .spacing(0);
     if !mine {
         // "@ ON" / "@ OFF": whether the reply pings the author.
-        let label = if r.mention { "ON" } else { "OFF" };
+        let label = if r.mention { tr("ON") } else { tr("OFF") };
         let toggle = button(
             row![
                 text("@").size(14).font(INTER_BOLD).color(if r.mention {
@@ -1263,7 +1307,7 @@ fn upload_strip<'a>(app: &'a App, u: &'a crate::app::upload::ActiveUpload) -> El
         row![
             icon(Icon::File, 20.0, p.accent),
             column![
-                text(format!("Uploading {}", u.label))
+                text(trf(tr("Uploading {name}"), &[("name", &u.label)]))
                     .size(13)
                     .color(p.text_normal)
                     .wrapping(text::Wrapping::None),
@@ -1303,27 +1347,36 @@ fn typing<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let mut spans: Vec<iced::widget::text::Span<'a, Ui, Font>> = Vec::new();
     let bold = |s: String| span(s).font(INTER_BOLD).color(p.text_normal).size(12);
     let reg = |s: &str| span(s.to_owned()).font(INTER).color(p.text_normal).size(12);
-    match names.len() {
-        0 => {}
-        1 => {
-            spans.push(bold(names[0].clone()));
-            spans.push(reg(" is typing…"));
+    // Whole sentences with `{a}`, `{b}`, `{c}` name slots (translators may
+    // reorder them); the slots become bold spans.
+    let template = match names.len() {
+        1 => Some(tr("{a} is typing…")),
+        2 => Some(tr("{a} and {b} are typing…")),
+        3 => Some(tr("{a}, {b} and {c} are typing…")),
+        _ => None,
+    };
+    match template {
+        Some(template) => {
+            let mut rest = template;
+            while let Some(open) = rest.find('{') {
+                let Some(len) = rest[open..].find('}') else {
+                    break;
+                };
+                spans.push(reg(&rest[..open]));
+                let slot = match &rest[open + 1..open + len] {
+                    "a" => 0,
+                    "b" => 1,
+                    _ => 2,
+                };
+                if let Some(name) = names.get(slot) {
+                    spans.push(bold(name.clone()));
+                }
+                rest = &rest[open + len + 1..];
+            }
+            spans.push(reg(rest));
         }
-        2 => {
-            spans.push(bold(names[0].clone()));
-            spans.push(reg(" and "));
-            spans.push(bold(names[1].clone()));
-            spans.push(reg(" are typing…"));
-        }
-        3 => {
-            spans.push(bold(names[0].clone()));
-            spans.push(reg(", "));
-            spans.push(bold(names[1].clone()));
-            spans.push(reg(" and "));
-            spans.push(bold(names[2].clone()));
-            spans.push(reg(" are typing…"));
-        }
-        _ => spans.push(reg("Several people are typing…")),
+        None if names.len() > 3 => spans.push(reg(tr("Several people are typing…"))),
+        None => {}
     }
     let content: El<'a> = if spans.is_empty() {
         Space::new().into()

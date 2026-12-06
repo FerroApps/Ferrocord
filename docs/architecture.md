@@ -1,10 +1,9 @@
 # Architecture
 
-> Shared skeleton for the Ferro* family (Ferrogram, Ferrotune, Ferrocord,
-> Ferrochat). All four clients start from this document. Sections marked
-> **(app-specific)** are filled in per repository; everything else must stay
-> identical across the four repos so that a fix or convention in one applies
-> to all of them.
+> Shared skeleton for the Ferro* family (Ferrogram, Ferrocord). Both
+> clients start from this document. Sections marked **(app-specific)** are
+> filled in per repository; everything else must stay identical across the
+> two repos so that a fix or convention in one applies to both.
 
 ## 1. Goals and budgets
 
@@ -325,6 +324,22 @@ their own detached threads, `app::notify`). `tests/quit_deadline.rs` clicks
 Quit in the tray menu of the real binary with a stuck blocking task
 (`FERROCORD_MOCK_HANG=1`) and asserts the exit time.
 
+**File drag and drop (`app/dnd.rs`, `src/wayland_dnd/`).** winit's
+`FileDropped` (X11 / XWayland, Windows, macOS) becomes `Ui::FileDropped`, one
+per file, staged like the paperclip's picks. winit 0.30 has no drag and drop
+on native Wayland, so `wayland_dnd` (self-contained, no app types, shared
+with Ferrogram: keep Ferrocord's and Ferrogram's copies in step) puts a `wl_data_device` on winit's own `wl_display`
+(separate wayland-client connection object and event queue, dispatched on its
+own thread with `prepare_read` + `poll` and a stop pipe) and turns
+`text/uri-list` drags over our surface into `DndEvent::{Hovered, Left,
+Dropped}` (pure parts unit-tested). `DropTarget::attach` runs through
+`window::run` right after `Action::Open` and returns `None` unless the window
+is native Wayland, so nothing is delivered twice. The target lives in
+`App::dnd` only while its window does (dropped on close / hide / quit, which
+stops its thread within 300 ms); its events come back through a subscription
+keyed by the window id and a drop maps to the same `Ui::FileDropped`s.
+Hover / leave are ignored (no drop overlay).
+
 **Plugins (`src/plugins/`, `app/plugins.rs`, `ui/plugins.rs`).** Sandboxed
 WebAssembly plugins (wasmi, fuel and memory limits) on one worker thread,
 declared by a manifest, reaching the app only through a capability-checked
@@ -399,3 +414,31 @@ rule; mock and screenshot mode never touch the network).
   file arrived intact, not who built it. Releases are not signed yet;
   signing them (minisign or cosign) needs a CI secret the maintainer must
   add, after which the updater can verify the signature before installing.
+
+## 13. Translations (i18n)
+
+`src/i18n/` holds the UI languages: English (the source, written in the code)
+and Spanish (`es.rs`, the catalog). No crate is involved, and nothing is read
+from disk: the catalog is compiled in.
+
+- `tr("Mute")` returns the text in the current language. English returns the
+  literal itself; Spanish looks it up in `ES` and falls back to the English
+  when an entry is missing.
+- `trf(tr("Delete {count} messages?"), &[("count", &n)])` fills `{name}`
+  placeholders in a translated sentence. Translate whole sentences with their
+  placeholders, never glue fragments, and pick singular and plural strings in
+  code.
+- The language is a global set once at boot (`App::boot`, from
+  `LocalSettings::language`) and again when the user changes it
+  (Settings > Language > App language). `LangPref::System` follows
+  `system_lang()`: `FERRO_LANG`, then `LC_ALL` / `LC_MESSAGES` / `LANG`, then
+  the Windows user locale. The helper processes (`ferrocord-login`,
+  `ferrocord-player`) get the app's language in `FERRO_LANG`.
+- Not translated: tracing and logs, protocol and API strings, ids, CLI help,
+  test fixtures, brand names and anything Discord or the user sends.
+
+Adding a string: wrap the literal in `tr(...)` (or `trf(tr(...), ...)` with
+placeholders), add the `(English, Spanish)` pair to the catalog, and keep the
+placeholder names identical. The `every_tr_literal_is_in_the_catalog` test in
+`i18n/mod.rs` fails until the entry exists; the other tests check for
+duplicate keys, empty values and mismatched placeholders.

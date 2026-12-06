@@ -5,6 +5,7 @@
 //! that can be pure live in `state.rs`, `emoji.rs`, `upload.rs`,
 //! `search.rs` and `members.rs`.
 
+use crate::i18n::{tr, trf};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -91,6 +92,7 @@ impl App {
     pub(super) fn reset_channel_ui(&mut self) {
         self.reply = None;
         self.editing = None;
+        self.selecting = None;
         self.menu = None;
         self.emoji_picker = None;
         // A picker left open would send to the newly opened channel.
@@ -357,14 +359,14 @@ impl App {
                     return Task::none();
                 }
                 if self.cfg.mock {
-                    self.toast = Some("File dialogs are disabled in mock mode.".into());
+                    self.toast = Some(tr("File dialogs are disabled in mock mode.").into());
                     return Task::none();
                 }
                 Task::perform(
                     async {
                         // Native chooser through the desktop portal.
                         let picked = rfd::AsyncFileDialog::new()
-                            .set_title("Upload files")
+                            .set_title(tr("Upload files"))
                             .pick_files()
                             .await;
                         let paths: Vec<PathBuf> = picked
@@ -380,6 +382,11 @@ impl App {
                 )
             }
             Ui::FileDropped(path) => {
+                if self.settings_open
+                    && self.settings.category() == super::settings::Category::Plugins
+                {
+                    return self.on_plugin(super::plugins::PluginMsg::Dropped(path));
+                }
                 if self.open_chan().is_none() || self.editing.is_some() {
                     return Task::none();
                 }
@@ -403,7 +410,9 @@ impl App {
                                 Clipboard::Files(p) => (stat_paths(p.clone(), false), p),
                                 Clipboard::Image(bytes) => {
                                     let r = upload::save_pasted_image(&bytes)
-                                        .map_err(|_| "Could not save the pasted image.".to_owned())
+                                        .map_err(|_| {
+                                            tr("Could not save the pasted image.").to_owned()
+                                        })
                                         .and_then(|p| upload::file_from_path(&p))
                                         .map(|mut f| {
                                             f.name = "image.png".into();
@@ -514,6 +523,7 @@ impl App {
         if !self.is_mine(msg) || !matches!(msg.kind, 0 | 19) {
             return Task::none();
         }
+        self.selecting = None;
         self.editing = Some(Editing {
             channel: c,
             message: m,
@@ -541,7 +551,7 @@ impl App {
             return Task::none();
         }
         if text.chars().count() > 2000 {
-            self.toast = Some("Messages can be at most 2000 characters.".into());
+            self.toast = Some(tr("Messages can be at most 2000 characters.").into());
             return Task::none();
         }
         self.editing = None;
@@ -590,7 +600,11 @@ impl App {
             return Task::none();
         };
         let allowed = self.chat.message(c, m).is_some_and(|msg| {
-            super::embeds::can_suppress(msg, self.is_mine(msg), self.chat.can_manage_messages(c))
+            super::embeds::can_suppress(
+                msg,
+                self.is_mine(msg),
+                self.chat.can_suppress_others_embeds(c),
+            )
         });
         if !allowed {
             return Task::none();
@@ -634,9 +648,9 @@ impl App {
             },
             |r| match r {
                 Ok(()) => Message::Done(Done::Ignored),
-                Err(e) => Message::Done(Done::ActionFailed(format!(
-                    "Could not delete the message: {}",
-                    e.user_message()
+                Err(e) => Message::Done(Done::ActionFailed(trf(
+                    tr("Could not delete the message: {error}"),
+                    &[("error", &e.user_message())],
                 ))),
             },
         )
@@ -646,7 +660,7 @@ impl App {
         if let Some(task) = self.escape_video() {
             return task;
         }
-        if self.lightbox.take().is_some() {
+        if self.image_menu.take().is_some() || self.lightbox.take().is_some() {
             return Task::none();
         }
         if self.friends.switcher.take().is_some() || self.friends.confirm_remove.take().is_some() {
@@ -698,7 +712,7 @@ impl App {
             self.status_menu = false;
             return Task::none();
         }
-        if self.editing.take().is_some() {
+        if self.editing.take().is_some() || self.selecting.take().is_some() {
             return focus(composer_id());
         }
         if self.search.panel_visible() || self.search.open {
@@ -771,7 +785,7 @@ impl App {
 
     /// Loads the saved GIFs (`GET /users/@me/settings-proto/2`) once per
     /// session, when the picker first opens; saves keep the list current.
-    fn load_gif_favorites(&mut self) -> Task<Message> {
+    pub(super) fn load_gif_favorites(&mut self) -> Task<Message> {
         if self.gif_favorites.list.is_some() || self.cfg.mock {
             return Task::none();
         }
@@ -784,7 +798,7 @@ impl App {
                     .await
                     .map_err(|e| e.user_message())?;
                 crate::net::frecency::favorite_gifs(&raw)
-                    .map_err(|_| "unreadable settings".to_owned())
+                    .map_err(|_| tr("unreadable settings").to_owned())
             },
             move |result| {
                 Message::Done(Done::GifFavorites {
@@ -858,11 +872,10 @@ impl App {
                         for src in sources {
                             match super::gif_anim::picker_bytes(&rest, disk.as_ref(), &src).await {
                                 Ok(bytes) => {
-                                    let still = tokio::task::spawn_blocking(move || {
+                                    let still = super::gif_anim::off_thread(move || {
                                         super::gifs::thumbnail(&bytes)
                                     })
                                     .await
-                                    .ok()
                                     .flatten();
                                     if still.is_some() {
                                         return (g.url, still);
@@ -911,9 +924,9 @@ impl App {
             async move { rest.send_sticker(c, id, &nonce, reply).await },
             |r| match r {
                 Ok(m) => Message::Net(crate::net::Event::MessageCreate(Box::new(m))),
-                Err(e) => Message::Done(Done::ActionFailed(format!(
-                    "Could not send the sticker: {}",
-                    e.user_message()
+                Err(e) => Message::Done(Done::ActionFailed(trf(
+                    tr("Could not send the sticker: {error}"),
+                    &[("error", &e.user_message())],
                 ))),
             },
         )
@@ -1002,7 +1015,7 @@ impl App {
                     // No network in mock mode: a drawn stand-in.
                     let (n, px) = crate::mock::mock_emoji([88, 101, 242]);
                     upload::encode_png(n as usize, n as usize, &px, usize::MAX)
-                        .ok_or_else(|| "The image could not be converted.".to_owned())?
+                        .ok_or_else(|| tr("The image could not be converted.").to_owned())?
                 } else {
                     rest.fetch_bytes(&url).await.map_err(|e| e.user_message())?
                 };
@@ -1010,7 +1023,7 @@ impl App {
                     let img = super::nitro::scale_for_upload(&bytes, max)
                         .map_err(|e| e.user_message().to_owned())?;
                     let path = upload::save_temp_file(&img.bytes, "image", img.ext)
-                        .map_err(|_| "Could not save the image.".to_owned())?;
+                        .map_err(|_| tr("Could not save the image.").to_owned())?;
                     Ok(UploadFile {
                         path,
                         name: super::nitro::image_file_name(&name, img.ext),
@@ -1018,7 +1031,7 @@ impl App {
                     })
                 })
                 .await
-                .map_err(|_| "The image could not be converted.".to_owned())?
+                .map_err(|_| tr("The image could not be converted.").to_owned())?
             },
             move |result| {
                 Message::Done(Done::ImageCopy {
@@ -1043,7 +1056,7 @@ impl App {
                 self.upload_now(c, String::new(), reply, vec![file], temp)
             }
             Err(e) => {
-                self.toast = Some(format!("Could not send the image: {e}"));
+                self.toast = Some(trf(tr("Could not send the image: {e}"), &[("e", &e)]));
                 Task::none()
             }
         }
@@ -1460,7 +1473,7 @@ impl App {
             }
             Ok(_) => {
                 self.highlight = None;
-                self.toast = Some("That message no longer exists.".into());
+                self.toast = Some(tr("That message no longer exists.").into());
                 Task::none()
             }
             Err(e) => {
@@ -1688,6 +1701,7 @@ fn mock_upload_stream(
                         content_type: None,
                         width: None,
                         height: None,
+                        placeholder: None,
                     })
                     .collect();
                 return Some((UploadEvent::Done(Ok(Box::new(m))), i + 1));

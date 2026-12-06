@@ -6,6 +6,7 @@
 //! [`Voice`] is a pure reducer; the `impl App` block at the bottom wires it
 //! to tasks, the gateway handle and the voice connection subscription.
 
+use crate::i18n::{tr, trf};
 use std::collections::{HashMap, HashSet};
 
 use iced::{Subscription, Task};
@@ -494,7 +495,10 @@ impl Voice {
                     }
                 } else {
                     let mut fx = self.leave(me);
-                    fx.push(VoiceEffect::Toast(format!("Voice disconnected: {reason}")));
+                    fx.push(VoiceEffect::Toast(trf(
+                        tr("Voice disconnected: {reason}"),
+                        &[("reason", &reason)],
+                    )));
                     return fx;
                 }
             }
@@ -748,11 +752,11 @@ impl App {
                         .channels
                         .get(&ch)
                         .map(|c| c.label(|u| self.chat.user_name(u)))
-                        .unwrap_or_else(|| "Incoming call".into());
+                        .unwrap_or_else(|| tr("Incoming call").into());
                     tasks.push(super::notify(
                         super::state::Notification {
                             title,
-                            body: "Incoming call".into(),
+                            body: tr("Incoming call").into(),
                             channel_id: ch,
                             guild_id: None,
                         },
@@ -783,7 +787,9 @@ impl App {
     pub(super) fn on_voice_done(&mut self, d: VoiceDone) -> Task<Message> {
         match d {
             VoiceDone::Devices(i, o) => self.voice.devices = (i, o),
-            VoiceDone::Rang(Err(e)) => self.toast = Some(format!("Could not ring: {e}")),
+            VoiceDone::Rang(Err(e)) => {
+                self.toast = Some(trf(tr("Could not ring: {e}"), &[("e", &e)]))
+            }
             VoiceDone::Declined(Err(e)) => tracing::debug!(error = %e, "stop ringing failed"),
             VoiceDone::Rang(Ok(())) | VoiceDone::Declined(Ok(())) => {}
         }

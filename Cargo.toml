@@ -1,6 +1,6 @@
 [package]
 name = "ferrocord"
-version = "0.22.0"
+version = "0.22.6"
 edition = "2024"
 rust-version = "1.88"
 description = "Lightweight native Discord desktop client (unofficial)"
@@ -85,7 +85,10 @@ sys-locale = "0.3"
 iana-time-zone = "0.1"
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
 arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
-image = { version = "0.25", default-features = false, features = ["png", "gif", "webp"] }
+# Native Wayland drag and drop (`src/wayland_dnd`): the window's raw wl_display / wl_surface
+# (already in the tree via iced/winit, same 0.6).
+raw-window-handle = "0.6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # Voice: Discord's mandatory audio/video E2EE (DAVE, MLS via OpenMLS), pure Rust.
 davey = "0.2"
 # Voice transport encryption modes Discord requires (aead_aes256_gcm_rtpsize,
@@ -139,7 +142,7 @@ libloading = { version = "0.8", optional = true }
 # attaches `--version` / `--help` output to the parent console, opens links
 # with ShellExecuteW (`app/opener.rs`); same version already in the tree via
 # the notification backend.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Com", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Video helper only: Media Foundation decoder transforms (H.264, H.265, AV1, AAC)
 # through COM; same version already in the tree (iced_winit, wry, tao).
 windows = { version = "0.62", optional = true, features = [
@@ -154,6 +157,11 @@ resvg = { version = "0.45", default-features = false }
 # In-app updater: reads the release tarball (`update::extract`, our own
 # safe extraction on top of its header parser); no xattr support needed.
 tar = { version = "0.4", default-features = false }
+# Native Wayland drag and drop (`src/wayland_dnd`): a data device on winit's own display.
+# All three are already in the tree via winit / smithay-client-toolkit with these features.
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+rustix = { version = "1", features = ["event", "pipe"] }
 
 [dev-dependencies]
 # Fake voice gateway (MLS external sender) for the DAVE loopback test; same

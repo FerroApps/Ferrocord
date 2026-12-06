@@ -18,6 +18,7 @@ use super::{El, ui};
 use crate::app::guild_admin::{AdminDialog, AdminUi, DeleteForm, IconChange, SettingsForm};
 use crate::app::role_admin::{RoleUi, SettingsPage};
 use crate::app::{App, Message, Ui};
+use crate::i18n::{tr, trf};
 use crate::net::rest::guild::invite_url;
 
 fn au(a: AdminUi) -> Message {
@@ -127,17 +128,17 @@ fn sidebar<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
         .style(theme::list_row(p, selected))
     };
     if app.can_manage_guild(f.guild) {
-        col = col.push(entry("Overview", SettingsPage::Overview));
+        col = col.push(entry(tr("Overview"), SettingsPage::Overview));
     }
     if app.can_manage_roles(f.guild) {
-        col = col.push(entry("Roles", SettingsPage::Roles));
+        col = col.push(entry(tr("Roles"), SettingsPage::Roles));
     }
     if app.chat.owns_guild(f.guild) {
         col = col.push(Space::new().height(16));
         col = col.push(
             button(
                 row![
-                    text("Delete Server")
+                    text(tr("Delete Server"))
                         .size(t.metrics.font_m)
                         .color(p.danger)
                         .width(Length::Fill),
@@ -215,11 +216,11 @@ fn overview<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
     let mut icon_side = column![
         note(
             app,
-            "We recommend an image of at least 512x512 for the server."
+            tr("We recommend an image of at least 512x512 for the server.")
         ),
         row![
             button(
-                text("Upload Image")
+                text(tr("Upload Image"))
                     .size(t.metrics.font_s)
                     .font(INTER_MEDIUM)
                     .color(p.text_normal)
@@ -235,7 +236,7 @@ fn overview<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
     if has_icon {
         icon_side = icon_side.push(
             button(
-                text("Remove")
+                text(tr("Remove"))
                     .size(t.metrics.font_s)
                     .color(p.text_secondary),
             )
@@ -245,9 +246,9 @@ fn overview<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
         );
     }
     if let Some(n) = picked {
-        icon_side = icon_side.push(note(app, format!("New icon: {n}")));
+        icon_side = icon_side.push(note(app, trf(tr("New icon: {n}"), &[("n", &n)])));
     }
-    let name = text_input("Server name", &f.name)
+    let name = text_input(tr("Server name"), &f.name)
         .id(name_input_id())
         .on_input(|s| au(AdminUi::NameChanged(s)))
         .on_submit(au(AdminUi::Save))
@@ -256,11 +257,11 @@ fn overview<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
         .padding(10)
         .style(theme::input(p, p.bg_app));
     column![
-        title(app, "Server Overview"),
+        title(app, tr("Server Overview")),
         row![face, icon_side.width(Length::Fill)]
             .spacing(24)
             .align_y(Alignment::Center),
-        column![label(app, "Server Name"), name].spacing(8),
+        column![label(app, tr("Server Name")), name].spacing(8),
         error_line(app, &f.error),
         rule(app),
         note(
@@ -280,20 +281,24 @@ fn unsaved_bar<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
     container(
         container(
             row![
-                text("Careful \u{2014} you have unsaved changes!")
+                text(tr("Careful — you have unsaved changes!"))
                     .size(t.metrics.font_m)
                     .color(p.text_normal)
                     .width(Length::Fill),
-                button(text("Reset").size(t.metrics.font_s).color(p.text_normal))
-                    .padding(Padding::from([8, 12]))
-                    .on_press(au(AdminUi::Reset))
-                    .style(theme::link_button(p)),
+                button(
+                    text(tr("Reset"))
+                        .size(t.metrics.font_s)
+                        .color(p.text_normal)
+                )
+                .padding(Padding::from([8, 12]))
+                .on_press(au(AdminUi::Reset))
+                .style(theme::link_button(p)),
                 primary(
                     app,
                     if f.busy {
-                        "Saving\u{2026}"
+                        tr("Saving…")
                     } else {
-                        "Save Changes"
+                        tr("Save Changes")
                     },
                     f.can_save().then_some(Ui::Admin(AdminUi::Save)),
                 ),
@@ -344,7 +349,7 @@ fn invite<'a>(app: &'a App, i: &'a crate::app::guild_admin::InviteState) -> El<'
                 .color(p.text_normal)
                 .width(Length::Fill),
             button(
-                text(if i.copied { "Copied" } else { "Copy" })
+                text(if i.copied { tr("Copied") } else { tr("Copy") })
                     .size(t.metrics.font_s)
                     .font(INTER_MEDIUM)
                     .color(p.accent_text)
@@ -357,7 +362,7 @@ fn invite<'a>(app: &'a App, i: &'a crate::app::guild_admin::InviteState) -> El<'
         .align_y(Alignment::Center)
         .into(),
         (None, Some(_)) => Space::new().into(),
-        (None, None) => text("Creating an invite\u{2026}")
+        (None, None) => text(tr("Creating an invite…"))
             .size(t.metrics.font_m)
             .color(p.text_muted)
             .into(),
@@ -366,11 +371,14 @@ fn invite<'a>(app: &'a App, i: &'a crate::app::guild_admin::InviteState) -> El<'
         app,
         column![
             row![
-                text(format!("Invite friends to {}", guild_name(app, i.guild)))
-                    .size(t.metrics.font_l)
-                    .font(INTER_SEMIBOLD)
-                    .color(p.header_text)
-                    .width(Length::Fill),
+                text(trf(
+                    tr("Invite friends to {guild}"),
+                    &[("guild", &guild_name(app, i.guild))]
+                ))
+                .size(t.metrics.font_l)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text)
+                .width(Length::Fill),
                 close_button(app, Ui::Admin(AdminUi::CloseDialog)),
             ]
             .align_y(Alignment::Center),
@@ -380,13 +388,13 @@ fn invite<'a>(app: &'a App, i: &'a crate::app::guild_admin::InviteState) -> El<'
             ]
             .spacing(4)
             .align_y(Alignment::Center),
-            label(app, "Send a server invite link to a friend"),
+            label(app, tr("Send a server invite link to a friend")),
             container(link)
                 .width(Length::Fill)
                 .padding(Padding::from([6, 6]).left(12))
                 .style(theme::rounded_bg(p.bg_app, 4.0)),
             error_line(app, &i.error),
-            note(app, "Your invite link expires in 7 days."),
+            note(app, tr("Your invite link expires in 7 days.")),
         ],
         460.0,
     )
@@ -398,23 +406,23 @@ fn leave<'a>(app: &'a App, c: &'a crate::app::guild_admin::Confirm) -> El<'a> {
     card(
         app,
         column![
-            heading(app, &format!("Leave '{name}'"), ""),
-            text(format!(
-                "Are you sure you want to leave {name}? You won't be able to rejoin this \
-                 server unless you are re-invited."
+            heading(app, &trf(tr("Leave '{name}'"), &[("name", &name)]), ""),
+            text(trf(
+                tr("Are you sure you want to leave {name}? You won't be able to rejoin this server unless you are re-invited."),
+                &[("name", &name)],
             ))
             .size(app.theme.metrics.font_m)
             .color(p.text_normal),
             error_line(app, &c.error),
             row![
                 Space::new().width(Length::Fill),
-                secondary(app, "Cancel", Ui::Admin(AdminUi::CloseDialog)),
+                secondary(app, tr("Cancel"), Ui::Admin(AdminUi::CloseDialog)),
                 danger(
                     app,
                     if c.busy {
-                        "Leaving\u{2026}"
+                        tr("Leaving…")
                     } else {
-                        "Leave Server"
+                        tr("Leave Server")
                     },
                     (!c.busy).then_some(Ui::Admin(AdminUi::ConfirmLeave)),
                 ),
@@ -442,10 +450,11 @@ fn delete<'a>(app: &'a App, d: &'a DeleteForm) -> El<'a> {
     card(
         app,
         column![
-            heading(app, &format!("Delete '{name}'"), ""),
+            heading(app, &trf(tr("Delete '{name}'"), &[("name", &name)]), ""),
             container(
-                text(format!(
-                    "Are you sure you want to delete {name}? This action cannot be undone."
+                text(trf(
+                    tr("Are you sure you want to delete {name}? This action cannot be undone."),
+                    &[("name", &name)],
                 ))
                 .size(t.metrics.font_m)
                 .color(p.text_normal),
@@ -459,17 +468,17 @@ fn delete<'a>(app: &'a App, d: &'a DeleteForm) -> El<'a> {
                 },
                 4.0
             )),
-            column![label(app, "Enter server name"), input].spacing(8),
+            column![label(app, tr("Enter server name")), input].spacing(8),
             error_line(app, &d.error),
             row![
                 Space::new().width(Length::Fill),
-                secondary(app, "Cancel", Ui::Admin(AdminUi::CloseDialog)),
+                secondary(app, tr("Cancel"), Ui::Admin(AdminUi::CloseDialog)),
                 danger(
                     app,
                     if d.busy {
-                        "Deleting\u{2026}"
+                        tr("Deleting…")
                     } else {
-                        "Delete Server"
+                        tr("Delete Server")
                     },
                     ok.then_some(Ui::Admin(AdminUi::ConfirmDelete)),
                 ),

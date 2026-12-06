@@ -14,6 +14,7 @@ use crate::app::channel_admin::{
     ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, parent_choices,
 };
 use crate::app::{App, Message, Ui};
+use crate::i18n::{tr, trf};
 use crate::net::model::*;
 use crate::net::rest::guild::NewKind;
 
@@ -65,7 +66,7 @@ fn name_input<'a>(
     let p = t.palette;
     row![
         icon(kind_icon, 18.0, p.text_muted),
-        text_input("new-channel", value)
+        text_input(tr("new-channel"), value)
             .id(create_name_id())
             .on_input(move |s| cu(on_input(s)))
             .on_submit(cu(submit))
@@ -97,13 +98,13 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
         .and_then(|c| app.chat.channels.get(&c))
         .and_then(|c| c.name.clone());
     let title = if category {
-        "Create Category".to_owned()
+        tr("Create Category").to_owned()
     } else {
-        "Create Channel".to_owned()
+        tr("Create Channel").to_owned()
     };
     let sub = (!category).then(|| match in_cat {
-        Some(n) => format!("in {n}"),
-        None => "Not in a category".to_owned(),
+        Some(n) => trf(tr("in {channel}"), &[("channel", &n)]),
+        None => tr("Not in a category").to_owned(),
     });
     let mut col = column![title_row(app, title, sub)];
     if !category {
@@ -130,9 +131,9 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
         };
         col = col.push(
             column![
-                label(app, "Channel Type"),
-                choice(NewKind::Text, "Text", Icon::Hash),
-                choice(NewKind::Voice, "Voice", Icon::Volume2),
+                label(app, tr("Channel Type")),
+                choice(NewKind::Text, tr("Text"), Icon::Hash),
+                choice(NewKind::Voice, tr("Voice"), Icon::Volume2),
             ]
             .spacing(8),
         );
@@ -140,7 +141,7 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
         let selected = choices.iter().find(|c| c.id == f.parent).cloned();
         col = col.push(
             column![
-                label(app, "Category"),
+                label(app, tr("Category")),
                 pick_list(choices, selected, |c| cu(ChannelUi::CreateParent(c)))
                     .text_size(t.metrics.font_s)
                     .width(Length::Fill),
@@ -158,9 +159,9 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
             label(
                 app,
                 if category {
-                    "Category Name"
+                    tr("Category Name")
                 } else {
-                    "Channel Name"
+                    tr("Channel Name")
                 }
             ),
             name_input(
@@ -177,15 +178,15 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
     col = col.push(
         row![
             Space::new().width(Length::Fill),
-            secondary(app, "Cancel", Ui::Channel(ChannelUi::Close)),
+            secondary(app, tr("Cancel"), Ui::Channel(ChannelUi::Close)),
             primary(
                 app,
                 if f.busy {
-                    "Creating\u{2026}"
+                    tr("Creating…")
                 } else if category {
-                    "Create Category"
+                    tr("Create Category")
                 } else {
-                    "Create Channel"
+                    tr("Create Channel")
                 },
                 f.can_submit()
                     .then_some(Ui::Channel(ChannelUi::SubmitCreate)),
@@ -201,15 +202,22 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
     let t = &app.theme;
     let p = t.palette;
     let what = if f.is_category() {
-        "Category"
+        tr("Category")
     } else {
-        "Channel"
+        tr("Channel")
     };
     let guild = app.chat.channels.get(&f.channel).and_then(|c| c.guild_id);
     let mut col = column![
-        title_row(app, format!("Edit {what}"), None),
+        title_row(app, trf(tr("Edit {what}"), &[("what", &what)]), None),
         column![
-            label(app, &format!("{what} Name")),
+            label(
+                app,
+                if f.is_category() {
+                    tr("Category Name")
+                } else {
+                    tr("Channel Name")
+                }
+            ),
             name_input(
                 app,
                 kind_icon(f.kind),
@@ -223,8 +231,8 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
     if f.has_topic() {
         col = col.push(
             column![
-                label(app, "Channel Topic"),
-                text_input("Let everyone know how to use this channel!", &f.topic)
+                label(app, tr("Channel Topic")),
+                text_input(tr("Let everyone know how to use this channel!"), &f.topic)
                     .on_input(|s| cu(ChannelUi::EditTopic(s)))
                     .on_submit(cu(ChannelUi::SubmitEdit))
                     .size(t.metrics.font_m)
@@ -242,7 +250,7 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
         let selected = choices.iter().find(|c| c.id == f.parent).cloned();
         col = col.push(
             column![
-                label(app, "Category"),
+                label(app, tr("Category")),
                 pick_list(choices, selected, |c| cu(ChannelUi::EditParent(c)))
                     .text_size(t.metrics.font_s)
                     .width(Length::Fill),
@@ -253,8 +261,8 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
     if f.has_topic() {
         col = col.push(toggle(
             app,
-            "Age-Restricted Channel",
-            "Users will need to confirm they are of legal age to view the content in this channel.",
+            tr("Age-Restricted Channel"),
+            tr("Users will need to confirm they are of legal age to view the content in this channel."),
             f.nsfw,
             cu(ChannelUi::EditNsfw(!f.nsfw)),
         ));
@@ -265,7 +273,7 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             button(
                 row![
                     icon(Icon::Trash, 16.0, p.danger),
-                    text(format!("Delete {what}"))
+                    text(trf(tr("Delete {what}"), &[("what", &what)]))
                         .size(t.metrics.font_s)
                         .font(INTER_MEDIUM)
                         .color(p.danger),
@@ -277,13 +285,13 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             .on_press(cu(ChannelUi::AskDelete(f.channel)))
             .style(theme::link_button(p)),
             Space::new().width(Length::Fill),
-            secondary(app, "Cancel", Ui::Channel(ChannelUi::Close)),
+            secondary(app, tr("Cancel"), Ui::Channel(ChannelUi::Close)),
             primary(
                 app,
                 if f.busy {
-                    "Saving\u{2026}"
+                    tr("Saving…")
                 } else {
-                    "Save Changes"
+                    tr("Save Changes")
                 },
                 f.can_submit().then_some(Ui::Channel(ChannelUi::SubmitEdit)),
             ),
@@ -305,27 +313,38 @@ fn delete<'a>(app: &'a App, d: &'a DeleteConfirm) -> El<'a> {
     } else {
         format!("#{name}")
     };
-    let what = if category { "Category" } else { "Channel" };
-    let mut body = format!("Are you sure you want to delete {shown}? This cannot be undone.");
+    let what = if category {
+        tr("Category")
+    } else {
+        tr("Channel")
+    };
+    let mut body = trf(
+        tr("Are you sure you want to delete {shown}? This cannot be undone."),
+        &[("shown", &shown)],
+    );
     if category {
-        body.push_str(" Its channels are kept, outside any category.");
+        body.push(' ');
+        body.push_str("Its channels are kept, outside any category.");
     }
     card(
         app,
         column![
-            title_row(app, format!("Delete {what}"), None),
+            title_row(app, trf(tr("Delete {what}"), &[("what", &what)]), None),
             text(body).size(t.metrics.font_m).color(p.text_normal),
-            note(app, "Messages in a deleted channel are gone for everyone."),
+            note(
+                app,
+                tr("Messages in a deleted channel are gone for everyone.")
+            ),
             error_line(app, &d.error),
             row![
                 Space::new().width(Length::Fill),
-                secondary(app, "Cancel", Ui::Channel(ChannelUi::Close)),
+                secondary(app, tr("Cancel"), Ui::Channel(ChannelUi::Close)),
                 {
                     let b = button(
                         text(if d.busy {
-                            "Deleting\u{2026}".to_owned()
+                            tr("Deleting…").to_owned()
                         } else {
-                            format!("Delete {what}")
+                            trf(tr("Delete {what}"), &[("what", &what)])
                         })
                         .size(t.metrics.font_s)
                         .font(INTER_MEDIUM)

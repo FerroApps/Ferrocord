@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use iced::Task;
 
 use super::{App, Done, Message, Ui, View};
+use crate::i18n::{tr, trf};
 use crate::net::Event;
 use crate::net::model::*;
 
@@ -37,11 +38,11 @@ impl FriendsTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Online => "Online",
-            Self::All => "All",
-            Self::Implicit => "Implicit",
-            Self::Pending => "Pending",
-            Self::AddFriend => "Add Friend",
+            Self::Online => tr("Online"),
+            Self::All => tr("All"),
+            Self::Implicit => tr("Implicit"),
+            Self::Pending => tr("Pending"),
+            Self::AddFriend => tr("Add Friend"),
         }
     }
 }
@@ -174,7 +175,7 @@ fn row_name(chat: &super::state::ChatState, r: &Relationship) -> (String, String
         .nickname
         .clone()
         .or_else(|| u.map(|u| u.display_name().to_owned()))
-        .unwrap_or_else(|| "Unknown user".into());
+        .unwrap_or_else(|| tr("Unknown user").into());
     (name, u.map(|u| u.username.clone()).unwrap_or_default())
 }
 
@@ -236,10 +237,10 @@ pub fn incoming_count(chat: &super::state::ChatState) -> usize {
 pub fn parse_username(input: &str) -> Result<String, &'static str> {
     let s = input.trim().trim_start_matches('@').to_lowercase();
     if s.is_empty() {
-        return Err("Type a username first.");
+        return Err(tr("Type a username first."));
     }
     if s.contains('#') {
-        return Err("Discord no longer uses #tags. Type the username only.");
+        return Err(tr("Discord no longer uses #tags. Type the username only."));
     }
     if s.len() < 2
         || s.len() > 32
@@ -247,7 +248,7 @@ pub fn parse_username(input: &str) -> Result<String, &'static str> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
     {
-        return Err("That doesn't look like a Discord username.");
+        return Err(tr("That doesn't look like a Discord username."));
     }
     Ok(s)
 }
@@ -483,7 +484,8 @@ impl App {
                     result: r.map_err(|e| match e {
                         // Unknown user: Discord answers 400 (code 80004).
                         crate::error::Error::Http { status: 400, .. } => {
-                            "Hm, didn't work. Double check that the username is correct.".to_owned()
+                            tr("Hm, didn't work. Double check that the username is correct.")
+                                .to_owned()
                         }
                         e => err(e),
                     }),
@@ -620,7 +622,12 @@ impl App {
                         let ctx = self.ctx();
                         let _ = self.chat.apply_event(&ev, &ctx);
                     }
-                    Err(e) => self.toast = Some(format!("Could not update the friend list: {e}")),
+                    Err(e) => {
+                        self.toast = Some(trf(
+                            tr("Could not update the friend list: {e}"),
+                            &[("e", &e)],
+                        ))
+                    }
                 }
                 Task::none()
             }
@@ -646,7 +653,10 @@ impl App {
                         self.update_ui(Ui::SelectChannel(id))
                     }
                     Err(e) => {
-                        self.toast = Some(format!("Could not open the conversation: {e}"));
+                        self.toast = Some(trf(
+                            tr("Could not open the conversation: {e}"),
+                            &[("e", &e)],
+                        ));
                         Task::none()
                     }
                 }
@@ -671,7 +681,10 @@ impl App {
                         Task::none()
                     }
                     Err(e) => {
-                        self.toast = Some(format!("Could not answer the message request: {e}"));
+                        self.toast = Some(trf(
+                            tr("Could not answer the message request: {e}"),
+                            &[("e", &e)],
+                        ));
                         Task::none()
                     }
                 }

@@ -2,6 +2,7 @@
 //! channel overwrites (`@everyone`, roles, member), like the official
 //! client. Pure functions, unit-tested.
 
+use crate::i18n::tr;
 use crate::net::model::*;
 
 pub const CREATE_INSTANT_INVITE: u64 = 1 << 0;
@@ -19,148 +20,153 @@ pub const MODERATE_MEMBERS: u64 = 1 << 40;
 /// One editable permission: (bit, name, description).
 pub type PermissionInfo = (u64, &'static str, &'static str);
 
-/// The permissions the role editor offers, grouped like the official
-/// client: (section, permissions).
-pub const EDITABLE: [(&str, &[PermissionInfo]); 5] = [
-    (
-        "General Server Permissions",
-        &[
-            (
-                VIEW_CHANNEL,
-                "View Channels",
-                "Members can view channels by default (excluding private channels).",
-            ),
-            (
-                MANAGE_CHANNELS,
-                "Manage Channels",
-                "Create, edit and delete channels.",
-            ),
-            (
-                MANAGE_ROLES,
-                "Manage Roles",
-                "Create roles and edit or delete roles lower than their highest role.",
-            ),
-            (
-                1 << 30,
-                "Manage Expressions",
-                "Add, edit and remove custom emoji and stickers.",
-            ),
-            (
-                1 << 7,
-                "View Audit Log",
-                "View a record of who made which changes in this server.",
-            ),
-            (
-                MANAGE_GUILD,
-                "Manage Server",
-                "Change the server's name and icon, and view all invites.",
-            ),
-        ],
-    ),
-    (
-        "Membership Permissions",
-        &[
-            (
-                CREATE_INSTANT_INVITE,
-                "Create Invite",
-                "Invite new people to this server.",
-            ),
-            (1 << 26, "Change Nickname", "Change their own nickname."),
-            (
-                1 << 27,
-                "Manage Nicknames",
-                "Change the nicknames of other members.",
-            ),
-            (
-                KICK_MEMBERS,
-                "Kick Members",
-                "Remove other members from this server.",
-            ),
-            (
-                BAN_MEMBERS,
-                "Ban Members",
-                "Permanently ban and delete the message history of other members.",
-            ),
-            (
-                MODERATE_MEMBERS,
-                "Timeout Members",
-                "Stop users from chatting, reacting or speaking for a while.",
-            ),
-        ],
-    ),
-    (
-        "Text Channel Permissions",
-        &[
-            (
-                SEND_MESSAGES,
-                "Send Messages",
-                "Send messages in text channels.",
-            ),
-            (
-                1 << 14,
-                "Embed Links",
-                "Links shared show embedded content.",
-            ),
-            (1 << 15, "Attach Files", "Upload files and media."),
-            (
-                1 << 6,
-                "Add Reactions",
-                "Add new emoji reactions to messages.",
-            ),
-            (
-                1 << 18,
-                "Use External Emoji",
-                "Use emoji from other servers (with Nitro).",
-            ),
-            (
-                1 << 17,
-                "Mention @everyone, @here, and All Roles",
-                "Notify everyone in a channel or any role.",
-            ),
-            (
-                MANAGE_MESSAGES,
-                "Manage Messages",
-                "Delete and pin messages from other members.",
-            ),
-            (
-                1 << 16,
-                "Read Message History",
-                "Read messages sent before they joined.",
-            ),
-        ],
-    ),
-    (
-        "Voice Channel Permissions",
-        &[
-            (1 << 20, "Connect", "Join voice channels."),
-            (1 << 21, "Speak", "Talk in voice channels."),
-            (1 << 9, "Video", "Share their camera or screen."),
-            (
-                1 << 22,
-                "Mute Members",
-                "Mute other members in voice channels.",
-            ),
-            (
-                1 << 23,
-                "Deafen Members",
-                "Deafen other members in voice channels.",
-            ),
-            (
-                1 << 24,
-                "Move Members",
-                "Move or disconnect members between voice channels.",
-            ),
-        ],
-    ),
-    (
-        "Advanced Permissions",
-        &[(
-            ADMINISTRATOR,
-            "Administrator",
-            "Every permission and bypasses channel overwrites. Dangerous to grant.",
-        )],
-    ),
-];
+/// The permission groups the role editor offers, in the official client's order.
+pub fn editable() -> Vec<(&'static str, Vec<PermissionInfo>)> {
+    vec![
+        (
+            tr("General Server Permissions"),
+            vec![
+                (
+                    VIEW_CHANNEL,
+                    tr("View Channels"),
+                    tr("Members can view channels by default (excluding private channels)."),
+                ),
+                (
+                    MANAGE_CHANNELS,
+                    tr("Manage Channels"),
+                    tr("Create, edit and delete channels."),
+                ),
+                (
+                    MANAGE_ROLES,
+                    tr("Manage Roles"),
+                    tr("Create roles and edit or delete roles lower than their highest role."),
+                ),
+                (
+                    1 << 30,
+                    tr("Manage Expressions"),
+                    tr("Add, edit and remove custom emoji and stickers."),
+                ),
+                (
+                    1 << 7,
+                    tr("View Audit Log"),
+                    tr("View a record of who made which changes in this server."),
+                ),
+                (
+                    MANAGE_GUILD,
+                    tr("Manage Server"),
+                    tr("Change the server's name and icon, and view all invites."),
+                ),
+            ],
+        ),
+        (
+            tr("Membership Permissions"),
+            vec![
+                (
+                    CREATE_INSTANT_INVITE,
+                    tr("Create Invite"),
+                    tr("Invite new people to this server."),
+                ),
+                (
+                    1 << 26,
+                    tr("Change Nickname"),
+                    tr("Change their own nickname."),
+                ),
+                (
+                    1 << 27,
+                    tr("Manage Nicknames"),
+                    tr("Change the nicknames of other members."),
+                ),
+                (
+                    KICK_MEMBERS,
+                    tr("Kick Members"),
+                    tr("Remove other members from this server."),
+                ),
+                (
+                    BAN_MEMBERS,
+                    tr("Ban Members"),
+                    tr("Permanently ban and delete the message history of other members."),
+                ),
+                (
+                    MODERATE_MEMBERS,
+                    tr("Timeout Members"),
+                    tr("Stop users from chatting, reacting or speaking for a while."),
+                ),
+            ],
+        ),
+        (
+            tr("Text Channel Permissions"),
+            vec![
+                (
+                    SEND_MESSAGES,
+                    tr("Send Messages"),
+                    tr("Send messages in text channels."),
+                ),
+                (
+                    1 << 14,
+                    tr("Embed Links"),
+                    tr("Links shared show embedded content."),
+                ),
+                (1 << 15, tr("Attach Files"), tr("Upload files and media.")),
+                (
+                    1 << 6,
+                    tr("Add Reactions"),
+                    tr("Add new emoji reactions to messages."),
+                ),
+                (
+                    1 << 18,
+                    tr("Use External Emoji"),
+                    tr("Use emoji from other servers (with Nitro)."),
+                ),
+                (
+                    1 << 17,
+                    tr("Mention @everyone, @here, and All Roles"),
+                    tr("Notify everyone in a channel or any role."),
+                ),
+                (
+                    MANAGE_MESSAGES,
+                    tr("Manage Messages"),
+                    tr("Delete and pin messages from other members."),
+                ),
+                (
+                    1 << 16,
+                    tr("Read Message History"),
+                    tr("Read messages sent before they joined."),
+                ),
+            ],
+        ),
+        (
+            tr("Voice Channel Permissions"),
+            vec![
+                (1 << 20, tr("Connect"), tr("Join voice channels.")),
+                (1 << 21, tr("Speak"), tr("Talk in voice channels.")),
+                (1 << 9, tr("Video"), tr("Share their camera or screen.")),
+                (
+                    1 << 22,
+                    tr("Mute Members"),
+                    tr("Mute other members in voice channels."),
+                ),
+                (
+                    1 << 23,
+                    tr("Deafen Members"),
+                    tr("Deafen other members in voice channels."),
+                ),
+                (
+                    1 << 24,
+                    tr("Move Members"),
+                    tr("Move or disconnect members between voice channels."),
+                ),
+            ],
+        ),
+        (
+            tr("Advanced Permissions"),
+            vec![(
+                ADMINISTRATOR,
+                tr("Administrator"),
+                tr("Every permission and bypasses channel overwrites. Dangerous to grant."),
+            )],
+        ),
+    ]
+}
 
 /// Highest role position of a member: `None` for the owner (above every
 /// role), else the top position among `roles` (0 without any).
@@ -359,7 +365,7 @@ mod tests {
         assert!(!outranks(Some(1), Some(1)));
         // Every editable bit is listed once.
         let mut seen = 0u64;
-        for (_, list) in EDITABLE {
+        for (_, list) in editable() {
             for (bit, _, _) in list {
                 assert_eq!(seen & bit, 0);
                 seen |= bit;

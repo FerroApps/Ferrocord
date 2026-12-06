@@ -6,6 +6,7 @@
 //! async runner [`spawn`] owns the WebSocket, timers and reconnect loop and
 //! executes those actions.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use futures::{SinkExt, Stream, StreamExt};
@@ -13,10 +14,12 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use super::model::{ChannelId, GuildId, Presence};
 use super::types::{self, ClientProperties, GatewayPayload, Hello, OpCode};
+use super::ws_connect::{self, WsStream};
 use super::zlib::ZlibStream;
 use super::{ConnectionState, Event};
 use crate::auth::secrets::Secret;
@@ -39,6 +42,8 @@ pub struct GatewayConfig {
     pub properties: ClientProperties,
     /// Channel for commands from the app (status, member list).
     pub handle: GatewayHandle,
+    /// Connection deadlines ([`Timeouts::default`] outside tests).
+    pub timeouts: Timeouts,
 }
 
 /// The member list subscription the app wants.
@@ -467,6 +472,59 @@ fn to_json(p: &GatewayPayload) -> String {
     serde_json::to_string(p).unwrap_or_else(|_| String::from("{}"))
 }
 
+/// Events waiting for the app, at most this many: past it the socket is not
+/// read until the app catches up (heartbeats keep going).
+pub const MAX_QUEUED: usize = 20_000;
+/// A frame that cannot be written within this long means a dead socket.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bound on the closing handshake of a socket we give up on.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+/// No frame at all for two heartbeat intervals plus this: half-open socket.
+pub const SILENCE_SLACK: Duration = Duration::from_secs(5);
+/// How often the wall clock is compared with the monotonic clock.
+pub const WAKE_CHECK: Duration = Duration::from_secs(5);
+/// The wall clock ran this much further than the monotonic clock (which
+/// stops while the machine sleeps): the system was suspended.
+pub const SUSPEND_GAP: Duration = Duration::from_secs(15);
+/// Largest READY we accept (uncompressed frames carry it whole).
+const MAX_MESSAGE: usize = 128 * 1024 * 1024;
+
+/// Deadlines of one connection attempt (tests shorten them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeouts {
+    /// DNS + TCP + TLS + WebSocket handshake.
+    pub connect: Duration,
+    /// Socket open until HELLO.
+    pub hello: Duration,
+    /// HELLO until READY / RESUMED, measured from the last sign of progress
+    /// (HELLO, a dispatch, a partial compressed frame).
+    pub handshake: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(20),
+            hello: Duration::from_secs(30),
+            handshake: Duration::from_secs(60),
+        }
+    }
+}
+
+/// How long the socket may stay completely silent: the server answers
+/// every heartbeat, so two intervals without a single frame means the
+/// connection is gone even if writes still succeed.
+pub fn silence_limit(interval: Duration) -> Duration {
+    interval.saturating_mul(2) + SILENCE_SLACK
+}
+
+/// `true` when `wall` (wall-clock time between two checks) exceeds `mono`
+/// (monotonic time between them) by at least [`SUSPEND_GAP`]: the machine
+/// slept in between. A wall clock that went backwards is ignored.
+pub fn was_suspended(mono: Duration, wall: Option<Duration>) -> bool {
+    wall.is_some_and(|w| w.saturating_sub(mono) >= SUSPEND_GAP)
+}
+
 enum Outcome {
     /// Receiver dropped (logout / app exit).
     Closed,
@@ -479,6 +537,37 @@ enum Outcome {
     Fatal(FatalReason),
 }
 
+/// Reconnect keeping the session when there is one.
+fn retry(session: &Session) -> Outcome {
+    Outcome::Reconnect {
+        resume: session.can_resume(),
+        delay: Duration::ZERO,
+        was_ready: false,
+    }
+}
+
+/// Events for the app. The socket loop only queues them; they are handed
+/// over from a `select!` branch of their own, so a slow app never holds up
+/// heartbeats or reads (it used to: every event was an awaited `send`).
+struct Outbox {
+    tx: mpsc::Sender<Event>,
+    queue: VecDeque<Event>,
+}
+
+impl Outbox {
+    /// Queues `ev` and delivers everything queued (outside the socket
+    /// loop). `false` once the app dropped the stream.
+    async fn deliver(&mut self, ev: Event) -> bool {
+        self.queue.push_back(ev);
+        while let Some(ev) = self.queue.pop_front() {
+            if self.tx.send(ev).await.is_err() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// Starts the gateway on the current tokio runtime. The connection lives
 /// as long as the returned stream: dropping it closes the socket.
 pub fn spawn(cfg: GatewayConfig) -> impl Stream<Item = Event> + Send + 'static {
@@ -488,6 +577,10 @@ pub fn spawn(cfg: GatewayConfig) -> impl Stream<Item = Event> + Send + 'static {
 }
 
 async fn run(cfg: GatewayConfig, tx: mpsc::Sender<Event>) {
+    let mut out = Outbox {
+        tx,
+        queue: VecDeque::new(),
+    };
     let mut session = Session::new();
     let mut attempt: u32 = 0;
     loop {
@@ -499,21 +592,23 @@ async fn run(cfg: GatewayConfig, tx: mpsc::Sender<Event>) {
                 delay_ms: 0,
             }
         };
-        if tx.send(Event::Connection(state)).await.is_err() {
+        if !out.deliver(Event::Connection(state)).await {
             return;
         }
-        let outcome = connect_once(&cfg, &mut session, &tx).await;
+        let outcome = connect_once(&cfg, &mut session, &mut out).await;
         let extra_delay = match outcome {
             Outcome::Closed => return,
             Outcome::Fatal(reason) => {
+                tracing::warn!(reason = ?reason, "gateway stopped");
                 let ev = match reason {
                     FatalReason::AuthenticationFailed => Event::AuthFailed,
                     FatalReason::Other(r) => Event::Fatal(r),
                 };
-                let _ = tx.send(ev).await;
-                let _ = tx
-                    .send(Event::Connection(ConnectionState::Disconnected))
-                    .await;
+                if out.deliver(ev).await {
+                    let _ = out
+                        .deliver(Event::Connection(ConnectionState::Disconnected))
+                        .await;
+                }
                 return;
             }
             Outcome::Reconnect {
@@ -543,54 +638,82 @@ async fn run(cfg: GatewayConfig, tx: mpsc::Sender<Event>) {
         tracing::info!(
             attempt,
             delay_ms = delay.as_millis() as u64,
+            resume = session.can_resume(),
             "gateway reconnecting"
         );
-        if tx
-            .send(Event::Connection(ConnectionState::Reconnecting {
-                attempt,
-                delay_ms: delay.as_millis() as u64,
-            }))
-            .await
-            .is_err()
-        {
+        let state = ConnectionState::Reconnecting {
+            attempt,
+            delay_ms: delay.as_millis() as u64,
+        };
+        if !out.deliver(Event::Connection(state)).await {
             return;
         }
         tokio::select! {
             _ = tokio::time::sleep(delay) => {}
-            _ = tx.closed() => return,
+            _ = out.tx.closed() => return,
         }
     }
 }
 
-async fn connect_once(
-    cfg: &GatewayConfig,
-    session: &mut Session,
-    tx: &mpsc::Sender<Event>,
-) -> Outcome {
+fn ws_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(MAX_MESSAGE))
+}
+
+/// Writes one text frame; `false` (logged) if the socket is dead.
+async fn send_text(ws: &mut WsStream, text: String) -> bool {
+    match tokio::time::timeout(WRITE_TIMEOUT, ws.send(WsMessage::text(text))).await {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %crate::error::Error::from(e), "gateway write failed");
+            false
+        }
+        Err(_) => {
+            tracing::warn!("gateway write timed out");
+            false
+        }
+    }
+}
+
+/// Starts the closing handshake without waiting on a dead peer.
+async fn close_ws(ws: &mut WsStream, code: CloseCode) {
+    let frame = CloseFrame {
+        code,
+        reason: "".into(),
+    };
+    let _ = tokio::time::timeout(CLOSE_TIMEOUT, ws.close(Some(frame))).await;
+}
+
+/// Logs a JSON error without its message: serde quotes the offending
+/// value, which can be message text.
+fn log_json_error(what: &'static str, event: Option<&str>, e: &serde_json::Error) {
+    tracing::warn!(
+        event = event.unwrap_or(""),
+        kind = ?e.classify(),
+        line = e.line(),
+        column = e.column(),
+        "{what}"
+    );
+}
+
+async fn connect_once(cfg: &GatewayConfig, session: &mut Session, out: &mut Outbox) -> Outcome {
     let url = session.connect_url(&cfg.url, cfg.zlib);
     tracing::info!(resume = session.can_resume(), "gateway connecting");
     let connect = tokio::time::timeout(
-        Duration::from_secs(20),
-        tokio_tungstenite::connect_async(url.as_str()),
+        cfg.timeouts.connect,
+        ws_connect::connect(url.as_str(), Some(ws_config())),
     )
     .await;
     let mut ws = match connect {
         Ok(Ok((ws, _resp))) => ws,
         Ok(Err(e)) => {
-            tracing::warn!(error = %crate::error::Error::from(e), "gateway connect failed");
-            return Outcome::Reconnect {
-                resume: session.can_resume(),
-                delay: Duration::ZERO,
-                was_ready: false,
-            };
+            tracing::warn!(error = %e, "gateway connect failed");
+            return retry(session);
         }
         Err(_) => {
             tracing::warn!("gateway connect timed out");
-            return Outcome::Reconnect {
-                resume: session.can_resume(),
-                delay: Duration::ZERO,
-                was_ready: false,
-            };
+            return retry(session);
         }
     };
     session.on_connect();
@@ -600,60 +723,102 @@ async fn connect_once(
     if !session.can_resume() {
         cfg.handle.take_pending_status_only();
     }
+    let Outbox { tx, queue } = out;
     let mut inflater = cfg.zlib.then(ZlibStream::new);
-    let mut was_ready = false;
     let mut ready_at: Option<Instant> = None;
+    let opened = Instant::now();
     // No heartbeat until HELLO arrives.
-    let far = Instant::now() + Duration::from_secs(3600);
-    let mut next_heartbeat = far;
+    let mut next_heartbeat = opened + Duration::from_secs(3600);
     let mut interval = Duration::from_secs(41);
-    let hello_deadline = tokio::time::sleep(Duration::from_secs(30));
-    tokio::pin!(hello_deadline);
+    // Last frame of any kind, and last sign that the handshake moves on.
+    let mut last_rx = opened;
+    let mut progress = opened;
+    let mut wake = tokio::time::interval(WAKE_CHECK);
+    wake.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut clock = (Instant::now(), std::time::SystemTime::now());
 
     let outcome = loop {
+        let hello = session.heartbeat_interval.is_some();
+        let reading = queue.len() < MAX_QUEUED;
         tokio::select! {
             _ = tx.closed() => {
-                let _ = ws.close(Some(CloseFrame { code: CloseCode::Normal, reason: "".into() })).await;
+                close_ws(&mut ws, CloseCode::Normal).await;
                 break Outcome::Closed;
             }
+            permit = tx.reserve(), if !queue.is_empty() => match permit {
+                Ok(p) => {
+                    if let Some(ev) = queue.pop_front() {
+                        p.send(ev);
+                    }
+                }
+                Err(_) => break Outcome::Closed,
+            },
             _ = cfg.handle.notify.notified(), if ready_at.is_some() => {
                 let mut failed = false;
                 for frame in cfg.handle.take_pending() {
-                    if ws.send(WsMessage::text(frame)).await.is_err() {
+                    if !send_text(&mut ws, frame).await {
                         failed = true;
                         break;
                     }
                 }
                 if failed {
-                    break Outcome::Reconnect { resume: session.can_resume(), delay: Duration::ZERO, was_ready };
+                    break retry(session);
                 }
             }
-            _ = &mut hello_deadline, if session.heartbeat_interval.is_none() => {
+            _ = tokio::time::sleep_until(opened + cfg.timeouts.hello), if !hello => {
                 tracing::warn!("no HELLO from gateway");
-                break Outcome::Reconnect { resume: session.can_resume(), delay: Duration::ZERO, was_ready };
+                break retry(session);
+            }
+            _ = tokio::time::sleep_until(progress + cfg.timeouts.handshake), if hello && ready_at.is_none() => {
+                // HELLO came and heartbeats may even be acknowledged, but
+                // the session never started: without this the app showed
+                // "Connecting to Discord…" forever. Start from scratch.
+                tracing::warn!(resuming = session.resuming, "no READY/RESUMED from gateway");
+                break Outcome::Reconnect { resume: false, delay: Duration::ZERO, was_ready: false };
+            }
+            _ = tokio::time::sleep_until(last_rx + silence_limit(interval)), if hello && reading => {
+                tracing::warn!(silent_ms = last_rx.elapsed().as_millis() as u64, "gateway silent; connection is dead");
+                break retry(session);
+            }
+            _ = wake.tick() => {
+                let now = (Instant::now(), std::time::SystemTime::now());
+                let mono = now.0.saturating_duration_since(clock.0);
+                let wall = now.1.duration_since(clock.1).ok();
+                clock = now;
+                if was_suspended(mono, wall) {
+                    // The socket died while the machine slept; do not wait
+                    // up to two heartbeat intervals to notice.
+                    tracing::info!("system resumed from sleep; reconnecting the gateway");
+                    break retry(session);
+                }
             }
             _ = tokio::time::sleep_until(next_heartbeat) => {
                 let action = session.heartbeat(Instant::now());
                 next_heartbeat = Instant::now() + interval;
                 match action {
                     Action::Send(text) => {
-                        if ws.send(WsMessage::text(text)).await.is_err() {
-                            break Outcome::Reconnect { resume: session.can_resume(), delay: Duration::ZERO, was_ready };
+                        if !send_text(&mut ws, text).await {
+                            break retry(session);
                         }
                     }
                     Action::Reconnect { resume, delay } => {
                         tracing::warn!("heartbeat not acknowledged; zombie connection");
-                        break Outcome::Reconnect { resume: resume && session.can_resume(), delay, was_ready };
+                        break Outcome::Reconnect { resume: resume && session.can_resume(), delay, was_ready: false };
                     }
                     _ => {}
                 }
             }
-            frame = ws.next() => {
+            frame = ws.next(), if reading => {
+                let now = Instant::now();
+                last_rx = now;
                 let text = match frame {
-                    None => break Outcome::Reconnect { resume: session.can_resume(), delay: Duration::ZERO, was_ready },
+                    None => {
+                        tracing::info!("gateway socket ended");
+                        break retry(session);
+                    }
                     Some(Err(e)) => {
                         tracing::warn!(error = %crate::error::Error::from(e), "gateway read error");
-                        break Outcome::Reconnect { resume: session.can_resume(), delay: Duration::ZERO, was_ready };
+                        break retry(session);
                     }
                     Some(Ok(WsMessage::Text(t))) => t.as_str().to_owned(),
                     Some(Ok(WsMessage::Binary(b))) => {
@@ -663,10 +828,16 @@ async fn connect_once(
                         };
                         match decoded {
                             Ok(Some(t)) => t,
-                            Ok(None) => continue,
+                            Ok(None) => {
+                                // Part of a large message (READY).
+                                progress = now;
+                                continue;
+                            }
                             Err(e) => {
+                                // The inflater belongs to this socket; a new one
+                                // starts with the next connection.
                                 tracing::warn!(error = %e, "gateway decompression failed");
-                                break Outcome::Reconnect { resume: false, delay: Duration::ZERO, was_ready };
+                                break retry(session);
                             }
                         }
                     }
@@ -675,8 +846,8 @@ async fn connect_once(
                         tracing::info!(code = ?code, "gateway closed");
                         match close_code_action(code, session.can_resume()) {
                             Action::Fatal(r) => break Outcome::Fatal(r),
-                            Action::Reconnect { resume, delay } => break Outcome::Reconnect { resume, delay, was_ready },
-                            _ => break Outcome::Reconnect { resume: session.can_resume(), delay: Duration::ZERO, was_ready },
+                            Action::Reconnect { resume, delay } => break Outcome::Reconnect { resume, delay, was_ready: false },
+                            _ => break retry(session),
                         }
                     }
                     Some(Ok(_)) => continue,
@@ -684,17 +855,20 @@ async fn connect_once(
                 let payload: GatewayPayload = match serde_json::from_str(&text) {
                     Ok(p) => p,
                     Err(e) => {
-                        tracing::warn!(error = %e, "undecodable gateway frame");
+                        log_json_error("undecodable gateway frame skipped", None, &e);
                         continue;
                     }
                 };
-                let actions = session.on_payload(&payload, cfg.token.expose(), &cfg.properties, Instant::now());
+                if payload.op == OpCode::Dispatch as u8 || payload.op == OpCode::Hello as u8 {
+                    progress = now;
+                }
+                let actions = session.on_payload(&payload, cfg.token.expose(), &cfg.properties, now);
                 let mut stop = None;
                 for action in actions {
                     match action {
                         Action::Send(text) => {
-                            if ws.send(WsMessage::text(text)).await.is_err() {
-                                stop = Some(Outcome::Reconnect { resume: session.can_resume(), delay: Duration::ZERO, was_ready });
+                            if !send_text(&mut ws, text).await {
+                                stop = Some(retry(session));
                                 break;
                             }
                         }
@@ -705,29 +879,27 @@ async fn connect_once(
                             next_heartbeat = Instant::now() + jitter;
                         }
                         Action::Emit(EventKind::Connected) => {
-                            was_ready = true;
                             ready_at.get_or_insert_with(Instant::now);
+                            tracing::info!(
+                                resumed = payload.t.as_deref() == Some("RESUMED"),
+                                "gateway session ready"
+                            );
                             cfg.handle.on_connected();
                             cfg.handle.notify.notify_one();
-                            if tx.send(Event::Connection(ConnectionState::Connected)).await.is_err() {
-                                stop = Some(Outcome::Closed);
-                                break;
-                            }
+                            queue.push_back(Event::Connection(ConnectionState::Connected));
                         }
                         Action::Emit(EventKind::Dispatch(t)) => {
+                            // One event we cannot read is logged and skipped;
+                            // it never stops the connection.
                             match types::parse_dispatch(&t, payload.d.clone()) {
-                                Ok(Some(ev)) => {
-                                    if tx.send(ev).await.is_err() {
-                                        stop = Some(Outcome::Closed);
-                                        break;
-                                    }
-                                }
+                                Ok(Some(ev)) => queue.push_back(ev),
                                 Ok(None) => {}
-                                Err(e) => tracing::warn!(event = %t, error = %e, "failed to parse dispatch"),
+                                Err(e) => log_json_error("unreadable gateway event skipped", Some(&t), &e),
                             }
                         }
                         Action::Reconnect { resume, delay } => {
-                            stop = Some(Outcome::Reconnect { resume, delay, was_ready });
+                            tracing::info!(resume, "gateway asked us to reconnect");
+                            stop = Some(Outcome::Reconnect { resume, delay, was_ready: false });
                             break;
                         }
                         Action::Fatal(r) => {
@@ -743,7 +915,6 @@ async fn connect_once(
         }
     };
     // Only a session that stayed up for a while resets the backoff.
-    let _ = was_ready;
     let stable = ready_at.is_some_and(|t| t.elapsed() >= STABLE_AFTER);
     let outcome = match outcome {
         Outcome::Reconnect { resume, delay, .. } => Outcome::Reconnect {
@@ -755,12 +926,7 @@ async fn connect_once(
     };
     if let Outcome::Reconnect { resume: true, .. } = outcome {
         // Close with a non-1000 code so the session stays resumable.
-        let _ = ws
-            .close(Some(CloseFrame {
-                code: CloseCode::Library(4000),
-                reason: "".into(),
-            }))
-            .await;
+        close_ws(&mut ws, CloseCode::Library(4000)).await;
     }
     outcome
 }
@@ -994,6 +1160,27 @@ mod tests {
         assert_eq!(backoff(3, 0.0), Duration::from_millis(2000));
         assert_eq!(backoff(30, 1.0), Duration::from_millis(60_000));
         assert!(backoff(30, 0.0) >= Duration::from_millis(30_000));
+    }
+
+    #[test]
+    fn suspend_is_detected_from_the_clock_gap() {
+        let s = Duration::from_secs;
+        // Awake: both clocks agree (small NTP noise is fine).
+        assert!(!was_suspended(s(5), Some(s(5))));
+        assert!(!was_suspended(s(5), Some(s(12))));
+        // Slept for an hour between two checks.
+        assert!(was_suspended(s(5), Some(s(3605))));
+        assert!(was_suspended(s(5), Some(s(5) + SUSPEND_GAP)));
+        // Wall clock set back: not a suspend.
+        assert!(!was_suspended(s(5), None));
+        assert!(!was_suspended(s(5), Some(s(1))));
+    }
+
+    #[test]
+    fn silence_limit_covers_two_heartbeats() {
+        let iv = Duration::from_millis(41_250);
+        assert_eq!(silence_limit(iv), iv * 2 + SILENCE_SLACK);
+        assert!(silence_limit(iv) > iv * 2);
     }
 
     #[test]

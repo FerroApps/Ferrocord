@@ -1,6 +1,7 @@
 //! State of the "Add a Server" dialogs (create / join with an invite) and
 //! the Discover page. Pure reducers, unit-tested.
 
+use crate::i18n::tr;
 use std::path::PathBuf;
 
 use crate::net::extras::{
@@ -99,7 +100,7 @@ impl JoinForm {
             return None;
         }
         let Some(code) = self.code() else {
-            self.error = Some("That does not look like an invite link or code.".into());
+            self.error = Some(tr("That does not look like an invite link or code.").into());
             return None;
         };
         self.generation += 1;
@@ -158,18 +159,18 @@ pub fn invite_error_text(e: &crate::error::Error, joining: bool) -> String {
     use crate::error::Error;
     match e {
         Error::CaptchaRequired(_) => e.user_message(),
-        Error::Http { status: 404, .. } => "This invite is invalid or has expired.".into(),
+        Error::Http { status: 404, .. } => tr("This invite is invalid or has expired.").into(),
         Error::Http { status: 403, .. } if joining => {
-            "You cannot join this server (you may be banned from it).".into()
+            tr("You cannot join this server (you may be banned from it).").into()
         }
         Error::Http {
             status: 400,
             message,
         } if joining && message.to_lowercase().contains("maximum") => {
-            "You are in the maximum number of servers.".into()
+            tr("You are in the maximum number of servers.").into()
         }
         Error::Http { status: 429, .. } => {
-            "Discord is rate limiting invites. Wait a minute and try again.".into()
+            tr("Discord is rate limiting invites. Wait a minute and try again.").into()
         }
         other => other.user_message(),
     }

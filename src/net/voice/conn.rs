@@ -4,6 +4,7 @@
 //! channel) closes the socket, stops the media task and frees the audio
 //! devices.
 
+use crate::i18n::tr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -89,7 +90,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
     let Some(url) = url_for(&cfg.endpoint) else {
         let _ = tx
             .send(VoiceEvent::Ended {
-                reason: "Invalid voice server".into(),
+                reason: tr("Invalid voice server").into(),
                 rejoin: false,
             })
             .await;
@@ -105,7 +106,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
     let end = loop {
         let connect = tokio::time::timeout(
             Duration::from_secs(15),
-            tokio_tungstenite::connect_async(url.as_str()),
+            crate::net::ws_connect::connect(url.as_str(), None),
         )
         .await;
         let mut ws = match connect {
@@ -116,7 +117,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
                     tokio::time::sleep(Duration::from_secs(1 << resumes.min(4))).await;
                     continue;
                 }
-                break ("Could not reach the voice server".to_owned(), false);
+                break (tr("Could not reach the voice server").to_owned(), false);
             }
         };
         let first = if resuming {
@@ -125,7 +126,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
             session.identify()
         };
         if ws.send(WsMessage::text(first)).await.is_err() {
-            break ("Voice connection lost".to_owned(), false);
+            break (tr("Voice connection lost").to_owned(), false);
         }
         let mut hb_interval = Duration::from_secs(13);
         let far = tokio::time::Instant::now() + Duration::from_secs(3600);
@@ -192,7 +193,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
                                     }
                                     Err(e) => {
                                         tracing::warn!(error = %e, "voice UDP setup failed");
-                                        stop = Some(CloseKind::Fatal("Could not open a voice connection (UDP)"));
+                                        stop = Some(CloseKind::Fatal(tr("Could not open a voice connection (UDP)")));
                                         break;
                                     }
                                 }
@@ -204,7 +205,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
                                         Ok(m) => media = Some(m),
                                         Err(e) => {
                                             tracing::warn!(error = %e, "voice media failed to start");
-                                            stop = Some(CloseKind::Fatal("Could not open audio devices"));
+                                            stop = Some(CloseKind::Fatal(tr("Could not open audio devices")));
                                             break;
                                         }
                                     }
@@ -230,7 +231,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
                             Action::Reconnect => { stop = Some(CloseKind::Resume); break; }
                             Action::Fatal(r) => {
                                 tracing::warn!(reason = %r, "voice connection failed");
-                                stop = Some(CloseKind::Fatal("Voice connection failed"));
+                                stop = Some(CloseKind::Fatal(tr("Voice connection failed")));
                                 break;
                             }
                         }
@@ -245,7 +246,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
                 let _ = ws.close(None).await;
                 break (r.to_owned(), false);
             }
-            Err(CloseKind::Rejoin) => break ("Voice session expired".to_owned(), true),
+            Err(CloseKind::Rejoin) => break (tr("Voice session expired").to_owned(), true),
             Err(CloseKind::Resume) => {
                 let _ = ws
                     .close(Some(CloseFrame {
@@ -255,7 +256,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
                     .await;
                 // Only a session that got as far as UDP can be resumed.
                 if udp.is_none() || resumes >= MAX_RESUMES {
-                    break ("Voice connection lost".to_owned(), true);
+                    break (tr("Voice connection lost").to_owned(), true);
                 }
                 resumes += 1;
                 resuming = true;

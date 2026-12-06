@@ -4,6 +4,7 @@
 //! Everything here is pure (no I/O) and unit-tested; the REST calls live in
 //! `rest/ext.rs`.
 
+use crate::i18n::tr;
 use serde_json::{Value, json};
 
 use super::model::*;
@@ -205,9 +206,9 @@ impl NotifyLevel {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Default => "Use Category Default",
-            Self::All => "All Messages",
-            Self::Mentions => "Only @mentions",
+            Self::Default => tr("Use Category Default"),
+            Self::All => tr("All Messages"),
+            Self::Mentions => tr("Only @mentions"),
             Self::Nothing => "Nothing",
         }
     }
@@ -285,12 +286,12 @@ impl MuteDuration {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Minutes15 => "For 15 Minutes",
-            Self::Hour1 => "For 1 Hour",
-            Self::Hours3 => "For 3 Hours",
-            Self::Hours8 => "For 8 Hours",
-            Self::Hours24 => "For 24 Hours",
-            Self::Forever => "Until I turn it back on",
+            Self::Minutes15 => tr("For 15 Minutes"),
+            Self::Hour1 => tr("For 1 Hour"),
+            Self::Hours3 => tr("For 3 Hours"),
+            Self::Hours8 => tr("For 8 Hours"),
+            Self::Hours24 => tr("For 24 Hours"),
+            Self::Forever => tr("Until I turn it back on"),
         }
     }
 
@@ -470,7 +471,7 @@ pub const MAX_ICON_BYTES: usize = 4 * 1024 * 1024;
 pub fn icon_data_uri(bytes: &[u8]) -> Result<String, &'static str> {
     use base64::Engine;
     if bytes.len() > MAX_ICON_BYTES {
-        return Err("That image is too large (4 MB at most).");
+        return Err(tr("That image is too large (4 MB at most)."));
     }
     let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         "image/png"
@@ -481,7 +482,7 @@ pub fn icon_data_uri(bytes: &[u8]) -> Result<String, &'static str> {
     } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         "image/webp"
     } else {
-        return Err("Pick a PNG, JPEG, GIF or WebP image.");
+        return Err(tr("Pick a PNG, JPEG, GIF or WebP image."));
     };
     Ok(format!(
         "data:{mime};base64,{}",

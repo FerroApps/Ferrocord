@@ -13,7 +13,9 @@ use crate::app::embeds::{
     MAX_TITLE, MediaBox, Plan, VideoAction, clip, web_url,
 };
 use crate::app::lightbox::Lightbox;
+use crate::app::media_menu::ImageRef;
 use crate::app::{App, Message, Ui, now_ms};
+use crate::i18n::tr;
 use crate::media::clip::Clip;
 use crate::net::model::{self as model, Embed};
 
@@ -21,7 +23,7 @@ use crate::net::model::{self as model, Embed};
 /// card), with the "X" that suppresses them when the user may.
 pub fn message_embeds<'a>(app: &'a App, m: &'a model::Message) -> Vec<El<'a>> {
     let mine = Some(m.author.id) == app.chat.me_id();
-    let can = embeds::can_suppress(m, mine, app.chat.can_manage_messages(m.channel_id));
+    let can = embeds::can_suppress(m, mine, app.chat.can_suppress_others_embeds(m.channel_id));
     embeds::group_embeds(embeds::visible_embeds(m))
         .into_iter()
         .map(|g| {
@@ -103,16 +105,19 @@ fn media<'a>(
     let slot = media_slot(app, m, b, fit, radius, spoiler);
     let loaded = |k: &str| app.media_anim(k).is_some() || app.image(k).is_some();
     match b.key.as_deref() {
-        Some(key) if !spoiler && loaded(key) => super::lightbox::zoomable(
-            slot,
-            Lightbox {
-                key: key.to_owned(),
-                full: None,
-                width: b.w,
-                height: b.h,
-                url: None,
-            },
-        ),
+        Some(key) if !spoiler && loaded(key) => {
+            // A gifv's key is its MP4: copying falls back to the frame shown.
+            super::lightbox::zoomable(
+                slot,
+                Lightbox {
+                    key: key.to_owned(),
+                    full: None,
+                    width: b.w,
+                    height: b.h,
+                    image: Some(ImageRef::embed(key, b.link.as_deref(), key)),
+                },
+            )
+        }
         _ => slot,
     }
 }
@@ -176,7 +181,16 @@ fn media_slot<'a>(
         .center_y(h)
         .style(theme::rounded_bg(app.theme.palette.bg_app, radius))
         .into(),
-        None => placeholder(app, b.w, b.h, Icon::Image),
+        None => placeholder(
+            app,
+            b.w,
+            b.h,
+            // A failed download shows as broken, not as loading forever.
+            match b.key.as_deref() {
+                Some(k) if app.image_failed(k) => Icon::TriangleAlert,
+                _ => Icon::Image,
+            },
+        ),
     }
 }
 
@@ -269,6 +283,7 @@ fn bare_box(bm: &model::EmbedMedia) -> MediaBox {
     let (w, h) = super::fit_size(bm.width.unwrap_or(400), bm.height.unwrap_or(300), 400, 300);
     MediaBox {
         key: Some(bm.download_url().to_owned()),
+        link: Some(bm.url.clone()),
         w,
         h,
     }
@@ -282,8 +297,13 @@ fn grid_view<'a>(app: &'a App, m: &model::Message, plan: &Plan, spoiler: bool) -
     for col in cols {
         let mut c = column![].spacing(embeds::GRID_GAP as f32);
         for (w, h) in col {
-            let key = it.next().and_then(|b| b.key.clone());
-            let cell = MediaBox { key, w, h };
+            let b = it.next();
+            let cell = MediaBox {
+                key: b.and_then(|b| b.key.clone()),
+                link: b.and_then(|b| b.link.clone()),
+                w,
+                h,
+            };
             c = c.push(media(app, m, &cell, ContentFit::Contain, 4.0, spoiler));
         }
         r = r.push(c);
@@ -320,31 +340,46 @@ fn video_view<'a>(
             width: width.or(Some(b.w)),
             height: height.or(Some(b.h)),
             poster: b.key.clone(),
+            placeholder: None,
         };
         return video::inline(app, &clip);
     }
     let poster = media_slot(app, m, b, ContentFit::Contain, 4.0, spoiler);
-    let play = container(icon(Icon::Play, 26.0, Color::WHITE))
-        .width(56)
-        .height(56)
-        .center_x(56)
-        .center_y(56)
-        .style(theme::rounded_bg(
-            Color {
-                a: 0.65,
-                ..Color::BLACK
-            },
-            28.0,
-        ));
+    // Not playable here (an HLS stream, a page, an iframe player): say where
+    // the click goes instead of showing a play button that cannot play.
+    let play: El<'a> = container(
+        row![
+            icon(Icon::ExternalLink, 18.0, Color::WHITE),
+            text(tr("Open in browser"))
+                .size(14)
+                .font(INTER_SEMIBOLD)
+                .color(Color::WHITE),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([10, 16]))
+    .style(theme::rounded_bg(
+        Color {
+            a: 0.65,
+            ..Color::BLACK
+        },
+        22.0,
+    ))
+    .into();
     let overlay = container(play)
         .width(b.w as f32)
         .height(b.h as f32)
         .center_x(b.w as f32)
         .center_y(b.h as f32);
-    let stacked: El<'a> = stack![poster, overlay].into();
     let msg = match embeds::video_action(e, &|u| app.is_allowed_media(u)) {
         VideoAction::Browser(u) => Some(Ui::ConfirmLink(u)),
         _ => None,
+    };
+    let stacked: El<'a> = if msg.is_some() {
+        stack![poster, overlay].into()
+    } else {
+        poster
     };
     let mut btn = button(stacked).padding(0).style(theme::link_button(p));
     if let Some(msg) = msg {

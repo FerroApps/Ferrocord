@@ -4,6 +4,7 @@
 //! Values reproduce the layout and colour scheme of the official dark theme
 //! (measured from public screenshots); see `docs/protocol.md` §UI reference.
 
+use crate::i18n::tr;
 use iced::gradient::Linear;
 use iced::widget::{button, container, scrollable, slider, text_editor, text_input, toggler};
 use iced::{Background, Border, Color, Font, Gradient, Radians, Shadow, Theme, font};
@@ -322,9 +323,9 @@ impl FerroTheme {
         let p = &self.palette;
         Theme::custom(
             if self.dark {
-                "Ferrocord Dark"
+                tr("Ferrocord Dark")
             } else {
-                "Ferrocord Light"
+                tr("Ferrocord Light")
             },
             iced::theme::Palette {
                 background: p.bg_panel,
@@ -1004,14 +1005,23 @@ pub fn video_play_button(p: Palette) -> impl Fn(&Theme, button::Status) -> butto
 }
 
 /// A button that is invisible until hovered: the click target over a picture.
+/// Rounded like the poster under it: a square hover layer showed as a
+/// dark rectangle around the rounded corners.
 pub fn video_surface() -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {
         background: matches!(status, button::Status::Hovered)
             .then_some(Background::Color(rgba(0x000000, 0.12))),
         text_color: video_fg(),
+        border: Border {
+            radius: VIDEO_RADIUS.into(),
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
+
+/// Corner radius of inline video posters and their overlays.
+pub const VIDEO_RADIUS: f32 = 8.0;
 
 /// Small icon buttons of the control bar.
 pub fn video_control(_p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {

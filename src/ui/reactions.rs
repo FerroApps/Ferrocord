@@ -1,5 +1,6 @@
 //! Reaction pills: the "who reacted" tooltip and the Reactions dialog.
 
+use crate::i18n::tr;
 use std::time::Duration;
 
 use iced::widget::{button, column, container, mouse_area, row, scrollable, text, tooltip};
@@ -102,11 +103,12 @@ fn tooltip_line(app: &App, key: &ReactionKey, emoji: &Emoji, count: u32) -> Stri
     let label = emoji_label(emoji);
     match app.reactions.cache.get(key) {
         Some(e) if !e.users.is_empty() => {
+            let guild = app.chat.channels.get(&key.channel).and_then(|c| c.guild_id);
             let names: Vec<&str> = e
                 .users
                 .iter()
                 .take(TOOLTIP_NAMES)
-                .map(model::User::display_name)
+                .map(|u| app.chat.display_name(guild, u))
                 .collect();
             tooltip_text(&names, count, &label)
         }
@@ -121,6 +123,7 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
     let d = app.reactions.dialog.as_ref()?;
     let p = app.theme.palette;
     let m = app.chat.message(d.channel, d.message)?;
+    let guild = app.chat.channels.get(&d.channel).and_then(|c| c.guild_id);
     let mut tabs = column![].spacing(2).padding(8);
     for (emoji, burst, count) in reactions::tabs(&m.reactions) {
         let selected = emoji == d.emoji && burst == d.burst;
@@ -153,7 +156,7 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
             people = people.push(
                 row![
                     avatar(app, u, 24.0),
-                    text(u.display_name().to_owned())
+                    text(app.chat.display_name(guild, u).to_owned())
                         .size(15)
                         .font(INTER_MEDIUM)
                         .color(p.header_text)
@@ -170,9 +173,9 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
         }
     }
     let status: Option<&str> = match entry {
-        None => Some("Loading\u{2026}"),
-        Some(e) if e.loading => Some("Loading\u{2026}"),
-        Some(e) if e.failed => Some("Could not load who reacted."),
+        None => Some(tr("Loading\u{2026}")),
+        Some(e) if e.loading => Some(tr("Loading\u{2026}")),
+        Some(e) if e.failed => Some(tr("Could not load who reacted.")),
         _ => None,
     };
     if let Some(s) = status {
@@ -183,7 +186,7 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
     {
         people = people.push(
             container(
-                button(text("Load more").size(14).color(p.text_normal))
+                button(text(tr("Load more")).size(14).color(p.text_normal))
                     .padding(Padding::from([6, 12]))
                     .on_press(ui(Ui::ReactorsMore))
                     .style(theme::icon_button(p)),
@@ -205,7 +208,7 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
     let card = container(
         column![
             row![
-                text("Reactions")
+                text(tr("Reactions"))
                     .size(16)
                     .font(INTER_SEMIBOLD)
                     .color(p.header_text)

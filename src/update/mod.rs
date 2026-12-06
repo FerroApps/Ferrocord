@@ -16,6 +16,7 @@ pub mod schedule;
 pub mod version;
 pub mod view;
 
+use crate::i18n::{tr, trf};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -71,19 +72,54 @@ impl UpdateError {
 impl fmt::Display for UpdateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Network(e) => write!(f, "network error: {e}"),
-            Self::Http(s) => write!(f, "GitHub answered HTTP {s}"),
-            Self::RateLimited => {
-                write!(f, "GitHub is rate-limiting update checks; try again later")
+            Self::Network(e) => {
+                write!(f, "{}", trf(tr("network error: {error}"), &[("error", &e)]))
             }
-            Self::TooLarge => write!(f, "the download is larger than expected"),
-            Self::Insecure(h) => write!(f, "refused a download from an unexpected location ({h})"),
-            Self::NoAsset => write!(f, "this release has no build for this system"),
-            Self::Checksum => write!(f, "the download did not match its SHA-256 checksum"),
-            Self::BadArchive(e) => write!(f, "the release archive is not valid: {e}"),
-            Self::Io(e) => write!(f, "could not write the new files: {e}"),
-            Self::Cancelled => write!(f, "cancelled"),
-            Self::NotSupported => write!(f, "this installation cannot update itself"),
+            Self::Http(s) => write!(
+                f,
+                "{}",
+                trf(tr("GitHub answered HTTP {status}"), &[("status", &s)])
+            ),
+            Self::RateLimited => {
+                write!(
+                    f,
+                    "{}",
+                    tr("GitHub is rate-limiting update checks; try again later")
+                )
+            }
+            Self::TooLarge => write!(f, "{}", tr("the download is larger than expected")),
+            Self::Insecure(h) => write!(
+                f,
+                "{}",
+                trf(
+                    tr("refused a download from an unexpected location ({host})"),
+                    &[("host", &h)]
+                )
+            ),
+            Self::NoAsset => write!(f, "{}", tr("this release has no build for this system")),
+            Self::Checksum => write!(
+                f,
+                "{}",
+                tr("the download did not match its SHA-256 checksum")
+            ),
+            Self::BadArchive(e) => write!(
+                f,
+                "{}",
+                trf(
+                    tr("the release archive is not valid: {error}"),
+                    &[("error", &e)]
+                )
+            ),
+            Self::Io(e) => write!(
+                f,
+                "{}",
+                trf(
+                    tr("could not write the new files: {error}"),
+                    &[("error", &e)]
+                )
+            ),
+            Self::Cancelled => write!(f, "{}", tr("cancelled")),
+            Self::NotSupported => write!(f, "{}", tr("this installation cannot update itself")),
         }
     }
 }

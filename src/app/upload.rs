@@ -4,6 +4,7 @@
 //! the bottom talk to the desktop (file dialog, clipboard) through the
 //! standard tools of the platform and are only called from `Task`s.
 
+use crate::i18n::{tr, trf};
 use std::path::{Path, PathBuf};
 
 use crate::net::model::*;
@@ -48,9 +49,9 @@ pub fn is_image_name(name: &str) -> bool {
 /// Stats a path into an [`UploadFile`]. Directories and unreadable paths
 /// are errors.
 pub fn file_from_path(path: &Path) -> Result<UploadFile, String> {
-    let meta = std::fs::metadata(path).map_err(|_| "Could not read that file.".to_owned())?;
+    let meta = std::fs::metadata(path).map_err(|_| tr("Could not read that file.").to_owned())?;
     if !meta.is_file() {
-        return Err("Folders cannot be uploaded.".into());
+        return Err(tr("Folders cannot be uploaded.").into());
     }
     let name = path
         .file_name()
@@ -80,8 +81,9 @@ pub fn add_to_draft(
     let mut out = AddOutcome::default();
     for (f, temporary) in files {
         if draft.len() >= MAX_FILES_PER_MESSAGE {
-            out.rejected.push(format!(
-                "You can attach at most {MAX_FILES_PER_MESSAGE} files."
+            out.rejected.push(trf(
+                tr("You can attach at most {count} files."),
+                &[("count", &MAX_FILES_PER_MESSAGE)],
             ));
             break;
         }
@@ -101,9 +103,10 @@ pub fn add_to_draft(
 
 pub fn upload_error_text(e: &UploadError) -> String {
     match e {
-        UploadError::TooMany => {
-            format!("You can attach at most {MAX_FILES_PER_MESSAGE} files.")
-        }
+        UploadError::TooMany => trf(
+            tr("You can attach at most {count} files."),
+            &[("count", &MAX_FILES_PER_MESSAGE)],
+        ),
         UploadError::TooLarge { name, limit } => format!(
             "{name} is too large. The limit is {}.",
             crate::ui::human_size(*limit)

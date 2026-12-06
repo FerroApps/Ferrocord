@@ -9,6 +9,7 @@
 //!
 //! Frames become [`image::Handle`]s here, in `update`, never in `view`.
 
+use crate::i18n::tr;
 use std::sync::Arc;
 
 use futures::StreamExt;
@@ -435,9 +436,10 @@ impl App {
                 let (scratch, file) = match prepared {
                     Ok(Ok(x)) => x,
                     _ => {
-                        let _ = out.try_send(Progress::Downloaded(Err(
-                            "The video could not be saved for playback.".into(),
-                        )));
+                        let _ = out.try_send(Progress::Downloaded(Err(tr(
+                            "The video could not be saved for playback.",
+                        )
+                        .into())));
                         return;
                     }
                 };
@@ -719,13 +721,13 @@ fn download_error_text(e: &crate::error::Error) -> String {
             MAX_DOWNLOAD / (1024 * 1024)
         ),
         Error::Protocol(m) if m.contains("not allowed") => {
-            "This video is not hosted by Discord, so it is not played in the app.".into()
+            tr("This video is not hosted by Discord, so it is not played in the app.").into()
         }
         Error::Http {
             status: 404 | 403 | 410,
             ..
-        } => "This video is no longer available (its link expired or it was deleted).".into(),
-        _ => "This video could not be downloaded. Check your connection and try again.".into(),
+        } => tr("This video is no longer available (its link expired or it was deleted).").into(),
+        _ => tr("This video could not be downloaded. Check your connection and try again.").into(),
     }
 }
 
@@ -752,6 +754,7 @@ mod tests {
             width: Some(640),
             height: Some(360),
             poster: None,
+            placeholder: None,
         }
     }
 

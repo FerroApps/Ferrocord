@@ -30,6 +30,8 @@ pub enum Message {
     Plugin(super::plugins::PluginMsg),
     /// In-app updater (`crate::update`).
     Update(crate::update::UpdateMsg),
+    /// Native Wayland drag and drop (`app::dnd`).
+    Dnd(super::dnd::DndMsg),
 }
 
 /// User input.
@@ -70,7 +72,7 @@ pub enum Ui {
     ConfirmLink(String),
     CancelLink,
     /// Shows an image or GIF full-window.
-    OpenLightbox(super::lightbox::Lightbox),
+    OpenLightbox(Box<super::lightbox::Lightbox>),
     CloseLightbox,
     /// The "X" on a message's embeds: sets `SUPPRESS_EMBEDS` on the message.
     SuppressEmbeds(MessageId),
@@ -208,6 +210,10 @@ pub enum Ui {
     InboxGuildOnly(bool),
     /// Server administration (dropdown, Server Settings).
     Admin(super::guild_admin::AdminUi),
+    /// Image menu / viewer actions (copy, save, link).
+    Media(super::media_menu::MediaUi),
+    /// "Select Text" on a message.
+    Select(super::text_select::SelectUi),
     /// Channel administration (create, edit, delete, move).
     Channel(super::channel_admin::ChannelUi),
     /// Roles page and member moderation.
@@ -395,6 +401,8 @@ pub enum Done {
     },
     /// The saved GIFs were prefetched into the disk cache (files fetched).
     GifPrefetched(usize),
+    /// Time for the background warm-up of the saved GIFs after login.
+    GifWarmup,
     /// A GIF picker still, decoded and downscaled (`None`: every source
     /// failed).
     GifThumb {
@@ -441,6 +449,7 @@ pub enum Done {
     },
     Created(Result<(GuildId, String), String>),
     Admin(super::guild_admin::AdminDone),
+    Media(super::media_menu::MediaDone),
     Channel(super::channel_admin::ChannelDone),
     Roles(super::role_admin::RoleDone),
     /// Server icon chosen: `(path, data URI)` or the reason it was refused;

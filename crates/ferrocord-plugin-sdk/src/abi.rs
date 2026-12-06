@@ -37,6 +37,9 @@ pub mod hook {
     pub const SETTING_CHANGED: i32 = 7;
     /// Input [`super::HttpResponse`]; no output.
     pub const HTTP_RESPONSE: i32 = 8;
+    /// Input [`super::UsersResult`] (the answer to an earlier
+    /// [`super::op::LOOKUP_USERS`]); no output.
+    pub const USERS: i32 = 9;
 }
 
 /// Host-call operation ids: the first argument of the `host_call` import.
@@ -70,6 +73,15 @@ pub mod op {
     pub const ADD_REACTION: i32 = 13;
     /// No input → `u64` Unix time in milliseconds.
     pub const NOW_MS: i32 = 14;
+    /// No input → `Option<`[`super::SelfUser`]`>` (nil before the account is
+    /// ready and in mock mode). Permission `read_messages`.
+    pub const SELF_USER: i32 = 15;
+    /// [`super::UserLookupReq`] → request id (`u64`); the answer arrives in
+    /// [`super::hook::USERS`]. Permission `read_messages`.
+    pub const LOOKUP_USERS: i32 = 16;
+    /// No input → nothing. Removes every decoration of this plugin (shown
+    /// and persisted). Permission `decorations`.
+    pub const CLEAR_DECORATIONS: i32 = 17;
 }
 
 /// Negative results of `host_call`.
@@ -131,6 +143,58 @@ pub struct LoadInfo {
     pub plugin_id: String,
     /// Current values of every setting declared in the manifest.
     pub settings: BTreeMap<String, SettingValue>,
+    /// The app's UI language (`"en"`, `"es"`, ...), so a plugin can
+    /// localise its toasts and decorations. Empty from hosts older than
+    /// this field.
+    pub locale: String,
+    /// The logged-in user's id, for plugins with `read_messages`. `None`
+    /// before the account is ready (call [`op::SELF_USER`] later), in mock
+    /// mode, without the permission, and from older hosts.
+    pub self_user_id: Option<u64>,
+}
+
+/// [`op::SELF_USER`] result: the logged-in user.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SelfUser {
+    pub id: u64,
+    /// Global display name, else the username.
+    pub name: String,
+}
+
+/// [`op::LOOKUP_USERS`] input: resolve user ids to names from what the app
+/// already knows (no network request is made for it).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserLookupReq {
+    /// At most 100 ids.
+    pub user_ids: Vec<u64>,
+    /// Resolve server nicknames of this guild (`None`: DMs, no nicknames).
+    pub guild_id: Option<u64>,
+}
+
+/// One resolved user.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserInfo {
+    pub id: u64,
+    /// What the app shows: the server nickname (in `guild_id`), else the
+    /// global display name, else the username.
+    pub name: String,
+    pub username: String,
+    pub global_name: Option<String>,
+    /// Server nickname in the lookup's guild.
+    pub nick: Option<String>,
+    pub bot: bool,
+}
+
+/// [`hook::USERS`] input. Ids the app does not know are left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UsersResult {
+    pub request_id: u64,
+    pub guild_id: Option<u64>,
+    pub users: Vec<UserInfo>,
 }
 
 /// A chat message as plugins see it.
@@ -156,10 +220,24 @@ pub enum Event {
     /// Needs `read_messages`.
     MessageCreate { message: MessageInfo },
     /// Needs `read_messages`. `content` is absent when only embeds changed.
+    /// The other fields come from the app's copy of the message (absent /
+    /// false when it was not loaded) and from older hosts.
     MessageUpdate {
         id: u64,
         channel_id: u64,
         content: Option<String>,
+        /// The text before this edit, if the app had the message.
+        #[serde(default)]
+        old_content: Option<String>,
+        #[serde(default)]
+        author_id: Option<u64>,
+        #[serde(default)]
+        author_name: Option<String>,
+        #[serde(default)]
+        guild_id: Option<u64>,
+        /// Sent by the logged-in user.
+        #[serde(default)]
+        mine: bool,
     },
     /// Needs `read_messages`.
     MessageDelete { id: u64, channel_id: u64 },
@@ -215,6 +293,9 @@ pub struct TransformInput {
 #[serde(default)]
 pub struct TransformOutput {
     pub text: Option<String>,
+    /// A short note shown as a toast after the send ("2 links cleaned"),
+    /// at most 100 characters; rate-limited by the host.
+    pub notice: Option<String>,
 }
 
 /// [`hook::COMMAND`] input: the user typed `/<name> <args>` and pressed Enter.
@@ -328,7 +409,8 @@ pub enum DecorationKind {
 pub struct Decoration {
     pub kind: DecorationKind,
     pub text: String,
-    /// Shown on hover (badges only).
+    /// Shown on hover over the badge (`badge`, `highlight` with text) or
+    /// the line (`line`).
     pub tooltip: Option<String>,
 }
 
@@ -339,6 +421,10 @@ pub struct Decoration {
 pub struct DecorateReq {
     pub message_id: u64,
     pub decorations: Vec<Decoration>,
+    /// Keep these decorations across restarts: the host stores them
+    /// (bounded, per plugin) and shows them again when the message loads.
+    /// Any later `decorate` of the message replaces the stored copy.
+    pub persist: bool,
 }
 
 /// Encodes `v` the way the ABI requires (structs as maps).
@@ -421,6 +507,44 @@ mod tests {
         let b = encode(&r).unwrap();
         // ... "value" bin8(3) 01 02 03
         assert!(b.ends_with(&[0xc4, 3, 1, 2, 3]));
+    }
+
+    #[test]
+    fn additive_fields_keep_old_payloads_working() {
+        // An old host's message_update (no new fields) still decodes.
+        #[derive(Serialize)]
+        struct OldUpdate<'a> {
+            r#type: &'a str,
+            id: u64,
+            channel_id: u64,
+            content: Option<&'a str>,
+        }
+        let b = encode(&OldUpdate {
+            r#type: "message_update",
+            id: 1,
+            channel_id: 2,
+            content: Some("x"),
+        })
+        .unwrap();
+        match decode::<Event>(&b).unwrap() {
+            Event::MessageUpdate {
+                old_content,
+                author_id,
+                mine,
+                ..
+            } => assert!(old_content.is_none() && author_id.is_none() && !mine),
+            e => panic!("{e:?}"),
+        }
+        // An old plugin's transform output (text only) decodes too.
+        #[derive(Serialize)]
+        struct OldOut<'a> {
+            text: Option<&'a str>,
+        }
+        let o: TransformOutput = decode(&encode(&OldOut { text: Some("y") }).unwrap()).unwrap();
+        assert_eq!(o.notice, None);
+        // LoadInfo without the new field.
+        let l: LoadInfo = decode(&encode(&BTreeMap::<String, u8>::new()).unwrap()).unwrap();
+        assert_eq!(l.self_user_id, None);
     }
 
     #[test]

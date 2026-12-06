@@ -182,6 +182,8 @@ pub fn helper_in(dir: &Path) -> Option<PathBuf> {
 pub fn helper_command(helper: &Path) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(helper);
+    // The helper has no settings of its own: it draws in the app's language.
+    cmd.env("FERRO_LANG", crate::i18n::lang().code());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

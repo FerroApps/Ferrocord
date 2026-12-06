@@ -14,6 +14,7 @@ pub mod rest;
 pub mod types;
 pub mod user_settings;
 pub mod voice;
+pub mod ws_connect;
 pub mod zlib;
 
 use model::*;
@@ -33,8 +34,9 @@ pub enum Event {
     Connection(ConnectionState),
     Ready(Box<ReadyData>),
     Resumed,
-    /// (guild, user, roles) from READY_SUPPLEMENTAL / member chunks.
-    MemberRoles(Vec<(GuildId, UserId, Vec<RoleId>)>),
+    /// Member objects (roles + nickname) from READY_SUPPLEMENTAL,
+    /// GUILD_MEMBER_ADD / _UPDATE and GUILD_MEMBERS_CHUNK.
+    MemberRoles(Vec<MemberInfo>),
     MessageCreate(Box<Message>),
     MessageUpdate(Box<MessagePatch>),
     MessageDelete {

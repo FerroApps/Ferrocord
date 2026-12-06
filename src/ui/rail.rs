@@ -1,6 +1,7 @@
 //! Far-left server rail: Home (DMs) button, unread DMs, guild icons with
 //! unread pills and mention badges, "add server".
 
+use crate::i18n::{tr, trf};
 use iced::widget::{
     Space, button, column, container, mouse_area, row, rule, scrollable, stack, text, tooltip,
 };
@@ -346,12 +347,12 @@ pub fn menu(app: &App) -> Option<(El<'_>, iced::Point)> {
             match app.chat.folders.folder_of(g) {
                 None => rows.push(Row::item(
                     Icon::Folder,
-                    "Create Folder",
+                    tr("Create Folder"),
                     Ui::CreateFolder(g),
                 )),
                 Some(_) => rows.push(Row::item(
                     Icon::X,
-                    "Remove from Folder",
+                    tr("Remove from Folder"),
                     Ui::RemoveFromFolder(g),
                 )),
             }
@@ -364,7 +365,10 @@ pub fn menu(app: &App) -> Option<(El<'_>, iced::Point)> {
                     folders::folder_label(f, |gid| app.chat.guild(gid).map(|g| g.name.as_str()));
                 rows.push(Row::item(
                     Icon::Folder,
-                    format!("Move to {}", model::truncate_chars(&label, 22)),
+                    trf(
+                        tr("Move to {name}"),
+                        &[("name", &model::truncate_chars(&label, 22))],
+                    ),
                     Ui::MoveToFolder(g, id),
                 ));
             }
@@ -372,12 +376,12 @@ pub fn menu(app: &App) -> Option<(El<'_>, iced::Point)> {
         RailItem::Folder(f) => {
             rows.push(Row::item(
                 Icon::Settings,
-                "Folder Settings",
+                tr("Folder Settings"),
                 Ui::OpenFolderSettings(f),
             ));
             rows.push(Row::danger(
                 Icon::Trash,
-                "Ungroup Servers",
+                tr("Ungroup Servers"),
                 Ui::UngroupFolder(f),
             ));
         }
@@ -401,7 +405,7 @@ pub fn view(app: &App) -> El<'_> {
     let mut col = column![item(
         app,
         home_icon,
-        "Direct Messages",
+        tr("Direct Messages"),
         Ui::SelectHome,
         home_selected,
         Badge::default(),
@@ -473,8 +477,8 @@ pub fn view(app: &App) -> El<'_> {
         .padding(0)
         .on_press(ui(Ui::OpenDiscover))
         .style(theme::rail_add(p));
-    col = col.push(tip(app, add.into(), "Add a Server"));
-    col = col.push(tip(app, explore.into(), "Discover"));
+    col = col.push(tip(app, add.into(), tr("Add a Server")));
+    col = col.push(tip(app, explore.into(), tr("Discover")));
 
     container(super::smooth_scroll::smooth(
         scrollable(col)

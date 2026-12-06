@@ -3,12 +3,26 @@
 //!
 //! * **Disk cache.** Every file the picker downloads (stills and GIFs) goes
 //!   through [`picker_bytes`]: read from the bounded on-disk LRU
-//!   (`<cache dir>/gifs`, 100 MB, keyed by URL hash) when present, else
-//!   downloaded (at most [`FETCHES`] at a time) and stored.
-//! * **Prefetch.** The first time the picker opens in a session, once the
-//!   saved GIFs are known, their still and GIF are downloaded into the disk
-//!   cache in the background ([`FETCHES`] at a time), so the Favorites page
-//!   shows straight from disk, then and in later sessions.
+//!   (`<cache dir>/gifs`, 100 MB, keyed by the hash of [`cache_key`]: the
+//!   URL without its signature / tracking parameters, so a re-signed
+//!   Discord URL or a new Giphy `cid` still hits) when present, else
+//!   downloaded (at most [`FETCHES`] at a time; a 429 pauses them all for
+//!   its `Retry-After`) and stored.
+//! * **Tile cache.** Decoding a GIF and scaling every frame to the tile is
+//!   the slow part of showing a tile, and the frames are freed when the
+//!   picker closes. So the decoded tile itself is kept on disk too
+//!   (`<cache dir>/gifs/tiles`, [`TILE_CACHE_CAP`], `media::gif_tile`,
+//!   keyed by [`tile_key`]: the GIF's stable source plus the
+//!   `Class::Picker` limits): the next open inflates it instead.
+//! * **Prefetch.** A few seconds after login (and again whenever the picker
+//!   opens, if that has not happened yet) the saved GIFs are loaded and the
+//!   still and GIF of each are downloaded into the disk cache in the
+//!   background ([`FETCHES`] at a time); the first [`PREFETCH_TILES`] are
+//!   decoded into the tile cache too. The Favorites page then shows
+//!   straight from disk, the first time and in later sessions.
+//! * **Threads.** Blocking work (disk, decode, inflate) runs on detached
+//!   threads ([`off_thread`]), never on tokio's blocking pool: quit waits
+//!   for that pool. The prefetch stops between items once quit began.
 //! * **Animation.** Tiles play like the official picker. The GIF rendition
 //!   (Tenor's tile-sized `tinygif`, else the full GIF) is decoded off the UI
 //!   thread to frames scaled to the tile ([`Class::Picker`]), at most
@@ -37,6 +51,7 @@ use super::anim::{self, Anim, AnimCache, Class};
 use super::message::Done;
 use super::{App, Message, gifs};
 use crate::media::disk_cache::DiskCache;
+use crate::media::gif_tile;
 use crate::media::gifv::{self, FrameSpec};
 use crate::media::scratch::Scratch;
 use crate::media::video;
@@ -51,6 +66,16 @@ pub const FETCHES: usize = 4;
 pub const DECODES: usize = 2;
 /// Saved GIFs prefetched at most.
 pub const MAX_PREFETCH: usize = 120;
+/// Saved GIFs (from the top of the Favorites page) whose decoded tile the
+/// prefetch prepares (about four screens).
+pub const PREFETCH_TILES: usize = 32;
+/// Cap of the decoded-tile cache (a tile is about 0.2-2 MB compressed).
+pub const TILE_CACHE_CAP: u64 = 120 * 1024 * 1024;
+/// Disk reads / writes at the same time.
+const DISK_OPS: usize = 8;
+/// Wait after login before the background prefetch starts (startup work
+/// and the first messages go first).
+pub const WARMUP_DELAY_MS: u64 = 8_000;
 /// Height of the grid's visible area (the picker minus its header).
 pub const VIEW_H: f32 = 380.0;
 /// Tiles this far beyond the visible area are decoded ahead of a scroll.
@@ -67,6 +92,120 @@ pub const GRID_ID: &str = "gif-grid";
 
 static FETCH_SLOTS: Semaphore = Semaphore::const_new(FETCHES);
 static DECODE_SLOTS: Semaphore = Semaphore::const_new(DECODES);
+static DISK_SLOTS: Semaphore = Semaphore::const_new(DISK_OPS);
+
+/// Runs blocking `f` on its own detached thread and awaits the result
+/// (`None` if the thread could not start or `f` panicked). Never tokio's
+/// blocking pool: iced waits for that pool at quit. Dropping the future
+/// (quit, picker closed) leaves the thread to finish its bounded work
+/// alone; nobody joins it.
+pub async fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("gif-picker".into())
+        .spawn(move || {
+            let _ = tx.send(f());
+        })
+        .ok()?;
+    rx.await.ok()
+}
+
+/// Query parameters that change between two URLs of the same file:
+/// Discord's attachment signature (re-signed every day) and Giphy's
+/// per-search tracking.
+const VOLATILE_PARAMS: [&str; 7] = ["ex", "is", "hm", "cid", "ep", "rid", "ct"];
+
+/// The disk-cache key of a picker URL: the URL without its fragment and
+/// without the volatile parameters of Discord and Giphy hosts, so the same
+/// file keeps one entry. Other hosts keep their query (it may pick the
+/// file). Unparsable URLs are their own key.
+pub fn cache_key(url: &str) -> String {
+    let Ok(mut u) = url::Url::parse(url) else {
+        return url.to_owned();
+    };
+    u.set_fragment(None);
+    let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
+    let volatile = host.ends_with(".discordapp.net")
+        || host.ends_with(".discordapp.com")
+        || host == "giphy.com"
+        || host.ends_with(".giphy.com");
+    if volatile && u.query().is_some() {
+        let kept: Vec<(String, String)> = u
+            .query_pairs()
+            .filter(|(k, _)| !VOLATILE_PARAMS.contains(&k.as_ref()))
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        if kept.is_empty() {
+            u.set_query(None);
+        } else {
+            u.query_pairs_mut().clear().extend_pairs(kept);
+        }
+    }
+    u.into()
+}
+
+/// The identity of a GIF for its decoded tile: its saved file (the one
+/// favourites keep), else its GIF, else its page.
+fn stable_source(g: &Gif) -> &str {
+    [&g.src, &g.gif_src, &g.url]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .map_or("", String::as_str)
+}
+
+/// The tile-cache key of `g`: its stable source (see [`cache_key`]) and
+/// the limits the tile was decoded under, so a change of tile size or
+/// budget never serves an old tile.
+pub fn tile_key(g: &Gif) -> String {
+    let lim = Class::Picker.limits();
+    format!(
+        "tile/v1/{}x{}x{}/{}",
+        lim.target_width,
+        lim.max_frames,
+        lim.max_bytes,
+        cache_key(stable_source(g))
+    )
+}
+
+/// A Discord media-proxy rendition of `url` scaled to `w` x `h` (the proxy
+/// keeps GIFs animated): media-proxy and `images-ext` URLs get
+/// `width`/`height`, CDN attachments move to the proxy. Signature
+/// parameters are kept (the proxy needs them). `None` for other hosts.
+pub fn discord_rendition(url: &str, w: u32, h: u32) -> Option<String> {
+    let mut u = url::Url::parse(url).ok()?;
+    if u.scheme() != "https" {
+        return None;
+    }
+    let host = u.host_str()?.to_ascii_lowercase();
+    let proxied = host == "media.discordapp.net"
+        || (host.starts_with("images-ext-") && host.ends_with(".discordapp.net"));
+    let attachment = host == "cdn.discordapp.com"
+        && (u.path().starts_with("/attachments/")
+            || u.path().starts_with("/ephemeral-attachments/"));
+    if attachment {
+        u.set_host(Some("media.discordapp.net")).ok()?;
+    } else if !proxied {
+        return None;
+    }
+    let kept: Vec<(String, String)> = u
+        .query_pairs()
+        .filter(|(k, _)| !matches!(k.as_ref(), "width" | "height" | "format" | "quality"))
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    u.query_pairs_mut()
+        .clear()
+        .extend_pairs(kept)
+        .append_pair("width", &w.max(1).to_string())
+        .append_pair("height", &h.max(1).to_string());
+    Some(u.into())
+}
+
+/// The tile-sized rendition size of `g` (tile width, its aspect ratio).
+pub fn tile_size(g: &Gif) -> (u32, u32) {
+    let w = TILE_W.round() as u32;
+    let h = (u64::from(w) * u64::from(g.height.max(1)) / u64::from(g.width.max(1))).max(1);
+    (w, u32::try_from(h).unwrap_or(u32::MAX).min(4 * w))
+}
 
 /// A tile's place in the two-column masonry grid.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -159,6 +298,13 @@ pub fn anim_sources(g: &Gif) -> Vec<Source> {
     }
     let path = |u: &str| u.split(['?', '#']).next().unwrap_or(u).to_ascii_lowercase();
     if !g.gif_src.is_empty() && !path(&g.gif_src).ends_with(".png") {
+        // A GIF saved from a message: the proxy's tile-sized copy first
+        // (a fraction of the bytes and of the decode), the file itself as
+        // the fallback.
+        let (w, h) = tile_size(g);
+        if let Some(r) = discord_rendition(&g.gif_src, w, h) {
+            push(Source::Image(r));
+        }
         push(Source::Image(g.gif_src.clone()));
     }
     if path(&g.src).ends_with(".mp4") {
@@ -174,11 +320,11 @@ pub async fn picker_bytes(
     disk: Option<&DiskCache>,
     url: &str,
 ) -> Result<Vec<u8>, String> {
-    if let Some(d) = disk {
-        let (d2, u) = (d.clone(), url.to_owned());
-        if let Ok(Some(b)) = tokio::task::spawn_blocking(move || d2.get(&u)).await {
-            return Ok(b);
-        }
+    let key = cache_key(url);
+    if let Some(d) = disk
+        && let Some(b) = disk_get(d, &key).await
+    {
+        return Ok(b);
     }
     let bytes = {
         let _slot = FETCH_SLOTS.acquire().await.map_err(|e| e.to_string())?;
@@ -187,10 +333,95 @@ pub async fn picker_bytes(
             .map_err(|e| e.to_string())?
     };
     if let Some(d) = disk {
-        let (d2, u, b) = (d.clone(), url.to_owned(), bytes.clone());
-        let _ = tokio::task::spawn_blocking(move || d2.put(&u, &b)).await;
+        let (d2, b) = (d.clone(), bytes.clone());
+        let _slot = DISK_SLOTS.acquire().await.map_err(|e| e.to_string())?;
+        let _ = off_thread(move || d2.put(&key, &b)).await;
     }
     Ok(bytes)
+}
+
+/// A disk-cache read off the UI thread (at most [`DISK_OPS`] at a time).
+async fn disk_get(d: &DiskCache, key: &str) -> Option<Vec<u8>> {
+    let (d, key) = (d.clone(), key.to_owned());
+    let _slot = DISK_SLOTS.acquire().await.ok()?;
+    off_thread(move || d.get(&key)).await.flatten()
+}
+
+/// Whether the disk cache holds `key` (without touching it).
+async fn disk_has(d: &DiskCache, key: &str) -> bool {
+    let (d, key) = (d.clone(), key.to_owned());
+    let Ok(_slot) = DISK_SLOTS.acquire().await else {
+        return false;
+    };
+    off_thread(move || d.contains(&key)).await.unwrap_or(false)
+}
+
+/// The tile file of a decoded animation (its frames' pixels).
+pub fn tile_bytes(a: &Anim) -> Option<Vec<u8>> {
+    let frames = a.frames.iter().map(|f| match &f.handle {
+        iced::widget::image::Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        } => Some((*width, *height, pixels.as_ref(), f.delay)),
+        _ => None,
+    });
+    let frames: Option<Vec<_>> = frames.collect();
+    gif_tile::encode(frames?)
+}
+
+/// An animation from a tile file, if it is valid under the picker limits.
+pub fn anim_from_tile(bytes: &[u8]) -> Option<Anim> {
+    let lim = Class::Picker.limits();
+    let frames = gif_tile::decode(bytes, lim.max_frames, lim.max_bytes)?;
+    if frames.len() < 2 {
+        return None;
+    }
+    Some(anim::from_rgba_frames(frames))
+}
+
+/// Where decoded tiles are kept.
+#[derive(Debug, Clone)]
+pub struct TileStore {
+    pub disk: DiskCache,
+    pub key: String,
+}
+
+impl TileStore {
+    /// The tile cache next to the picker's file cache.
+    pub fn of(files: &DiskCache, g: &Gif) -> Self {
+        Self {
+            disk: DiskCache::new(files.dir().join("tiles"), TILE_CACHE_CAP),
+            key: tile_key(g),
+        }
+    }
+
+    async fn load(&self) -> Option<Anim> {
+        let (d, key) = (self.disk.clone(), self.key.clone());
+        let _slot = DISK_SLOTS.acquire().await.ok()?;
+        off_thread(move || d.get(&key).and_then(|b| anim_from_tile(&b)))
+            .await
+            .flatten()
+    }
+
+    async fn has(&self) -> bool {
+        disk_has(&self.disk, &self.key).await
+    }
+
+    /// Writes `a` (encoded off the UI thread; best effort).
+    async fn store(&self, a: Arc<Anim>) {
+        let (d, key) = (self.disk.clone(), self.key.clone());
+        let Ok(_slot) = DISK_SLOTS.acquire().await else {
+            return;
+        };
+        let _ = off_thread(move || {
+            if let Some(b) = tile_bytes(&a) {
+                d.put(&key, &b);
+            }
+        })
+        .await;
+    }
 }
 
 /// What the helper keeps of an MP4 tile.
@@ -205,27 +436,46 @@ pub fn picker_spec() -> FrameSpec {
 }
 
 /// Decodes the first source that works.
+/// Decodes the first source that works: the decoded tile from the tile
+/// cache when there, else from the files (then stored as a tile).
 pub async fn load_anim(
     rest: RestClient,
     disk: Option<DiskCache>,
+    tiles: Option<TileStore>,
     sources: Vec<Source>,
     scratch_dir: PathBuf,
+) -> Option<Arc<Anim>> {
+    if let Some(t) = &tiles
+        && let Some(a) = t.load().await
+    {
+        return Some(Arc::new(a));
+    }
+    let a = decode_sources(&rest, disk.as_ref(), sources, &scratch_dir).await?;
+    if let Some(t) = &tiles {
+        t.store(a.clone()).await;
+    }
+    Some(a)
+}
+
+/// Downloads (or reads from disk) and decodes the first source that works.
+async fn decode_sources(
+    rest: &RestClient,
+    disk: Option<&DiskCache>,
+    sources: Vec<Source>,
+    scratch_dir: &std::path::Path,
 ) -> Option<Arc<Anim>> {
     for s in sources {
         let anim = match s {
             Source::Image(url) => {
-                let Ok(bytes) = picker_bytes(&rest, disk.as_ref(), &url).await else {
+                let Ok(bytes) = picker_bytes(rest, disk, &url).await else {
                     continue;
                 };
                 let _slot = DECODE_SLOTS.acquire().await.ok()?;
-                tokio::task::spawn_blocking(move || {
-                    anim::decode(&bytes, &Class::Picker.limits()).ok()
-                })
-                .await
-                .ok()
-                .flatten()
+                off_thread(move || anim::decode(&bytes, &Class::Picker.limits()).ok())
+                    .await
+                    .flatten()
             }
-            Source::Mp4(url) => mp4_anim(&rest, disk.as_ref(), &url, &scratch_dir).await,
+            Source::Mp4(url) => mp4_anim(rest, disk, &url, scratch_dir).await,
         };
         if let Some(a) = anim {
             return Some(Arc::new(a));
@@ -244,10 +494,12 @@ async fn mp4_anim(
 ) -> Option<Anim> {
     let helper = video::helper_path()?;
     let bytes = picker_bytes(rest, disk, url).await.ok()?;
-    let cached = disk.map(|d| d.path_of(url)).filter(|p| p.is_file());
+    let cached = disk
+        .map(|d| d.path_of(&cache_key(url)))
+        .filter(|p| p.is_file());
     let dir = scratch_dir.to_owned();
     let _slot = DECODE_SLOTS.acquire().await.ok()?;
-    tokio::task::spawn_blocking(move || {
+    off_thread(move || {
         let frames = match cached {
             Some(path) => gifv::decode_with(&helper, &path, picker_spec()),
             None => {
@@ -262,41 +514,71 @@ async fn mp4_anim(
         frames.ok().map(anim::from_rgba_frames)
     })
     .await
-    .ok()
     .flatten()
 }
 
 /// Downloads the still and the GIF of each saved GIF into the disk cache
-/// (skipping what is there). Returns how many files were fetched.
-pub async fn prefetch(rest: RestClient, disk: DiskCache, favorites: Vec<Gif>) -> usize {
-    futures::stream::iter(favorites.into_iter().take(MAX_PREFETCH))
-        .map(|g| {
-            let (rest, disk) = (rest.clone(), disk.clone());
+/// (skipping what is there) and decodes the first [`PREFETCH_TILES`] into
+/// the tile cache. Stops between items once quit began. Returns how many
+/// files were fetched or tiles made.
+pub async fn prefetch(
+    rest: RestClient,
+    disk: DiskCache,
+    favorites: Vec<Gif>,
+    scratch_dir: PathBuf,
+) -> usize {
+    futures::stream::iter(favorites.into_iter().take(MAX_PREFETCH).enumerate())
+        .map(|(i, g)| {
+            let (rest, disk, dir) = (rest.clone(), disk.clone(), scratch_dir.clone());
             async move {
-                let mut fetched = 0;
+                if crate::shutdown::is_quitting() {
+                    return 0;
+                }
+                let mut done = 0;
+                let tiles = (i < PREFETCH_TILES).then(|| TileStore::of(&disk, &g));
+                let have_tile = match &tiles {
+                    Some(t) => t.has().await,
+                    None => false,
+                };
                 let stills = gifs::thumb_sources(&g);
-                let images = anim_sources(&g).into_iter().filter_map(|s| match s {
-                    Source::Image(u) => Some(u),
-                    Source::Mp4(_) => None,
-                });
+                let images: Vec<String> = anim_sources(&g)
+                    .into_iter()
+                    .filter_map(|s| match s {
+                        Source::Image(u) => Some(u),
+                        Source::Mp4(_) => None,
+                    })
+                    .collect();
                 // The first source of each kind that downloads is the one
-                // the picker will ask for.
-                for group in [stills, images.collect()] {
+                // the picker will ask for. With the tile ready, its GIF is
+                // never read again: only the still is fetched.
+                let groups = if have_tile {
+                    vec![stills]
+                } else {
+                    vec![stills, images]
+                };
+                for group in groups {
                     for url in group {
-                        let (d, u) = (disk.clone(), url.clone());
-                        let have = tokio::task::spawn_blocking(move || d.contains(&u))
-                            .await
-                            .unwrap_or(false);
-                        if have {
+                        if disk_has(&disk, &cache_key(&url)).await {
                             break;
                         }
+                        if crate::shutdown::is_quitting() {
+                            return done;
+                        }
                         if picker_bytes(&rest, Some(&disk), &url).await.is_ok() {
-                            fetched += 1;
+                            done += 1;
                             break;
                         }
                     }
                 }
-                fetched
+                if let Some(t) = tiles.filter(|_| !have_tile)
+                    && !crate::shutdown::is_quitting()
+                    && let Some(a) =
+                        decode_sources(&rest, Some(&disk), anim_sources(&g), &dir).await
+                {
+                    t.store(a).await;
+                    done += 1;
+                }
+                done
             }
         })
         .buffer_unordered(FETCHES)
@@ -430,10 +712,11 @@ impl App {
             }
             let rest = self.rest.clone();
             let disk = self.gif_disk.clone();
+            let tiles = disk.as_ref().map(|d| TileStore::of(d, g));
             let sources = anim_sources(g);
             let dir = self.video_dir();
             tasks.push(Task::perform(
-                load_anim(rest, disk, sources, dir),
+                load_anim(rest, disk, tiles, sources, dir),
                 move |anim| Message::Done(Done::GifAnim { key, anim }),
             ));
         }
@@ -493,9 +776,10 @@ impl App {
         self.request_gif_anims()
     }
 
-    /// Starts the one-per-session prefetch of the saved GIFs.
+    /// Starts the one-per-session prefetch of the saved GIFs (once they are
+    /// known; see [`Self::warm_gif_favorites`]).
     pub(super) fn prefetch_gif_favorites(&mut self) -> Task<Message> {
-        if self.gif_prefetched || self.gif_picker.is_none() {
+        if self.gif_prefetched || self.cfg.mock || crate::shutdown::is_quitting() {
             return Task::none();
         }
         let Some(disk) = self.gif_disk.clone() else {
@@ -507,9 +791,23 @@ impl App {
         }
         self.gif_prefetched = true;
         let rest = self.rest.clone();
-        Task::perform(prefetch(rest, disk, favorites), |n| {
+        let dir = self.video_dir();
+        Task::perform(prefetch(rest, disk, favorites, dir), |n| {
             Message::Done(Done::GifPrefetched(n))
         })
+    }
+
+    /// The background warm-up after login: loads the saved GIFs (their
+    /// answer starts [`Self::prefetch_gif_favorites`]), so even the first
+    /// open of the picker in a session shows them from disk.
+    pub(super) fn warm_gif_favorites(&mut self) -> Task<Message> {
+        if self.gif_prefetched || self.gif_disk.is_none() || crate::shutdown::is_quitting() {
+            return Task::none();
+        }
+        if self.gif_favorites.list.is_some() {
+            return self.prefetch_gif_favorites();
+        }
+        self.load_gif_favorites()
     }
 }
 
@@ -607,6 +905,232 @@ mod tests {
             None
         );
         assert_eq!(giphy_variant("https://giphy.com/x.mp4", "x"), None);
+    }
+
+    #[test]
+    fn cache_keys_survive_resigning_and_tracking_params() {
+        // A Discord attachment re-signed the next day keeps its key; the
+        // proxy's size parameters still pick a different file.
+        let a = "https://media.discordapp.net/attachments/1/2/cat.gif?ex=65&is=64&hm=ab&width=201&height=150";
+        let b = "https://media.discordapp.net/attachments/1/2/cat.gif?ex=99&is=98&hm=cd&width=201&height=150";
+        assert_eq!(cache_key(a), cache_key(b));
+        assert_eq!(
+            cache_key(a),
+            "https://media.discordapp.net/attachments/1/2/cat.gif?width=201&height=150"
+        );
+        assert_ne!(
+            cache_key(a),
+            cache_key("https://media.discordapp.net/attachments/1/2/cat.gif?ex=65")
+        );
+        // Giphy's per-search tracking.
+        assert_eq!(
+            cache_key(
+                "https://media2.giphy.com/media/abc/giphy.mp4?cid=1&ep=v1&rid=giphy.mp4&ct=g"
+            ),
+            "https://media2.giphy.com/media/abc/giphy.mp4"
+        );
+        // Other hosts keep their query (it may select the file); fragments go.
+        assert_eq!(
+            cache_key("https://media.tenor.com/x/y.gif?a=1#frag"),
+            "https://media.tenor.com/x/y.gif?a=1"
+        );
+        assert_eq!(cache_key("not a url"), "not a url");
+        // Deterministic: the same URL always gives the same key.
+        assert_eq!(cache_key(a), cache_key(a));
+    }
+
+    #[test]
+    fn tile_keys_follow_the_gif_and_the_limits() {
+        let g = gif(1, 200, 200);
+        let key = tile_key(&g);
+        assert_eq!(key, tile_key(&g.clone()));
+        let lim = Class::Picker.limits();
+        assert!(key.starts_with(&format!(
+            "tile/v1/{}x{}x{}/",
+            lim.target_width, lim.max_frames, lim.max_bytes
+        )));
+        assert!(key.ends_with(&g.src));
+        assert_ne!(key, tile_key(&gif(2, 200, 200)));
+        // A saved GIF whose signature changed is the same tile.
+        let mut s1 = gif(3, 200, 200);
+        s1.src = "https://media.discordapp.net/attachments/1/2/a.gif?ex=1&is=2&hm=3".into();
+        let mut s2 = s1.clone();
+        s2.src = "https://media.discordapp.net/attachments/1/2/a.gif?ex=7&is=8&hm=9".into();
+        assert_eq!(tile_key(&s1), tile_key(&s2));
+    }
+
+    #[test]
+    fn discord_gifs_use_the_tile_sized_proxy_copy_first() {
+        assert_eq!(
+            discord_rendition(
+                "https://cdn.discordapp.com/attachments/1/2/a.gif?ex=1&is=2&hm=3",
+                201,
+                100
+            )
+            .as_deref(),
+            Some(
+                "https://media.discordapp.net/attachments/1/2/a.gif?ex=1&is=2&hm=3&width=201&height=100"
+            )
+        );
+        assert_eq!(
+            discord_rendition(
+                "https://images-ext-1.discordapp.net/external/x/https/e.com/a.gif?width=999&format=webp",
+                201,
+                100
+            )
+            .as_deref(),
+            Some("https://images-ext-1.discordapp.net/external/x/https/e.com/a.gif?width=201&height=100")
+        );
+        assert_eq!(
+            discord_rendition("https://media.tenor.com/a/b.gif", 1, 1),
+            None
+        );
+        assert_eq!(
+            discord_rendition("https://cdn.discordapp.com/avatars/1/a.gif", 1, 1),
+            None
+        );
+        assert_eq!(
+            discord_rendition("http://media.discordapp.net/a.gif", 1, 1),
+            None
+        );
+
+        // A favourite saved from a message (format IMAGE: still, GIF and
+        // file are one URL).
+        let src = "https://media.discordapp.net/attachments/1/2/a.gif?ex=1&is=2&hm=3";
+        let g = Gif {
+            url: src.into(),
+            preview: src.into(),
+            gif_src: src.into(),
+            src: src.into(),
+            width: 400,
+            height: 200,
+        };
+        let small = format!("{src}&width=201&height=100");
+        assert_eq!(
+            anim_sources(&g),
+            vec![Source::Image(small.clone()), Source::Image(src.into())]
+        );
+        assert_eq!(gifs::thumb_sources(&g), vec![small, src.to_owned()]);
+        // Tenor keeps its own small renditions; nothing is proxied.
+        let t = gif(1, 200, 200);
+        assert!(gifs::thumb_sources(&t)[0].ends_with("AAAAe/c1.png"));
+        assert!(
+            anim_sources(&t)
+                .iter()
+                .all(|s| !matches!(s, Source::Image(u) if u.contains("discordapp")))
+        );
+        // Giphy: the 200 px still, never the full GIF first.
+        let gi = Gif {
+            url: "https://giphy.com/gifs/x".into(),
+            preview: String::new(),
+            gif_src: String::new(),
+            src: "https://media2.giphy.com/media/abc123/giphy.mp4?cid=1".into(),
+            width: 1,
+            height: 1,
+        };
+        assert_eq!(
+            gifs::thumb_sources(&gi),
+            vec!["https://media2.giphy.com/media/abc123/200w_s.gif".to_owned()]
+        );
+    }
+
+    fn test_anim(frames: usize, w: u32, h: u32) -> Anim {
+        anim::from_rgba_frames(
+            (0..frames)
+                .map(|n| {
+                    let px: Vec<u8> = (0..w * h * 4)
+                        .map(|i| ((i / 4) as usize * 7 + n * 13) as u8)
+                        .collect();
+                    (w, h, px, std::time::Duration::from_millis(40))
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn decoded_tiles_round_trip_through_the_tile_cache() {
+        let a = test_anim(5, 201, 120);
+        let bytes = tile_bytes(&a).unwrap();
+        let b = anim_from_tile(&bytes).unwrap();
+        assert_eq!(b.frames.len(), 5);
+        assert_eq!(b.size, a.size);
+        assert_eq!(b.total, a.total);
+        assert_eq!(tile_bytes(&b).unwrap(), bytes);
+        // Through the disk cache, under the tile key.
+        let dir = std::env::temp_dir().join(format!("ferrocord-tiles-{}", fastrand::u64(..)));
+        let files = DiskCache::new(&dir, 1 << 30);
+        let store = TileStore::of(&files, &gif(1, 200, 120));
+        assert!(store.disk.dir().starts_with(&dir));
+        store.disk.put(&store.key, &bytes);
+        let back = store.disk.get(&store.key).and_then(|b| anim_from_tile(&b));
+        assert_eq!(back.map(|a| a.frames.len()), Some(5));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A still (one frame) or garbage is never a tile.
+        assert!(anim_from_tile(&tile_bytes(&test_anim(1, 4, 4)).unwrap()).is_none());
+        assert!(anim_from_tile(b"GIF89a").is_none());
+    }
+
+    /// Time to get every tile of the first Favorites screen ready on a
+    /// re-open, before (decode each GIF from the disk cache, the old path)
+    /// and after (inflate the decoded tile). Run with
+    /// `cargo test --release gif_tile_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing measurement, not a check"]
+    fn gif_tile_timing() {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        use std::time::Instant;
+        // Two kinds of saved GIF: Tenor's tile-sized `tinygif` and a GIF
+        // saved from a message (full size), 12 tiles each (a screen and a
+        // half of the grid).
+        let make = |w: u32, h: u32, frames: u32| {
+            let mut out = Vec::new();
+            {
+                let mut enc = GifEncoder::new_with_speed(&mut out, 30);
+                enc.set_repeat(Repeat::Infinite).unwrap();
+                for n in 0..frames {
+                    let img = image::RgbaImage::from_fn(w, h, |x, y| {
+                        let v = ((x * 3 + y * 5 + n * 11) % 251) as u8;
+                        image::Rgba([v, v.wrapping_mul(3), 255 - v, 255])
+                    });
+                    enc.encode_frame(image::Frame::from_parts(
+                        img,
+                        0,
+                        0,
+                        image::Delay::from_numer_denom_ms(50, 1),
+                    ))
+                    .unwrap();
+                }
+            }
+            out
+        };
+        for (label, w, h, frames) in [
+            ("tinygif 220x124", 220, 124, 40),
+            ("full GIF 498x280", 498, 280, 60),
+        ] {
+            let gif_bytes = make(w, h, frames);
+            let lim = Class::Picker.limits();
+            let n = 12;
+            let t0 = Instant::now();
+            let anims: Vec<Anim> = (0..n)
+                .map(|_| anim::decode(&gif_bytes, &lim).unwrap())
+                .collect();
+            let decode = t0.elapsed();
+            let tiles: Vec<Vec<u8>> = anims.iter().map(|a| tile_bytes(a).unwrap()).collect();
+            let t1 = Instant::now();
+            for t in &tiles {
+                assert!(anim_from_tile(t).is_some());
+            }
+            let inflate = t1.elapsed();
+            eprintln!(
+                "{label}: source {} KB, tile {} KB; {n} tiles: decode {:?} (per tile {:?}), tile cache {:?} (per tile {:?})",
+                gif_bytes.len() / 1024,
+                tiles[0].len() / 1024,
+                decode,
+                decode / n,
+                inflate,
+                inflate / n
+            );
+        }
     }
 
     #[test]

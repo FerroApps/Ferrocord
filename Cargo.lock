@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "ferrocord"
-version = "0.22.0"
+version = "0.22.6"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -2035,11 +2035,13 @@ dependencies = [
  "png 0.18.1",
  "qrcode",
  "rand 0.8.8",
+ "raw-window-handle",
  "reqwest-boring",
  "resvg",
  "rfd",
  "rsa",
  "rusqlite",
+ "rustix 1.1.6",
  "rusty_vp9",
  "secrecy",
  "serde",
@@ -2064,6 +2066,8 @@ dependencies = [
  "vp8-decoder",
  "wasmi",
  "wat",
+ "wayland-backend",
+ "wayland-client",
  "windows 0.62.2",
  "windows-sys 0.61.2",
  "wry",
