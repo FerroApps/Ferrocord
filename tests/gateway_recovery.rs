@@ -468,12 +468,28 @@ async fn heartbeats_continue_while_the_app_is_busy() {
         for i in 0..BURST {
             send(&mut ws, message(2 + i, 5000000000000010000 + i, "burst")).await;
         }
-        // Three heartbeats, all answered, while the app reads nothing.
-        for _ in 0..3 {
+        // At least three heartbeats, all answered, while the app reads
+        // nothing; their sequence never goes back and reaches the end of the
+        // burst (the socket keeps reading even though the app does not). The
+        // first ones may carry an earlier sequence on a slow machine, where
+        // the client is still reading the burst when its first beat is due.
+        let mut beats = 0;
+        let mut last = 0;
+        while beats < 3 || last != 1 + BURST {
+            assert!(
+                beats < 20,
+                "the burst was never fully read (last seq {last})"
+            );
             let hb = tokio::time::timeout(Duration::from_secs(3), recv_op(&mut ws, 1))
                 .await
                 .expect("heartbeats stalled behind the app");
-            assert_eq!(hb["d"], 1 + BURST);
+            let seq = hb["d"].as_u64().expect("heartbeat carries a sequence");
+            assert!(
+                seq >= last && seq <= 1 + BURST,
+                "sequence {seq} after {last}"
+            );
+            last = seq;
+            beats += 1;
             send(&mut ws, json!({"op": 11})).await;
         }
         // No reconnect happened.
