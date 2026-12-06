@@ -192,15 +192,16 @@ description = "Highlights messages that contain any of your words."
 api_version = 1                  # the ABI this plugin was built for
 permissions = ["read_messages", "decorations"]
 network_hosts = []               # with the "network" permission only
+# user_network_hosts = true      # the user may add hosts (needs "network")
 events = ["message_create", "message_update", "history"]
 
 [[settings]]                     # rendered by the host on the Plugins page
 key = "words"                    # a-z 0-9 _
-type = "string"                  # bool | int | string | choice
+type = "string"                  # bool | int | string | choice | secret
 label = "Words"
 description = "Comma-separated, case-insensitive."
 default = "ferrocord, rust"
-max_len = 300                    # string only (default 200, max 4000)
+max_len = 300                    # string / secret (default 200, max 4000)
 # min = 1, max = 10              # int only
 # choices = ["a", "b"]           # choice only (1-16)
 
@@ -211,7 +212,41 @@ description = "Sends ( ͡° ͜ʖ ͡°)"
 [[actions]]                      # message context-menu items (at most 4)
 id = "copy-quote"
 label = "Copy as Quote"
+# when = ["others", "has_links"] # optional: shown only where all hold
 ```
+
+**Secret settings** (`type = "secret"`, for API keys) have no `default`
+(or `default = ""`). The Plugins page shows a masked box that is never
+filled back with the stored value, with **Save** and **Clear**; the value
+goes to the system keyring (Secret Service / Keychain / Credential
+Manager; an in-memory store in `--mock`) under
+`plugin:<id>:<key>`, never into `state.json` (which only records *that*
+the key is set) and never into logs. The plugin reads it like any other
+setting (`LoadInfo.settings`, `get_setting`, `setting_changed`); the
+plugin thread reads the keyring when the plugin starts, never the UI
+thread. A plugin may also `set_setting` a secret (a token it obtained):
+it is routed to the keyring too. Uninstalling deletes the plugin's
+secrets.
+
+**User-added hosts** (`user_network_hosts = true`, needs `network`;
+`network_hosts` may then be empty): the plugin's card gets an **Extra
+hosts** list where the user adds hosts (at most 8), e.g. their own
+translation server. What they type is normalised (`https://Api.Example.com/x`
+→ `api.example.com`) and must pass the manifest host rules (bare
+lowercase domain, no IP, port or wildcard) plus: no single-label or
+private / special-use names (`localhost`, `.local`, `.lan`, `.home`,
+`.internal`, `.intranet`, `.corp`, `.arpa`, `.onion`) and no Discord
+hosts. They are stored in `state.json`, kept while the plugin is off,
+re-validated when read, listed in the enable prompt ("and the hosts you
+add on its card"), and checked twice like manifest hosts (plugin thread
+and app). Adding one is the user's own consent, so it does not turn the
+plugin off.
+
+**Action conditions** (`when`): `mine`, `others`, `has_links`
+(`http(s)://` in the text), `has_attachments`, `has_embeds`,
+`has_content`, `in_guild`, `in_dm`. All listed conditions must hold for
+the item to appear in a message's menu; an unknown condition is a
+manifest error.
 
 **Compatibility rule.** Unknown *top-level* keys are ignored with a logged
 warning (and shown on the plugin's card), so a manifest written for a newer
@@ -222,10 +257,11 @@ are never silently dropped. New manifest fields must be optional; store
 metadata (homepage, icon, minimum app version) belongs in the catalog's
 `index.json` (§1.2), not in `plugin.toml`. (Ferrocord 0.22.3 and older
 refuse every unknown key, so do not add top-level keys while those versions
-are in use.)
+are in use. `user_network_hosts`, `type = "secret"` and `when` need a
+Ferrocord with this host revision: older ones refuse or ignore them.)
 Events must be backed by their permission (`message_*` and `history` need
-`read_messages`, `presence` needs `read_presence`). `network` and
-`network_hosts` go together; hosts are bare lowercase domain names (no
+`read_messages`, `presence` needs `read_presence`). `network` needs
+`network_hosts` or `user_network_hosts`; hosts are bare lowercase domain names (no
 scheme, port, IP address or wildcard).
 
 ## 3. Permission model
@@ -239,16 +275,16 @@ arbitrary files. Each host operation then checks a permission:
 | Permission | Allows | Restriction |
 |---|---|---|
 | — | `log`, `toast`, `get_setting` / `set_setting` (schema-checked), `now_ms` | one toast per hook call |
-| `read_messages` | `message_create` / `message_update` / `message_delete` / `history` events | read-only, asynchronous |
+| `read_messages` | `message_create` / `message_update` / `message_delete` / `history` events, `self_user`, `lookup_users`, `LoadInfo.self_user_id` | read-only, asynchronous; lookups use only what the app already holds |
 | `read_presence` | `presence` events | read-only |
 | `transform_outgoing` | the outgoing transform hook | pure: only settings, log, clock |
 | `send_messages` | `send_message(text)` | **only during a user action** (see below), one message per action, to the action's channel, ≤ 2000 chars |
 | `reactions` | `add_reaction(emoji)` | user action only, Unicode emoji, on the action's message |
-| `clipboard` | `clipboard_write(text)` | user action only |
-| `composer` | `composer_insert(text)` | user action only |
+| `clipboard` | `clipboard_write(text)` | user action only; copied as is, ≤ 8000 chars |
+| `composer` | `composer_insert(text)` | user action only; inserted as is (spaces kept), ≤ 4000 chars |
 | `storage` | `kv_get` / `kv_set` / `kv_delete` | own namespace, quotas (§4) |
-| `network` | `http_fetch` | HTTPS `GET`/`POST` to `network_hosts` only, default port, no redirects, no cookies |
-| `decorations` | `decorate(message, [...])` | ≤ 4 per message, ≤ 100 chars each |
+| `network` | `http_fetch` | HTTPS `GET`/`POST` to `network_hosts` (and user-added hosts) only, default port, no redirects, no cookies |
+| `decorations` | `decorate(message, [...])`, `clear_decorations` | ≤ 4 per message, ≤ 100 chars each |
 
 **User actions.** A *grant* is created only when the user explicitly runs a
 plugin's `/command` (typing it and pressing Enter) or picks its menu item.
@@ -286,8 +322,11 @@ Plugins page. Nothing a plugin does can crash or freeze the app.
 | Event queue | 256 events; channel switches and history coalesce; the oldest is dropped when full |
 | Key-value store | key ≤ 128 B, value ≤ 64 KiB, 1 MiB and 1024 keys per plugin |
 | HTTP | 4 in flight per plugin; request body 64 KiB, 16 headers; response 1 MiB; 10 s timeout |
-| Decorations | 4 per plugin and message, text 100 chars, tooltip 200; 4096 decorated messages kept |
+| Decorations | 4 per plugin and message, text 100 chars, tooltip 200; 4096 decorated messages kept in memory; 4096 persisted messages per plugin (oldest dropped) |
 | Toast | 200 chars, one per hook call |
+| Transform notice | 100 chars, one line; one toast per plugin every 5 s |
+| `lookup_users` | 100 ids per call |
+| User-added hosts | 8 per plugin |
 | Faults | 3, then the plugin is turned off |
 
 ## 5. Extension points
@@ -305,15 +344,26 @@ All of them are declarative: the plugin returns data, the host draws.
 3. **Outgoing transform** — rewrites the composer text before it is sent
    (text replacements, `/shrug`-style shortcuts). Plugins run in load order,
    each one sees the previous one's output. Not applied to edits or file
-   captions.
+   captions. The output may carry a `notice` (≤ 100 characters, one line,
+   e.g. "2 links cleaned"), shown as a toast after the send, at most once
+   every 5 s per plugin.
 4. **Local commands** — `/name args` typed in the composer runs the plugin
    that registered `name` instead of sending; unknown `/words` are sent as
    normal text.
 5. **Message context-menu actions** — extra items at the end of a message's
-   right-click menu.
-6. **Message decorations** — `badge` (a pill under the message, optional
-   tooltip), `line` (a muted line, e.g. a translation) and `highlight`
-   (tints the row; its text is shown as a badge).
+   right-click menu, optionally only on some messages (`when`, §2).
+6. **Message decorations** — `badge` (a pill under the message), `line`
+   (a muted line, e.g. a translation) and `highlight` (tints the row; its
+   text is shown as a badge). Each may have a `tooltip`, shown on hover
+   over the badge or the line (a `highlight` without text has nothing to
+   hover). With `persist = true` the host keeps the decorations of that
+   message across restarts in the plugin store file (`plugins.sqlite3`,
+   at most 4096 messages per plugin, least recently used dropped) and
+   shows them again when the message loads (channel open, history pages),
+   without calling the plugin; any later `decorate` of the message
+   replaces or removes the stored copy. Persisted decorations are deleted
+   when the plugin is turned off (by the user or after faults), uninstalled,
+   or calls `clear_decorations`.
 7. **Host calls** — see §3 and §6.
 
 ## 6. The ABI (version 1)
@@ -340,14 +390,28 @@ A start function, if any, runs during instantiation under the load fuel.
 
 | Id | Hook | Input | Output |
 |---|---|---|---|
-| 1 | load | `LoadInfo {api_version, plugin_id, settings, locale}` (`locale`: the UI language, `"en"` / `"es"`; empty from older hosts) | — |
+| 1 | load | `LoadInfo {api_version, plugin_id, settings, locale, self_user_id}` (`locale`: the UI language, `"en"` / `"es"`; empty from older hosts. `self_user_id`: the logged-in user, only with `read_messages`, nil before the account is ready / in mock mode: call `self_user` later) | — |
 | 2 | unload | empty | — |
 | 3 | event | `Event` (`{"type": "message_create", "message": {...}}`, ...) | — |
-| 4 | transform | `TransformInput {channel_id, text}` | `TransformOutput {text: nil \| str}` |
+| 4 | transform | `TransformInput {channel_id, text}` | `TransformOutput {text: nil \| str, notice: nil \| str}` |
 | 5 | command | `CommandInput {name, args, channel_id, guild_id}` | — |
 | 6 | action | `ActionInput {action, message: MessageInfo}` | — |
 | 7 | setting_changed | `SettingChanged {key, value}` | — |
 | 8 | http_response | `HttpResponse {request_id, status, body, error}` | — |
+| 9 | users | `UsersResult {request_id, guild_id, users: [UserInfo]}` | — |
+
+`message_update` events are `{id, channel_id, content, old_content,
+author_id, author_name, guild_id, mine}`: `content` is nil when only
+embeds changed; `old_content` / `author_*` are nil when the app did not
+have the message loaded (and from older hosts); `guild_id` comes from the
+channel.
+
+`UserInfo` = `{id, name, username, global_name, nick, bot}`, where `name`
+is what the app shows: the server nickname in the lookup's guild, else
+the global display name, else the username. Ids the app does not know are
+left out; no network request is ever made for a lookup. Like an HTTP
+answer, the `users` hook of a lookup started by a user action carries
+its grant.
 
 `MessageInfo` = `{id, channel_id, guild_id, author_id, author_name, content,
 timestamp_ms, mine}` (ids are `u64` snowflakes).
@@ -370,11 +434,14 @@ timestamp_ms, mine}` (ids are `u64` snowflakes).
 | 7 | kv_delete | `{key}` | — |
 | 8 | http_fetch | `{method, url, headers: [[k, v]], body: bin}` | request id (u64) |
 | 9 | send_message | `{text}` | — |
-| 10 | decorate | `{message_id, decorations: [{kind, text, tooltip}]}` (`kind`: `"badge"`, `"line"`, `"highlight"`) | — |
+| 10 | decorate | `{message_id, decorations: [{kind, text, tooltip}], persist}` (`kind`: `"badge"`, `"line"`, `"highlight"`) | — |
 | 11 | clipboard_write | `{text}` | — |
 | 12 | composer_insert | `{text}` | — |
 | 13 | add_reaction | `{text}` (one Unicode emoji) | — |
 | 14 | now_ms | nil | u64 |
+| 15 | self_user | nil | `{id, name}` or nil (`read_messages`) |
+| 16 | lookup_users | `{user_ids: [u64] (≤ 100), guild_id}` | request id (u64); answer in hook 9 (`read_messages`) |
+| 17 | clear_decorations | nil | — (`decorations`) |
 
 | Code | Name | Meaning |
 |---|---|---|
@@ -473,8 +540,11 @@ submit it to the community catalog (§1.2).
 
 Host calls are in `ferrocord_plugin_sdk::host` (`toast`, `setting`,
 `set_setting`, `kv_get`/`kv_set`/`kv_delete`, `http_fetch`,
-`send_message`, `decorate`, `clipboard_write`, `composer_insert`,
-`add_reaction`, `now_ms`, `log`). A panic is logged through `log` and then
+`send_message`, `decorate`, `decorate_persistent`, `clear_decorations`,
+`clipboard_write`, `composer_insert`, `add_reaction`, `now_ms`,
+`self_user`, `lookup_users`, `log`). Override `Plugin::transform_output`
+instead of `transform` to return a notice; `Plugin::users` receives
+lookup answers. A panic is logged through `log` and then
 traps; the host restarts the plugin.
 
 **Testing.** On a native target the host calls go to a recorder, so plugin
@@ -546,7 +616,7 @@ pull request that added plugins and are repeated in `README.md`.
 | `src/plugins/runtime.rs` | wasmi engine, store limits, fuel, the two imports |
 | `src/plugins/hostcalls.rs` | every host operation: permission, user-action and limit checks |
 | `src/plugins/worker.rs` | the plugin thread, priority + bounded event queues, faults |
-| `src/plugins/kv.rs` | per-plugin SQLite store with quotas |
+| `src/plugins/kv.rs` | per-plugin SQLite store with quotas; persisted decorations |
 | `src/app/plugins.rs` | App glue: hook points, Plugins page messages, performing requests |
 | `src/ui/plugins.rs` | Plugins page, enable prompt, decorations, menu entries |
 
