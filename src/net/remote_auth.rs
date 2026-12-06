@@ -252,7 +252,7 @@ async fn run(url: &str, rest: RestClient, tx: &mpsc::Sender<RaEvent>) -> Result<
     );
     let (mut ws, _) = tokio::time::timeout(
         Duration::from_secs(20),
-        tokio_tungstenite::connect_async(req),
+        crate::net::ws_connect::connect(req, None),
     )
     .await
     .map_err(|_| Error::Net("remote auth connect timed out".into()))??;

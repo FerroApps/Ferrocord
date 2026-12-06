@@ -2764,6 +2764,7 @@ impl App {
                     zlib: self.cfg.zlib,
                     properties: ClientProperties::default(),
                     handle: self.gateway.clone(),
+                    timeouts: gateway::Timeouts::default(),
                 },
             };
             subs.push(
@@ -3033,6 +3034,52 @@ mod tests {
             ..Default::default()
         };
         assert!(update_brings_media(&unfurled));
+    }
+
+    /// Hiding to the tray closes the window but must not touch the gateway:
+    /// its subscription keeps the same identity (iced would otherwise drop
+    /// the socket and open a new one, losing events in between).
+    #[test]
+    fn hiding_the_window_keeps_the_gateway_subscription() {
+        use iced::advanced::subscription::{Hasher, into_recipes};
+        use std::hash::Hasher as _;
+        fn ids(a: &App) -> Vec<u64> {
+            let mut v: Vec<u64> = into_recipes(a.subscription())
+                .iter()
+                .map(|r| {
+                    let mut h = Hasher::default();
+                    r.hash(&mut h);
+                    h.finish()
+                })
+                .collect();
+            v.sort_unstable();
+            v
+        }
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let (tx, _rx) = tokio::sync::watch::channel(crate::tray::TrayModel::default());
+        let control = crate::tray::Control::new(std::sync::Arc::new(tx));
+        let _ = a.update(Message::Tray(crate::tray::Event::Ready(control)));
+        a.cfg.mock = false;
+        a.gateway_generation = 1;
+        let without = ids(&a);
+        a.token = Some(Secret::new("test-token-not-real"));
+        let with = ids(&a);
+        let gateway: Vec<u64> = with
+            .iter()
+            .filter(|h| !without.contains(h))
+            .copied()
+            .collect();
+        assert_eq!(gateway.len(), 1, "exactly one gateway subscription");
+
+        let _ = a.update(Message::Ui(Ui::CloseRequested));
+        assert!(!a.win.visible, "closing hides to the tray");
+        assert_eq!(ids(&a), with, "hidden: same subscriptions");
+        let _ = a.update(Message::Ui(Ui::ShowWindow));
+        assert!(a.win.visible);
+        assert_eq!(ids(&a), with, "shown again: same subscriptions");
+        // Only a new login / logout changes the gateway's identity.
+        a.gateway_generation += 1;
+        assert!(!ids(&a).contains(&gateway[0]));
     }
 
     #[test]

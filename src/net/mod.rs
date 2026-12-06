@@ -14,6 +14,7 @@ pub mod rest;
 pub mod types;
 pub mod user_settings;
 pub mod voice;
+pub mod ws_connect;
 pub mod zlib;
 
 use model::*;

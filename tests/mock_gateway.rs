@@ -111,6 +111,7 @@ fn client_with(url: &str, zlib: bool, handle: GatewayHandle) -> impl Stream<Item
         zlib,
         properties: ClientProperties::default(),
         handle,
+        timeouts: gateway::Timeouts::default(),
     }))
 }
 
