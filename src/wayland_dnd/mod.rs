@@ -10,7 +10,8 @@
 //! Self-contained on purpose (no app types; dependencies: `raw-window-handle`
 //! 0.6 and, on Linux, `wayland-client` 0.31, `wayland-backend` 0.3 with
 //! `client_system`, `rustix` 1 with `event` + `pipe`, all already in winit's
-//! tree), so the Ferro* siblings can copy it as is:
+//! tree). Ferrogram carries the same copy: keep Ferrocord's and Ferrogram's
+//! copies in step.
 //!
 //! ```ignore
 //! // Once the window is open (iced: `window::run(id, ..)` hands out the window):

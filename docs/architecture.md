@@ -1,10 +1,9 @@
 # Architecture
 
-> Shared skeleton for the Ferro* family (Ferrogram, Ferrotune, Ferrocord,
-> Ferrochat). All four clients start from this document. Sections marked
-> **(app-specific)** are filled in per repository; everything else must stay
-> identical across the four repos so that a fix or convention in one applies
-> to all of them.
+> Shared skeleton for the Ferro* family (Ferrogram, Ferrocord). Both
+> clients start from this document. Sections marked **(app-specific)** are
+> filled in per repository; everything else must stay identical across the
+> two repos so that a fix or convention in one applies to both.
 
 ## 1. Goals and budgets
 
@@ -328,8 +327,8 @@ Quit in the tray menu of the real binary with a stuck blocking task
 **File drag and drop (`app/dnd.rs`, `src/wayland_dnd/`).** winit's
 `FileDropped` (X11 / XWayland, Windows, macOS) becomes `Ui::FileDropped`, one
 per file, staged like the paperclip's picks. winit 0.30 has no drag and drop
-on native Wayland, so `wayland_dnd` (self-contained, shared with the Ferro*
-siblings, no app types) puts a `wl_data_device` on winit's own `wl_display`
+on native Wayland, so `wayland_dnd` (self-contained, no app types, shared
+with Ferrogram: keep Ferrocord's and Ferrogram's copies in step) puts a `wl_data_device` on winit's own `wl_display`
 (separate wayland-client connection object and event queue, dispatched on its
 own thread with `prepare_read` + `poll` and a stop pipe) and turns
 `text/uri-list` drags over our surface into `DndEvent::{Hovered, Left,

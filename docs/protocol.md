@@ -106,13 +106,43 @@ a payload carries the user, instead of disappearing.
 
 * If a heartbeat is due while the previous one was never acknowledged the
   connection is a zombie: close with a non-1000 code and resume.
-* Reconnect delay: first retry after a healthy session within 0.1–1 s,
+* Reconnect delay: first retry after a healthy session within 1–2 s,
   then exponential backoff `1 s · 2^(n-1)`, capped at 60 s, with jitter
   factor `[0.5, 1)` (`gateway::backoff`). A successful READY/RESUMED resets
   the attempt counter. The UI shows `Reconnecting { attempt, delay_ms }`.
 * Close codes: 4004 → `AuthFailed` (session cleared, back to login);
   4010–4014 → fatal; 4007/4009 → new session; everything else → resume if a
   session exists.
+* Connecting (`net/ws_connect.rs`, shared with the voice gateway and
+  remote auth): the host is resolved on a detached thread (quit never waits
+  on `getaddrinfo`) and the addresses are raced Happy-Eyeballs style
+  (families interleaved, a new attempt every 250 ms). `connect_async` tried
+  them one after the other, so a broken IPv6 route ate the whole 20 s budget
+  on the AAAA address and the gateway never connected while REST (hyper
+  races families) worked.
+* Watchdogs per connection (`gateway::Timeouts`): connect 20 s, HELLO 30 s,
+  READY/RESUMED 60 s after the last sign of progress (HELLO, a dispatch, a
+  partial compressed frame; a lost handshake starts a new session instead
+  of leaving the app on "Connecting to Discord…"), and a silent socket (no
+  frame at all for two heartbeat intervals + 5 s) is dead. Writes time out
+  after 10 s and the closing handshake after 2 s.
+* Suspend: monotonic timers stop while the machine sleeps. Every 5 s the
+  wall clock is compared with the monotonic one; a gap of 15 s or more
+  means the machine slept and the socket is replaced at once (RESUME, or
+  IDENTIFY after op 9 `false`) instead of up to two heartbeats later.
+* The socket loop never waits for the app: events are queued and handed
+  over from their own `select!` branch, so heartbeats and reads go on while
+  the app is busy (reads pause only past 20 000 queued events). Before, every
+  event was an awaited channel send in the loop and a slow consumer froze
+  the heartbeats.
+* Robustness: an undecodable frame or an event that does not parse is
+  logged (event name and serde error class / position only, never the
+  payload) and skipped. READY tolerates unreadable list items (a bad guild
+  keeps its slot so `merged_members` stays aligned).
+* After a new session (READY, not RESUME) the open channel reloads its
+  newest page; if that full page starts after everything the window holds
+  (more than a page was missed), the stale part is dropped instead of
+  leaving a silent gap (`ChatState::insert_history`).
 
 ### zlib-stream (`net/zlib.rs`)
 

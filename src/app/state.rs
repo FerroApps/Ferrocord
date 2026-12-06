@@ -1505,6 +1505,16 @@ impl ChatState {
             }
         } else if !full && w.messages.is_empty() {
             w.reached_start = true;
+        } else if full
+            && let (Some(known), Some(page_oldest)) = (w.newest(), msgs.iter().map(|m| m.id).min())
+            && page_oldest > known
+        {
+            // A full newest page that starts after everything we hold (more
+            // than a page arrived while the gateway was down): the old part
+            // would sit behind a silent hole, so it goes; scrolling up loads
+            // the missing messages.
+            w.messages.retain(|m| m.pending);
+            w.reached_start = false;
         }
         for m in msgs {
             w.upsert(m);
@@ -2099,6 +2109,35 @@ mod tests {
         assert!(!s.messages[&ch].reached_start);
         s.insert_history(ch, vec![], true, false);
         assert!(s.messages[&ch].reached_start);
+    }
+
+    /// After a long disconnect the newest page can start after everything
+    /// the window holds: keeping the old part would hide the missed
+    /// messages behind a silent gap.
+    #[test]
+    fn a_newer_full_page_with_a_gap_replaces_the_window() {
+        let mut s = loaded();
+        let ch = Snowflake(77_777);
+        let author = mock::user(2);
+        let page = |from: u64, n: u64| -> Vec<Message> {
+            (from..from + n)
+                .map(|i| mock::text_message(ch, Snowflake(i), author.clone(), "x"))
+                .collect()
+        };
+        s.insert_history(ch, page(1_000, 50), false, true);
+        // Overlapping newer page: merged.
+        s.insert_history(ch, page(1_040, 50), false, true);
+        assert_eq!(s.messages[&ch].messages.len(), 90);
+        assert_eq!(s.messages[&ch].oldest(), Some(Snowflake(1_000)));
+        // Disjoint newer page: the stale part goes, older pages load again.
+        s.insert_history(ch, page(5_000, 50), false, true);
+        let w = &s.messages[&ch];
+        assert_eq!(w.messages.len(), 50);
+        assert_eq!(w.oldest(), Some(Snowflake(5_000)));
+        assert!(!w.reached_start);
+        // A short page is never a gap (nothing more on the server).
+        s.insert_history(ch, page(9_000, 3), false, false);
+        assert_eq!(s.messages[&ch].messages.len(), 53);
     }
 
     #[test]

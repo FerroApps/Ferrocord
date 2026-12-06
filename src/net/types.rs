@@ -1228,27 +1228,27 @@ pub struct WireReady {
     pub session_id: String,
     #[serde(default)]
     pub resume_gateway_url: Option<String>,
-    #[serde(default)]
-    pub guilds: Vec<WireGuild>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_slots")]
+    pub guilds: Vec<Option<WireGuild>>,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub private_channels: Vec<WireChannel>,
     /// Present when the server deduplicates users.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub users: Vec<WireUser>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub read_state: WireReadStates,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub user_guild_settings: WireGuildSettings,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub user_settings: Option<WireUserSettings>,
     /// Friends' presences (user accounts).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub presences: Vec<WirePresence>,
     /// One array per guild (same order as `guilds`) with the current user's
     /// member object.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_slots")]
     pub merged_members: Vec<Vec<WireMember>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub relationships: Vec<WireRelationship>,
 }
 
@@ -1281,7 +1281,12 @@ impl WireReady {
         let mut own_members = Vec::new();
 
         let mut voice_states = Vec::new();
-        for (idx, mut g) in self.guilds.into_iter().enumerate() {
+        for (idx, g) in self.guilds.into_iter().enumerate() {
+            // An unreadable guild keeps its slot so `merged_members` (one
+            // entry per guild, same order) stays aligned.
+            let Some(mut g) = g else {
+                continue;
+            };
             if g.unavailable && g.name.is_none() && g.properties.is_none() {
                 continue;
             }
@@ -1458,10 +1463,10 @@ pub struct WireIdOnly {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WireReadySupplemental {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_slots")]
     pub merged_members: Vec<Vec<WireMember>>,
-    #[serde(default)]
-    pub guilds: Vec<WireIdOnly>,
+    #[serde(default, deserialize_with = "lenient_slots")]
+    pub guilds: Vec<Option<WireIdOnly>>,
 }
 
 /// CHANNEL_RECIPIENT_ADD / _REMOVE (`nick` is ignored).
@@ -1587,6 +1592,75 @@ pub struct WireListOp {
     pub item: Option<WireListItem>,
 }
 
+/// A list in which an element we cannot read is skipped (logged without its
+/// content) instead of failing the whole event: one odd channel or user
+/// used to cost the entire READY.
+fn lenient_vec<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let v = Option::<Vec<Value>>::deserialize(d)?.unwrap_or_default();
+    let total = v.len();
+    let out: Vec<T> = v
+        .into_iter()
+        .filter_map(|i| serde_json::from_value(i).ok())
+        .collect();
+    if out.len() != total {
+        tracing::warn!(
+            skipped = total - out.len(),
+            kind = std::any::type_name::<T>(),
+            "unreadable list items skipped"
+        );
+    }
+    Ok(out)
+}
+
+/// Like [`lenient_vec`] but an unreadable element becomes `T::default()`,
+/// keeping the positions of parallel lists (READY `guilds` and
+/// `merged_members`) aligned.
+fn lenient_slots<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let v = Option::<Vec<Value>>::deserialize(d)?.unwrap_or_default();
+    let mut skipped = 0usize;
+    let out = v
+        .into_iter()
+        .map(|i| {
+            serde_json::from_value(i).unwrap_or_else(|_| {
+                skipped += 1;
+                T::default()
+            })
+        })
+        .collect();
+    if skipped > 0 {
+        tracing::warn!(
+            skipped,
+            kind = std::any::type_name::<T>(),
+            "unreadable list items skipped"
+        );
+    }
+    Ok(out)
+}
+
+/// A field that falls back to its default when it cannot be read.
+fn lenient_or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let v = Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).unwrap_or_else(|_| {
+        tracing::warn!(
+            kind = std::any::type_name::<T>(),
+            "unreadable field ignored"
+        );
+        T::default()
+    }))
+}
+
 fn lenient_items<'de, D>(d: D) -> Result<Vec<WireListItem>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -1686,7 +1760,9 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
             let r: WireReadySupplemental = serde_json::from_value(d)?;
             let mut members = Vec::new();
             for (idx, g) in r.guilds.iter().enumerate() {
-                if let Some(ms) = r.merged_members.get(idx) {
+                if let Some(g) = g
+                    && let Some(ms) = r.merged_members.get(idx)
+                {
                     members.extend(ms.iter().filter_map(|m| m.info(g.id)));
                 }
             }

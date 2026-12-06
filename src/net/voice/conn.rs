@@ -106,7 +106,7 @@ async fn run(cfg: VoiceConfig, tx: mpsc::Sender<VoiceEvent>) {
     let end = loop {
         let connect = tokio::time::timeout(
             Duration::from_secs(15),
-            tokio_tungstenite::connect_async(url.as_str()),
+            crate::net::ws_connect::connect(url.as_str(), None),
         )
         .await;
         let mut ws = match connect {

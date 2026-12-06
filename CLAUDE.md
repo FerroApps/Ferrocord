@@ -63,7 +63,7 @@ CI (`.github/workflows/ci.yml`) runs fmt, clippy and tests on ubuntu-latest.
 - Mouse position / Shift live in `app/input.rs` atomics (no per-event messages).
 - File dialog: `rfd` (xdg-portal). Clipboard files/images: `arboard`.
 - Drag and drop: winit's `FileDropped` -> `Ui::FileDropped` (one per file). winit 0.30 has none on native Wayland:
-  `src/wayland_dnd/` (self-contained copy shared with Ferrochat; keep them in step) listens on winit's own
+  `src/wayland_dnd/` (self-contained copy shared with Ferrogram; keep both copies in step) listens on winit's own
   `wl_display`, attached via `window::run` after `Action::Open` (`app/dnd.rs`), `None` off Wayland (no double
   delivery). Keep the `DropTarget` in `App::dnd` only while its window lives (dropped on close/hide/quit).
 - Keyring tests must use `MemoryStore` (no Secret Service in CI).
