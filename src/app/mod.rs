@@ -421,6 +421,8 @@ impl App {
             cfg,
         };
         app.window_focused = app.win.visible;
+        // Plugin secrets are read on the plugin thread through this store.
+        app.plugins.secrets = Some(app.secrets.clone());
         // "Play GIFs automatically" is synced; the local copy holds until
         // Discord's value arrives.
         app.settings.synced.seed(
@@ -1897,6 +1899,7 @@ impl App {
             }
             _ => {}
         }
+        let plugin_before = self.plugin_update_before(&ev);
         let ctx = self.ctx();
         let effects = self.chat.apply_event(&ev, &ctx);
         match &ev {
@@ -1913,7 +1916,7 @@ impl App {
             }
             _ => {}
         }
-        self.plugin_observe(&ev);
+        self.plugin_observe(&ev, plugin_before);
         tasks.push(self.voice_on_gateway(&ev));
         if matches!(ev, Event::Ready(_) | Event::GuildFolders(_)) {
             self.cache_folders();

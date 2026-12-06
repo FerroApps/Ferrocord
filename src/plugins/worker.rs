@@ -15,12 +15,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use ferrocord_plugin_sdk::abi::{
-    self, ActionInput, CommandInput, Event, HttpResponse, LoadInfo, SettingChanged, SettingValue,
-    TransformInput, TransformOutput, hook,
+    self, ActionInput, CommandInput, Decoration, Event, HttpResponse, LoadInfo, SelfUser,
+    SettingChanged, SettingValue, TransformInput, TransformOutput, UsersResult, hook,
 };
 use futures::channel::mpsc;
 
-use super::hostcalls::{CallKind, Env, Grant, Out};
+use super::hostcalls::{self, CallKind, Env, Grant, HostInfo, Out};
 use super::kv::Kv;
 use super::manifest::{Manifest, Permission};
 use super::package;
@@ -46,6 +46,27 @@ pub struct LoadSpec {
     pub manifest: Manifest,
     pub source: Source,
     pub settings: BTreeMap<String, SettingValue>,
+    /// Hosts the user added (see `state::Record::extra_hosts`).
+    pub user_hosts: Vec<String>,
+    /// Where the values of `secret` settings are read from (on this
+    /// thread, never the UI thread). `None`: secrets stay empty.
+    pub secrets: Option<Arc<dyn crate::auth::secrets::SecretStore>>,
+}
+
+impl LoadSpec {
+    pub fn new(
+        manifest: Manifest,
+        source: Source,
+        settings: BTreeMap<String, SettingValue>,
+    ) -> Self {
+        Self {
+            manifest,
+            source,
+            settings,
+            user_hosts: Vec::new(),
+            secrets: None,
+        }
+    }
 }
 
 pub enum Job {
@@ -75,6 +96,23 @@ pub enum Job {
         response: HttpResponse,
         grant: Option<Grant>,
     },
+    /// The answer to a `lookup_users`.
+    Users {
+        id: String,
+        result: UsersResult,
+        grant: Option<Grant>,
+    },
+    /// The logged-in user changed (READY, logout).
+    SetSelf(Option<SelfUser>),
+    /// The user changed the hosts they added to `id`.
+    SetHosts {
+        id: String,
+        hosts: Vec<String>,
+    },
+    /// Messages that just loaded: re-apply persisted decorations.
+    Restore(Vec<u64>),
+    /// Forget `id`'s persisted decorations (disabled).
+    ForgetDecorations(String),
 }
 
 #[derive(Default)]
@@ -217,10 +255,14 @@ struct Plugin {
     faults: u32,
 }
 
+/// Messages asked for in one restore at most.
+pub const MAX_RESTORE: usize = 200;
+
 pub struct Worker {
     engine: Option<wasmi::Engine>,
     plugins: Vec<Plugin>,
     kv: Rc<RefCell<Kv>>,
+    host: Rc<RefCell<HostInfo>>,
     out: mpsc::Sender<Out>,
     now_ms: fn() -> u64,
     /// The app side is gone.
@@ -233,6 +275,7 @@ impl Worker {
             engine: None,
             plugins: Vec::new(),
             kv: Rc::new(RefCell::new(Kv::new(kv_path))),
+            host: Rc::new(RefCell::new(HostInfo::default())),
             out,
             now_ms,
             closed: false,
@@ -262,8 +305,28 @@ impl Worker {
                 }
             }
             Job::Transform { ticket, input } => {
-                let text = self.transform(input);
-                self.emit(Out::Transformed { ticket, text });
+                let (text, notices) = self.transform(input);
+                self.emit(Out::Transformed {
+                    ticket,
+                    text,
+                    notices,
+                });
+            }
+            Job::Users { id, result, grant } => {
+                let kind = grant.map_or(CallKind::Passive, CallKind::User);
+                if let (Some(i), Ok(p)) = (self.index(&id), abi::encode(&result)) {
+                    self.run(i, hook::USERS, &p, kind, runtime::ACTION_FUEL);
+                }
+            }
+            Job::SetSelf(me) => self.host.borrow_mut().me = me,
+            Job::SetHosts { id, hosts } => {
+                if let Some(inst) = self.index(&id).and_then(|i| self.plugins[i].inst.as_mut()) {
+                    inst.env_mut().user_hosts = hosts;
+                }
+            }
+            Job::Restore(ids) => self.restore(&ids),
+            Job::ForgetDecorations(id) => {
+                let _ = self.kv.borrow_mut().clear_decorations(&id);
             }
             Job::Command { id, input, grant } => {
                 if let (Some(i), Ok(p)) = (self.index(&id), abi::encode(&input)) {
@@ -335,8 +398,44 @@ impl Worker {
         }
     }
 
+    /// Re-applies the persisted decorations of `ids` (plugins with the
+    /// `decorations` permission that stored some).
+    fn restore(&mut self, ids: &[u64]) {
+        let ids = &ids[..ids.len().min(MAX_RESTORE)];
+        let mut outs = Vec::new();
+        for p in &self.plugins {
+            if p.inst.is_none() || !p.manifest.has(Permission::Decorations) {
+                continue;
+            }
+            let id = p.manifest.id.as_str();
+            let mut kv = self.kv.borrow_mut();
+            if !kv.has_decorations(id).unwrap_or(false) {
+                continue;
+            }
+            for (message, data) in kv.load_decorations(id, ids).unwrap_or_default() {
+                let Ok(decorations) = abi::decode::<Vec<Decoration>>(&data) else {
+                    let _ = kv.delete_decorations(id, message);
+                    continue;
+                };
+                if decorations.len() > hostcalls::MAX_DECORATIONS {
+                    continue;
+                }
+                outs.push(Out::Decorate {
+                    id: id.to_owned(),
+                    message,
+                    decorations,
+                });
+            }
+        }
+        for o in outs {
+            self.emit(o);
+        }
+    }
+
     /// Chains every transforming plugin over `input`. `None`: unchanged.
-    fn transform(&mut self, mut input: TransformInput) -> Option<String> {
+    /// Also returns the notices the plugins asked to show.
+    fn transform(&mut self, mut input: TransformInput) -> (Option<String>, Vec<(String, String)>) {
+        let mut notices = Vec::new();
         let started = Instant::now();
         let original = input.text.clone();
         for i in 0..self.plugins.len() {
@@ -359,14 +458,20 @@ impl Worker {
             ) else {
                 continue;
             };
-            if let Ok(TransformOutput { text: Some(t) }) = abi::decode::<TransformOutput>(&out)
+            let Ok(TransformOutput { text, notice }) = abi::decode::<TransformOutput>(&out) else {
+                continue;
+            };
+            if let Some(t) = text
                 && !t.trim().is_empty()
                 && t.chars().count() <= 2000
             {
                 input.text = t;
             }
+            if let Some(n) = notice.as_deref().and_then(hostcalls::notice_in) {
+                notices.push((self.plugins[i].manifest.id.clone(), n));
+            }
         }
-        (input.text != original).then_some(input.text)
+        ((input.text != original).then_some(input.text), notices)
     }
 
     /// Runs one hook of plugin `i`, isolating every failure. `None`: it
@@ -439,6 +544,7 @@ impl Worker {
             runtime::limits(),
             self.now_ms,
         );
+        env.host = self.host.clone();
         if let Some(old) = old {
             env.carry_over(old);
         }
@@ -451,6 +557,11 @@ impl Worker {
             plugin_id: p.manifest.id.clone(),
             settings: inst.env().settings.clone(),
             locale: crate::i18n::lang().code().to_owned(),
+            self_user_id: p
+                .manifest
+                .has(Permission::ReadMessages)
+                .then(|| self.host.borrow().me.as_ref().map(|u| u.id))
+                .flatten(),
         };
         let payload = abi::encode(&info).map_err(|e| e.to_string())?;
         catch_unwind(AssertUnwindSafe(|| {
@@ -479,7 +590,20 @@ impl Worker {
             let engine = self.engine.get_or_insert_with(runtime::engine).clone();
             let module = runtime::compile(&engine, &wasm)?;
             let manifest = Arc::new(spec.manifest);
-            let settings = manifest.effective_settings(&spec.settings);
+            let mut settings = manifest.effective_settings(&spec.settings);
+            if let Some(store) = &spec.secrets {
+                for key in manifest.secret_keys() {
+                    let k = crate::auth::secrets::plugin_secret_key(&manifest.id, key);
+                    if let Ok(Some(v)) = store.get(&k)
+                        && let Some(spec) = manifest.setting(key)
+                    {
+                        let v = SettingValue::Str(v.expose().to_owned());
+                        if spec.check(&v).is_ok() {
+                            settings.insert(key.to_owned(), v);
+                        }
+                    }
+                }
+            }
             self.plugins.push(Plugin {
                 manifest: manifest.clone(),
                 module,
@@ -487,13 +611,14 @@ impl Worker {
                 faults: 0,
             });
             let i = self.plugins.len() - 1;
-            let env = Env::new(
+            let mut env = Env::new(
                 manifest,
                 settings,
                 self.kv.clone(),
                 runtime::limits(),
                 self.now_ms,
             );
+            env.user_hosts = spec.user_hosts;
             let r = self.instantiate(i, Some(env));
             if r.is_err() {
                 self.plugins.pop();

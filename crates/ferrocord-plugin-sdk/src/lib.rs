@@ -36,7 +36,8 @@ pub mod host;
 pub mod prelude {
     pub use crate::abi::{
         ActionInput, CommandInput, Decoration, DecorationKind, Event, HttpRequest, HttpResponse,
-        LoadInfo, MessageInfo, SettingValue, TransformInput,
+        LoadInfo, MessageInfo, SelfUser, SettingValue, TransformInput, TransformOutput, UserInfo,
+        UsersResult,
     };
     pub use crate::guest::Plugin;
     pub use crate::host::{self, HostError};

@@ -24,6 +24,12 @@ pub struct Record {
     pub settings: BTreeMap<String, SettingValue>,
     /// Why the host turned it off (faults), shown on the Plugins page.
     pub disabled_reason: Option<String>,
+    /// Hosts the user added (plugins with `user_network_hosts` only). Kept
+    /// while the plugin is off, like its settings.
+    pub user_hosts: Vec<String>,
+    /// Keys of the `secret` settings that have a value in the keyring
+    /// (never the values themselves).
+    pub secrets_set: Vec<String>,
 }
 
 impl Record {
@@ -34,6 +40,21 @@ impl Record {
             && m.network_hosts
                 .iter()
                 .all(|h| self.granted_hosts.contains(h))
+    }
+
+    /// The hosts the user added that apply to `m` (none unless it declares
+    /// `user_network_hosts`; re-validated, so a hand-edited state file
+    /// cannot add a private host).
+    pub fn extra_hosts(&self, m: &Manifest) -> Vec<String> {
+        if !m.user_network_hosts || !m.has(Permission::Network) {
+            return Vec::new();
+        }
+        self.user_hosts
+            .iter()
+            .filter(|h| super::manifest::valid_user_host(h))
+            .take(super::manifest::MAX_USER_HOSTS)
+            .cloned()
+            .collect()
     }
 }
 
@@ -136,6 +157,23 @@ mod tests {
         assert!(s.plugins["p"].granted.is_empty());
         // Settings survive disabling.
         assert_eq!(s.plugins["p"].settings["k"], SettingValue::Int(2));
+    }
+
+    #[test]
+    fn user_hosts_apply_only_when_declared_and_valid() {
+        let net = Manifest::parse(
+            "id = \"p\"\nname = \"P\"\nversion = \"1\"\napi_version = 1\npermissions = [\"network\"]\nuser_network_hosts = true\n",
+        )
+        .unwrap();
+        let r = Record {
+            user_hosts: vec!["api.example.com".into(), "nas.local".into()],
+            ..Default::default()
+        };
+        assert_eq!(r.extra_hosts(&net), ["api.example.com"]);
+        assert!(r.extra_hosts(&manifest("\"storage\"")).is_empty());
+        // Old state files without the new fields still load.
+        let old: Record = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert!(old.user_hosts.is_empty() && old.secrets_set.is_empty());
     }
 
     #[test]

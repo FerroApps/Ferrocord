@@ -17,7 +17,7 @@ use crate::net::model::*;
 use crate::plugins::catalog::{self, Index};
 use crate::plugins::hostcalls::{self, Grant, Out};
 use crate::plugins::install::{self, Installed};
-use crate::plugins::manifest::Manifest;
+use crate::plugins::manifest::{self, Manifest};
 use crate::plugins::package::{self, Scan};
 use crate::plugins::state::State;
 use crate::plugins::worker::{Job, Source};
@@ -52,6 +52,18 @@ pub enum PluginMsg {
     SetBool(String, String, bool),
     SetChoice(String, String, String),
     EditText(String, String, String),
+    /// Typing into a `secret` setting (kept as a draft until saved).
+    EditSecret(String, String, String),
+    /// Store the typed secret in the keyring.
+    SaveSecret(String, String),
+    /// Remove a secret from the keyring.
+    ClearSecret(String, String),
+    /// A keyring write finished: (plugin, key, ok).
+    SecretSaved(String, String, bool),
+    /// Typing into the "add a host" box of a plugin.
+    EditHost(String, String),
+    AddHost(String),
+    RemoveHost(String, String),
     Reload,
     OpenFolder,
     /// A message context-menu item of a plugin.
@@ -246,8 +258,163 @@ impl App {
     /// Disables `id` (persisted) and unloads it.
     fn disable_plugin(&mut self, id: &str, reason: Option<String>) -> Task<Message> {
         self.plugins.state.disable(id, reason);
+        // Persisted decorations belong to the enabled plugin only.
+        self.plugins.forget_decorations(id);
         self.plugins.unload(id);
         self.persist_plugins()
+    }
+
+    /// Stores a `secret` setting in the keyring (an empty value removes
+    /// it) on a detached thread, records that it is set (never the value)
+    /// and tells the running plugin.
+    fn store_plugin_secret(&mut self, id: &str, key: &str, text: String) -> Task<Message> {
+        let Some(spec) = self
+            .plugins
+            .scan
+            .as_ref()
+            .and_then(|s| s.get(id))
+            .and_then(|f| f.manifest.setting(key))
+            .filter(|s| s.kind.is_secret())
+            .cloned()
+        else {
+            return Task::none();
+        };
+        let value = abi::SettingValue::Str(text);
+        if spec.check(&value).is_err() {
+            self.plugins.page.notice = Some((true, tr("The secret is too long.").into()));
+            return Task::none();
+        }
+        let abi::SettingValue::Str(text) = value else {
+            return Task::none();
+        };
+        let set = !text.is_empty();
+        let r = self.plugins.state.plugins.entry(id.to_owned()).or_default();
+        r.secrets_set.retain(|k| k != key);
+        if set {
+            r.secrets_set.push(key.to_owned());
+        }
+        self.plugins.page.notice = None;
+        self.plugins.send(Job::SettingChanged {
+            id: id.to_owned(),
+            key: key.to_owned(),
+            value: abi::SettingValue::Str(text.clone()),
+        });
+        let Some(store) = self.plugins.secrets.clone() else {
+            return self.persist_plugins();
+        };
+        let (pid, k) = (id.to_owned(), key.to_owned());
+        let write = Task::perform(
+            install::detached("ferrocord-plugin-secret", move || {
+                let secret = crate::auth::secrets::Secret::new(text);
+                crate::auth::secrets::set_plugin_secret(&*store, &pid, &k, Some(&secret)).is_ok()
+            }),
+            {
+                let (id, key) = (id.to_owned(), key.to_owned());
+                move |ok| {
+                    msg(PluginMsg::SecretSaved(
+                        id.clone(),
+                        key.clone(),
+                        ok == Some(true),
+                    ))
+                }
+            },
+        );
+        Task::batch([self.persist_plugins(), write])
+    }
+
+    /// Adds a host the user typed to a plugin with `user_network_hosts`.
+    fn add_user_host(&mut self, id: &str, typed: &str) -> Task<Message> {
+        let Some(m) = self
+            .plugins
+            .scan
+            .as_ref()
+            .and_then(|s| s.get(id))
+            .map(|f| f.manifest.clone())
+            .filter(|m| m.user_network_hosts)
+        else {
+            return Task::none();
+        };
+        let Some(host) = manifest::parse_user_host(typed) else {
+            self.plugins.page.notice = Some((
+                true,
+                tr("Enter a public domain name such as api.example.com (no IP addresses, local names or Discord hosts).").into(),
+            ));
+            return Task::none();
+        };
+        let r = self.plugins.state.plugins.entry(id.to_owned()).or_default();
+        if !r.user_hosts.contains(&host) && !m.network_hosts.contains(&host) {
+            if r.user_hosts.len() >= manifest::MAX_USER_HOSTS {
+                self.plugins.page.notice = Some((
+                    true,
+                    trf(
+                        tr("At most {count} hosts can be added to a plugin."),
+                        &[("count", &manifest::MAX_USER_HOSTS)],
+                    ),
+                ));
+                return Task::none();
+            }
+            r.user_hosts.push(host);
+        }
+        self.plugins.page.notice = None;
+        self.plugins.page.host_drafts.remove(id);
+        self.push_user_hosts(id);
+        self.persist_plugins()
+    }
+
+    /// Hands a running plugin its current user hosts.
+    fn push_user_hosts(&mut self, id: &str) {
+        let Some(m) = self.plugins.manifest(id).cloned() else {
+            return;
+        };
+        let hosts = self
+            .plugins
+            .state
+            .plugins
+            .get(id)
+            .map(|r| r.extra_hosts(&m))
+            .unwrap_or_default();
+        self.plugins.set_user_hosts(id, hosts);
+    }
+
+    /// Names of users from what the app already holds (no request is
+    /// made): the server nickname in `guild_id`, else the global name,
+    /// else the username. Unknown ids are left out.
+    pub(super) fn plugin_users(&self, req: &abi::UserLookupReq) -> Vec<abi::UserInfo> {
+        let guild = req.guild_id.map(Snowflake);
+        let open = self.open_channel().and_then(|c| self.chat.messages.get(&c));
+        req.user_ids
+            .iter()
+            .take(hostcalls::MAX_LOOKUP_USERS)
+            .filter_map(|&id| {
+                let uid = Snowflake(id);
+                let user = self
+                    .chat
+                    .me
+                    .as_ref()
+                    .filter(|u| u.id == uid)
+                    .or_else(|| self.chat.users.get(&uid))
+                    .or_else(|| {
+                        open.and_then(|w| {
+                            w.messages
+                                .iter()
+                                .rev()
+                                .find(|m| m.author.id == uid)
+                                .map(|m| &m.author)
+                        })
+                    })?;
+                let nick = self.chat.nick(guild, uid).map(str::to_owned);
+                Some(abi::UserInfo {
+                    id,
+                    name: nick
+                        .clone()
+                        .unwrap_or_else(|| user.display_name().to_owned()),
+                    username: user.username.clone(),
+                    global_name: user.global_name.clone().filter(|g| !g.is_empty()),
+                    nick,
+                    bot: user.bot,
+                })
+            })
+            .collect()
     }
 
     pub(super) fn on_plugin(&mut self, m: PluginMsg) -> Task<Message> {
@@ -308,6 +475,64 @@ impl App {
             PluginMsg::SetChoice(id, key, v) => {
                 self.set_plugin_setting(&id, &key, abi::SettingValue::Str(v))
             }
+            PluginMsg::EditSecret(id, key, text) => {
+                self.plugins.page.drafts.insert((id, key), text);
+                Task::none()
+            }
+            PluginMsg::SaveSecret(id, key) => {
+                let text = self
+                    .plugins
+                    .page
+                    .drafts
+                    .remove(&(id.clone(), key.clone()))
+                    .unwrap_or_default();
+                if text.is_empty() {
+                    return Task::none();
+                }
+                self.store_plugin_secret(&id, &key, text)
+            }
+            PluginMsg::ClearSecret(id, key) => {
+                self.plugins.page.drafts.remove(&(id.clone(), key.clone()));
+                self.store_plugin_secret(&id, &key, String::new())
+            }
+            PluginMsg::SecretSaved(id, key, ok) => {
+                if !ok {
+                    // The keyring refused: do not claim it is saved.
+                    if let Some(r) = self.plugins.state.plugins.get_mut(&id) {
+                        r.secrets_set.retain(|k| *k != key);
+                    }
+                    self.plugins.page.notice = Some((
+                        true,
+                        tr("The secret could not be saved in the system keyring.").into(),
+                    ));
+                    return self.persist_plugins();
+                }
+                Task::none()
+            }
+            PluginMsg::EditHost(id, text) => {
+                self.plugins
+                    .page
+                    .host_drafts
+                    .insert(id, text.chars().take(300).collect());
+                Task::none()
+            }
+            PluginMsg::AddHost(id) => {
+                let typed = self
+                    .plugins
+                    .page
+                    .host_drafts
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default();
+                self.add_user_host(&id, &typed)
+            }
+            PluginMsg::RemoveHost(id, host) => {
+                if let Some(r) = self.plugins.state.plugins.get_mut(&id) {
+                    r.user_hosts.retain(|h| *h != host);
+                }
+                self.push_user_hosts(&id);
+                self.persist_plugins()
+            }
             PluginMsg::EditText(id, key, text) => {
                 let spec = self
                     .plugins
@@ -321,7 +546,10 @@ impl App {
                     .drafts
                     .insert((id.clone(), key.clone()), text.clone());
                 let value = match spec.map(|s| s.kind) {
-                    Some(plugins::manifest::SettingKind::Int { .. }) => match text.trim().parse() {
+                    // Secrets are saved explicitly (`SaveSecret`), never
+                    // on every keystroke.
+                    Some(manifest::SettingKind::Secret { .. }) => return Task::none(),
+                    Some(manifest::SettingKind::Int { .. }) => match text.trim().parse() {
                         Ok(i) => abi::SettingValue::Int(i),
                         Err(_) => return Task::none(),
                     },
@@ -692,7 +920,15 @@ impl App {
             return Task::none();
         }
         self.plugins.unload(&id);
+        self.plugins.forget_decorations(&id);
         self.plugins.state.plugins.remove(&id);
+        let secret_keys: Vec<String> = found.manifest.secret_keys().map(str::to_owned).collect();
+        if let (Some(store), false) = (self.plugins.secrets.clone(), secret_keys.is_empty()) {
+            let pid = id.clone();
+            drop(install::detached("ferrocord-plugin-secret", move || {
+                crate::auth::secrets::delete_plugin_secrets(&*store, &pid, &secret_keys);
+            }));
+        }
         self.plugins.page.busy = Some(id.clone());
         let kv = self.plugins.kv_path().map(std::path::Path::to_path_buf);
         let persist = self.persist_plugins();
@@ -728,6 +964,10 @@ impl App {
                 .map(|r| r.settings.clone())
                 .unwrap_or_default();
             for (key, v) in f.manifest.effective_settings(&stored) {
+                if f.manifest.setting(&key).is_some_and(|s| s.kind.is_secret()) {
+                    // Secret boxes start empty: never filled from the keyring.
+                    continue;
+                }
                 let text = match v {
                     abi::SettingValue::Int(i) => i.to_string(),
                     abi::SettingValue::Str(s) => s,
@@ -782,6 +1022,7 @@ impl App {
                     &id,
                     Some(tr("The new version asks for more permissions: enable it again to review them.").into()),
                 );
+                self.plugins.forget_decorations(&id);
                 self.plugins.unload(&id);
                 changed = true;
                 continue;
@@ -807,7 +1048,7 @@ impl App {
         else {
             return Task::none();
         };
-        if spec.check(&v).is_err() {
+        if spec.check(&v).is_err() || spec.kind.is_secret() {
             return Task::none();
         }
         self.plugins
@@ -858,6 +1099,7 @@ impl App {
                 }
                 let name = self.plugin_name(&id);
                 self.plugins.faulted_out(&id);
+                self.plugins.forget_decorations(&id);
                 self.toast = Some(format!(
                     "Plugin \u{201c}{name}\u{201d} was turned off: it {reason} repeatedly."
                 ));
@@ -873,10 +1115,16 @@ impl App {
                 }
                 Task::none()
             }
-            Out::Transformed { ticket, text } => match self.plugins.pending_transform.take() {
+            Out::Transformed {
+                ticket,
+                text,
+                notices,
+            } => match self.plugins.pending_transform.take() {
                 Some(p) if p.ticket == ticket => {
                     let content = text.unwrap_or(p.content);
-                    self.send_plugin_text(Snowflake(p.channel), content, true)
+                    let task = self.send_plugin_text(Snowflake(p.channel), content, true);
+                    self.show_transform_notice(notices);
+                    task
                 }
                 other => {
                     self.plugins.pending_transform = other;
@@ -941,6 +1189,50 @@ impl App {
                 req,
                 grant,
             } => self.plugin_http(id, request, req, grant),
+            Out::SettingSaved { id, key, value }
+                if self
+                    .plugins
+                    .manifest(&id)
+                    .and_then(|m| m.setting(&key))
+                    .is_some_and(|s| s.kind.is_secret()) =>
+            {
+                // A plugin storing a secret (a token it obtained): keyring.
+                let text = match value {
+                    abi::SettingValue::Str(t) => t,
+                    _ => return Task::none(),
+                };
+                self.store_plugin_secret(&id, &key, text)
+            }
+            Out::LookupUsers {
+                id,
+                request,
+                req,
+                grant,
+            } => {
+                let allowed = self
+                    .plugins
+                    .manifest(&id)
+                    .is_some_and(|m| m.has(manifest::Permission::ReadMessages));
+                if allowed {
+                    let users = self.plugin_users(&req);
+                    self.plugins.send(Job::Users {
+                        id,
+                        result: abi::UsersResult {
+                            request_id: request,
+                            guild_id: req.guild_id,
+                            users,
+                        },
+                        grant,
+                    });
+                }
+                Task::none()
+            }
+            Out::ClearDecorations { id } => {
+                if self.plugins.manifest(&id).is_some() {
+                    self.plugins.decorations.remove_plugin(&id);
+                }
+                Task::none()
+            }
             Out::SettingSaved { id, key, value } => {
                 self.plugins
                     .state
@@ -951,6 +1243,18 @@ impl App {
                     .insert(key, value);
                 self.persist_plugins()
             }
+        }
+    }
+
+    /// Shows the first transform notice whose plugin is not rate-limited.
+    fn show_transform_notice(&mut self, notices: Vec<(String, String)>) {
+        let now = super::now_ms();
+        for (id, text) in notices {
+            if self.plugins.manifest(&id).is_none() || !self.plugins.take_notice_slot(&id, now) {
+                continue;
+            }
+            self.toast = Some(format!("{}: {text}", self.plugin_name(&id)));
+            return;
         }
     }
 
@@ -994,7 +1298,14 @@ impl App {
             return Task::none();
         };
         // Checked again here: the network leaves from this side.
-        if hostcalls::check_http(&m, &mut req).is_err() {
+        let extra = self
+            .plugins
+            .state
+            .plugins
+            .get(&id)
+            .map(|r| r.extra_hosts(&m))
+            .unwrap_or_default();
+        if hostcalls::check_http(&m, &extra, &mut req).is_err() {
             return Task::done(fail("host not allowed"));
         }
         if self.cfg.mock {
@@ -1048,6 +1359,7 @@ impl App {
                     include_str!("../../examples/plugins/text-replacer/plugin.toml"),
                     include_str!("../../examples/plugins/word-highlighter/plugin.toml"),
                     include_str!("../../examples/plugins/quote-message/plugin.toml"),
+                    MOCK_TRANSLATE,
                 ];
                 let mut scan = Scan::default();
                 for t in manifests {
@@ -1061,13 +1373,22 @@ impl App {
                 if let Some(f) = scan.get("word-highlighter") {
                     self.plugins.state.enable(&f.manifest);
                 }
+                // A secret that is set and a host the user added.
+                let r = self
+                    .plugins
+                    .state
+                    .plugins
+                    .entry("translate".into())
+                    .or_default();
+                r.secrets_set = vec!["api_key".into()];
+                r.user_hosts = vec!["translate.example.org".into()];
                 self.plugins.scan = Some(scan);
                 self.plugins.dir = Some("~/.config/ferrocord/plugins".into());
                 self.fill_plugin_drafts();
                 self.settings_open = true;
                 self.settings.category = Some(super::settings::Category::Plugins);
                 if screen == Some(S::PluginPrompt) {
-                    self.plugins.page.prompt = Some("text-replacer".into());
+                    self.plugins.page.prompt = Some("translate".into());
                 }
                 if screen == Some(S::PluginsStore) {
                     self.plugins.page.tab = Tab::Browse;
@@ -1180,8 +1501,36 @@ impl App {
         ))
     }
 
-    /// Gateway events observers may see.
-    pub(super) fn plugin_observe(&self, ev: &Event) {
+    /// What a `message_update` event carries from the app's copy of the
+    /// message: read before the update is applied (the old text is gone
+    /// afterwards). `None` unless a plugin listens.
+    pub(super) fn plugin_update_before(&self, ev: &Event) -> Option<UpdateBefore> {
+        let Event::MessageUpdate(p) = ev else {
+            return None;
+        };
+        if !self.plugins.is_running() || !self.plugins.wants("message_update") {
+            return None;
+        }
+        let m = self.chat.message(p.channel_id, p.id)?;
+        Some(UpdateBefore {
+            old_content: m.content.clone(),
+            author_id: m.author.id.0,
+            author_name: self.chat.author_name(m.guild_id, m).to_owned(),
+            mine: Some(m.author.id) == self.chat.me_id(),
+        })
+    }
+
+    /// Gateway events observers may see. `before`: from
+    /// [`Self::plugin_update_before`].
+    pub(super) fn plugin_observe(&mut self, ev: &Event, before: Option<UpdateBefore>) {
+        if matches!(ev, Event::Ready(_)) {
+            // Kept even with no plugin running, for plugins started later.
+            let me = self.chat.me.as_ref().map(|u| abi::SelfUser {
+                id: u.id.0,
+                name: u.display_name().to_owned(),
+            });
+            self.plugins.set_self(me);
+        }
         if !self.plugins.is_running() {
             return;
         }
@@ -1191,11 +1540,25 @@ impl App {
                     message: message_info(m, self.chat.me_id()),
                 }
             }
-            Event::MessageUpdate(p) => abi::Event::MessageUpdate {
-                id: p.id.0,
-                channel_id: p.channel_id.0,
-                content: p.content.clone(),
-            },
+            Event::MessageUpdate(p) => {
+                let before = before.unwrap_or_default();
+                let known = before.author_id != 0;
+                abi::Event::MessageUpdate {
+                    id: p.id.0,
+                    channel_id: p.channel_id.0,
+                    content: p.content.clone(),
+                    old_content: known.then_some(before.old_content),
+                    author_id: known.then_some(before.author_id),
+                    author_name: known.then_some(before.author_name),
+                    guild_id: self
+                        .chat
+                        .channels
+                        .get(&p.channel_id)
+                        .and_then(|c| c.guild_id)
+                        .map(|g| g.0),
+                    mine: before.mine,
+                }
+            }
             Event::MessageDelete { channel_id, id } => abi::Event::MessageDelete {
                 id: id.0,
                 channel_id: channel_id.0,
@@ -1213,7 +1576,7 @@ impl App {
 
     /// The open channel changed (or a plugin just started): tell observers
     /// and hand them the messages already on screen.
-    pub(super) fn plugin_channel_switch(&self) {
+    pub(super) fn plugin_channel_switch(&mut self) {
         if !self.plugins.is_running() {
             return;
         }
@@ -1231,14 +1594,29 @@ impl App {
         }
     }
 
-    /// The newest loaded messages of `c` (after a history page arrived).
-    pub(super) fn plugin_history(&self, c: ChannelId) {
-        if !self.plugins.is_running() || !self.plugins.wants("history") {
+    /// The newest loaded messages of `c` (after a history page arrived):
+    /// re-applies persisted decorations and tells `history` observers.
+    pub(super) fn plugin_history(&mut self, c: ChannelId) {
+        if !self.plugins.is_running() {
             return;
         }
         let Some(w) = self.chat.messages.get(&c) else {
             return;
         };
+        if self.plugins.decorates() {
+            let ids: Vec<u64> = w
+                .messages
+                .iter()
+                .rev()
+                .filter(|m| !m.pending)
+                .take(crate::plugins::worker::MAX_RESTORE)
+                .map(|m| m.id.0)
+                .collect();
+            self.plugins.restore(ids);
+        }
+        if !self.plugins.wants("history") {
+            return;
+        }
         let me = self.chat.me_id();
         let skip = w.messages.len().saturating_sub(HISTORY_EVENT_MAX);
         let messages: Vec<_> = w
@@ -1255,6 +1633,40 @@ impl App {
             });
         }
     }
+}
+
+/// A plugin with a secret setting and user-added hosts, for the Plugins
+/// screenshots only (no module is loaded).
+const MOCK_TRANSLATE: &str = r#"
+id = "translate"
+name = "Translate"
+version = "0.2.0"
+author = "Ferrocord community"
+description = "Translates messages with a LibreTranslate-compatible server."
+api_version = 1
+permissions = ["network", "decorations", "composer"]
+network_hosts = ["libretranslate.com"]
+user_network_hosts = true
+
+[[settings]]
+key = "api_key"
+type = "secret"
+label = "API key"
+description = "Kept in the system keyring."
+
+[[actions]]
+id = "translate"
+label = "Translate"
+when = ["has_content"]
+"#;
+
+/// The app's copy of an edited message, before the edit.
+#[derive(Default)]
+pub(super) struct UpdateBefore {
+    old_content: String,
+    author_id: u64,
+    author_name: String,
+    mine: bool,
 }
 
 /// Fetches the catalog: the cache (read on a detached thread) revalidated

@@ -308,11 +308,13 @@ fn bench_message_hook() {
     .unwrap();
     let (tx, mut rx) = mpsc::channel(100_000);
     let mut w = Worker::new(None, tx, mock::now_ms);
-    w.job(ferrocord::plugins::worker::Job::Load(Box::new(LoadSpec {
-        manifest: m,
-        source: Source::Path(dir.path().join("word-highlighter")),
-        settings: Default::default(),
-    })));
+    w.job(ferrocord::plugins::worker::Job::Load(Box::new(
+        LoadSpec::new(
+            m,
+            Source::Path(dir.path().join("word-highlighter")),
+            Default::default(),
+        ),
+    )));
     let ev = abi::Event::MessageCreate {
         message: abi::MessageInfo {
             id: 1,

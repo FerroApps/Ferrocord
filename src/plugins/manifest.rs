@@ -14,6 +14,8 @@ const MAX_SETTINGS: usize = 32;
 const MAX_COMMANDS: usize = 16;
 const MAX_ACTIONS: usize = 4;
 const MAX_HOSTS: usize = 16;
+/// Hosts the user may add to a plugin with `user_network_hosts`.
+pub const MAX_USER_HOSTS: usize = 8;
 const MAX_CHOICES: usize = 16;
 /// Upper bound of a string setting.
 const MAX_STRING_SETTING: usize = 4000;
@@ -67,9 +69,27 @@ impl Permission {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingKind {
     Bool,
-    Int { min: i64, max: i64 },
-    Str { max_len: usize },
-    Choice { choices: Vec<String> },
+    Int {
+        min: i64,
+        max: i64,
+    },
+    Str {
+        max_len: usize,
+    },
+    Choice {
+        choices: Vec<String>,
+    },
+    /// A string kept in the system keyring (API keys), masked in the UI,
+    /// never written to `state.json` or logged.
+    Secret {
+        max_len: usize,
+    },
+}
+
+impl SettingKind {
+    pub fn is_secret(&self) -> bool {
+        matches!(self, Self::Secret { .. })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -92,14 +112,14 @@ impl SettingSpec {
             (SettingKind::Int { min, max }, SettingValue::Int(_)) => {
                 Err(format!("must be between {min} and {max}"))
             }
-            (SettingKind::Str { max_len }, SettingValue::Str(s))
-                if s.chars().count() <= *max_len =>
-            {
-                Ok(())
-            }
-            (SettingKind::Str { max_len }, SettingValue::Str(_)) => {
-                Err(format!("at most {max_len} characters"))
-            }
+            (
+                SettingKind::Str { max_len } | SettingKind::Secret { max_len },
+                SettingValue::Str(s),
+            ) if s.chars().count() <= *max_len => Ok(()),
+            (
+                SettingKind::Str { max_len } | SettingKind::Secret { max_len },
+                SettingValue::Str(_),
+            ) => Err(format!("at most {max_len} characters")),
             (SettingKind::Choice { choices }, SettingValue::Str(s)) if choices.contains(s) => {
                 Ok(())
             }
@@ -114,10 +134,87 @@ pub struct CommandSpec {
     pub description: String,
 }
 
+/// A condition on the message for a context-menu action to be shown
+/// (`when = [...]` in `[[actions]]`; all must hold).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    /// Sent by the logged-in user.
+    Mine,
+    /// Sent by someone else.
+    Others,
+    /// The text holds an `http(s)://` link.
+    HasLinks,
+    HasAttachments,
+    HasEmbeds,
+    /// The text is not empty.
+    HasContent,
+    /// In a server channel.
+    InGuild,
+    /// In a DM or group DM.
+    InDm,
+}
+
+impl When {
+    pub const NAMES: [(&'static str, When); 8] = [
+        ("mine", When::Mine),
+        ("others", When::Others),
+        ("has_links", When::HasLinks),
+        ("has_attachments", When::HasAttachments),
+        ("has_embeds", When::HasEmbeds),
+        ("has_content", When::HasContent),
+        ("in_guild", When::InGuild),
+        ("in_dm", When::InDm),
+    ];
+
+    fn parse(s: &str) -> Option<Self> {
+        Self::NAMES.iter().find(|(n, _)| *n == s).map(|(_, w)| *w)
+    }
+}
+
+/// What [`When`] conditions are checked against.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MessageFacts {
+    pub mine: bool,
+    pub has_links: bool,
+    pub has_attachments: bool,
+    pub has_embeds: bool,
+    pub has_content: bool,
+    pub in_guild: bool,
+}
+
+impl MessageFacts {
+    pub fn holds(&self, w: When) -> bool {
+        match w {
+            When::Mine => self.mine,
+            When::Others => !self.mine,
+            When::HasLinks => self.has_links,
+            When::HasAttachments => self.has_attachments,
+            When::HasEmbeds => self.has_embeds,
+            When::HasContent => self.has_content,
+            When::InGuild => self.in_guild,
+            When::InDm => !self.in_guild,
+        }
+    }
+}
+
+/// Whether `text` holds an `http://` or `https://` link.
+pub fn has_link(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("https://") || lower.contains("http://")
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActionSpec {
     pub id: String,
     pub label: String,
+    /// Shown only on messages where every condition holds (empty: always).
+    pub when: Vec<When>,
+}
+
+impl ActionSpec {
+    pub fn applies(&self, facts: &MessageFacts) -> bool {
+        self.when.iter().all(|w| facts.holds(*w))
+    }
 }
 
 /// A validated manifest.
@@ -133,6 +230,8 @@ pub struct Manifest {
     pub permissions: Vec<Permission>,
     /// Exact lowercase host names `http_fetch` may reach.
     pub network_hosts: Vec<String>,
+    /// The user may add more hosts on the Plugins page (`network` only).
+    pub user_network_hosts: bool,
     pub events: Vec<String>,
     pub settings: Vec<SettingSpec>,
     pub commands: Vec<CommandSpec>,
@@ -158,6 +257,8 @@ struct Raw {
     #[serde(default)]
     network_hosts: Vec<String>,
     #[serde(default)]
+    user_network_hosts: bool,
+    #[serde(default)]
     events: Vec<String>,
     #[serde(default)]
     settings: Vec<RawSetting>,
@@ -171,7 +272,7 @@ struct Raw {
 /// manifest written for a newer Ferrocord still loads here; inside
 /// `[[settings]]`, `[[commands]]` and `[[actions]]` unknown keys stay
 /// errors.
-const TOP_LEVEL_KEYS: [&str; 13] = [
+const TOP_LEVEL_KEYS: [&str; 14] = [
     "id",
     "name",
     "version",
@@ -180,6 +281,7 @@ const TOP_LEVEL_KEYS: [&str; 13] = [
     "api_version",
     "permissions",
     "network_hosts",
+    "user_network_hosts",
     "events",
     "settings",
     "commands",
@@ -197,7 +299,8 @@ struct RawSetting {
     label: String,
     #[serde(default)]
     description: String,
-    default: toml::Value,
+    /// Required, except for secrets (always empty by default).
+    default: Option<toml::Value>,
     min: Option<i64>,
     max: Option<i64>,
     max_len: Option<usize>,
@@ -218,6 +321,8 @@ struct RawCommand {
 struct RawAction {
     id: String,
     label: String,
+    #[serde(default)]
+    when: Vec<String>,
 }
 
 /// `[a-z0-9]` then `[a-z0-9._-]`, 1..=max bytes.
@@ -258,6 +363,54 @@ pub fn valid_host(h: &str) -> bool {
             .rsplit('.')
             .next()
             .is_some_and(|tld| tld.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Name suffixes that never reach the public internet (RFC 6761 / 6762 and
+/// common private zones): refused for hosts the user adds.
+const PRIVATE_SUFFIXES: [&str; 9] = [
+    "localhost",
+    "local",
+    "internal",
+    "intranet",
+    "lan",
+    "home",
+    "corp",
+    "arpa",
+    "onion",
+];
+
+/// Discord's own hosts: plugins never talk to Discord (they get no token
+/// anyway), so the user cannot add them either.
+const DISCORD_HOSTS: [&str; 6] = [
+    "discord.com",
+    "discordapp.com",
+    "discord.gg",
+    "discordapp.net",
+    "discord.media",
+    "discord.gift",
+];
+
+/// A host the user may add to a plugin: what [`valid_host`] accepts for
+/// manifests, minus private / special-use names and Discord's hosts.
+pub fn valid_user_host(h: &str) -> bool {
+    let tld = h.rsplit('.').next().unwrap_or_default();
+    let under = |d: &str| h == d || h.ends_with(&format!(".{d}"));
+    valid_host(h)
+        && !PRIVATE_SUFFIXES.contains(&tld)
+        && !h.ends_with(".home.arpa")
+        && !DISCORD_HOSTS.iter().any(|d| under(d))
+}
+
+/// Normalises what the user typed into a host (`https://Api.Example.com/`
+/// → `api.example.com`); `None` if it is not an acceptable host.
+pub fn parse_user_host(input: &str) -> Option<String> {
+    let s = input.trim();
+    let s = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .unwrap_or(s);
+    let s = s.split('/').next().unwrap_or_default().to_ascii_lowercase();
+    valid_user_host(&s).then_some(s)
 }
 
 /// A plugin id: 1-64 characters of `a-z 0-9 . _ -`, starting with a
@@ -385,7 +538,10 @@ impl Manifest {
                 hosts.push(h.clone());
             }
         }
-        if has(Permission::Network) != !hosts.is_empty() {
+        if raw.user_network_hosts && !has(Permission::Network) {
+            return Err("`user_network_hosts` needs the `network` permission".into());
+        }
+        if has(Permission::Network) != (!hosts.is_empty() || raw.user_network_hosts) {
             return Err("the `network` permission and `network_hosts` go together".into());
         }
 
@@ -429,6 +585,9 @@ impl Manifest {
                 "string" => SettingKind::Str {
                     max_len: s.max_len.unwrap_or(200).min(MAX_STRING_SETTING),
                 },
+                "secret" => SettingKind::Secret {
+                    max_len: s.max_len.unwrap_or(200).min(MAX_STRING_SETTING),
+                },
                 "choice" => {
                     if s.choices.is_empty() || s.choices.len() > MAX_CHOICES {
                         return Err(format!("setting {:?}: 1-{MAX_CHOICES} choices", s.key));
@@ -441,9 +600,17 @@ impl Manifest {
                 other => return Err(format!("setting {:?}: unknown type {other:?}", s.key)),
             };
             let default = match s.default {
-                toml::Value::Boolean(b) => SettingValue::Bool(b),
-                toml::Value::Integer(i) => SettingValue::Int(i),
-                toml::Value::String(st) => SettingValue::Str(st),
+                _ if kind.is_secret() => {
+                    // A secret has no default value in the manifest.
+                    if s.default.is_some_and(|d| d.as_str() != Some("")) {
+                        return Err(format!("setting {:?}: a secret has no default", s.key));
+                    }
+                    SettingValue::Str(String::new())
+                }
+                Some(toml::Value::Boolean(b)) => SettingValue::Bool(b),
+                Some(toml::Value::Integer(i)) => SettingValue::Int(i),
+                Some(toml::Value::String(st)) => SettingValue::Str(st),
+                None => return Err(format!("setting {:?}: missing default", s.key)),
                 _ => return Err(format!("setting {:?}: unsupported default", s.key)),
             };
             let spec = SettingSpec {
@@ -483,7 +650,20 @@ impl Manifest {
             if label.is_empty() {
                 return Err("an action has an empty label".into());
             }
-            actions.push(ActionSpec { id: a.id, label });
+            let mut when = Vec::new();
+            for w in &a.when {
+                let c = When::parse(w).ok_or_else(|| {
+                    format!("action {:?}: unknown condition {w:?} in `when`", a.id)
+                })?;
+                if !when.contains(&c) {
+                    when.push(c);
+                }
+            }
+            actions.push(ActionSpec {
+                id: a.id,
+                label,
+                when,
+            });
         }
 
         Ok(Self {
@@ -495,6 +675,7 @@ impl Manifest {
             api_version: raw.api_version,
             permissions,
             network_hosts: hosts,
+            user_network_hosts: raw.user_network_hosts,
             events,
             settings,
             commands,
@@ -511,7 +692,17 @@ impl Manifest {
         self.settings.iter().find(|s| s.key == key)
     }
 
+    /// Keys of the `secret` settings.
+    pub fn secret_keys(&self) -> impl Iterator<Item = &str> {
+        self.settings
+            .iter()
+            .filter(|s| s.kind.is_secret())
+            .map(|s| s.key.as_str())
+    }
+
     /// Stored values, with defaults for missing or no-longer-valid ones.
+    /// Secrets always come out empty here: their values live in the
+    /// keyring, never in `state.json` (see `auth::secrets`).
     pub fn effective_settings(
         &self,
         stored: &BTreeMap<String, SettingValue>,
@@ -521,7 +712,7 @@ impl Manifest {
             .map(|s| {
                 let v = stored
                     .get(&s.key)
-                    .filter(|v| s.check(v).is_ok())
+                    .filter(|v| !s.kind.is_secret() && s.check(v).is_ok())
                     .cloned()
                     .unwrap_or_else(|| s.default.clone());
                 (s.key.clone(), v)
@@ -655,6 +846,107 @@ label = "Do X"
         // ABI mismatch is refused with a clear message.
         let e = Manifest::parse(&base.replace("api_version = 1", "api_version = 2")).unwrap_err();
         assert!(e.contains("plugin API 2"), "{e}");
+    }
+
+    #[test]
+    fn secret_settings() {
+        let base = "id = \"s\"\nname = \"S\"\nversion = \"1\"\napi_version = 1\n";
+        let m = Manifest::parse(&format!(
+            "{base}[[settings]]\nkey = \"api_key\"\ntype = \"secret\"\nlabel = \"API key\"\nmax_len = 64\n"
+        ))
+        .unwrap();
+        let s = m.setting("api_key").unwrap();
+        assert_eq!(s.kind, SettingKind::Secret { max_len: 64 });
+        assert_eq!(m.secret_keys().collect::<Vec<_>>(), ["api_key"]);
+        assert!(s.check(&SettingValue::Str("k".repeat(64))).is_ok());
+        assert!(s.check(&SettingValue::Str("k".repeat(65))).is_err());
+        // A value that somehow reached state.json is never used.
+        let mut stored = BTreeMap::new();
+        stored.insert("api_key".into(), SettingValue::Str("leak".into()));
+        assert_eq!(
+            m.effective_settings(&stored)["api_key"],
+            SettingValue::Str(String::new())
+        );
+        // Secrets cannot ship a default value; other settings need one.
+        assert!(
+            Manifest::parse(&format!(
+                "{base}[[settings]]\nkey = \"k\"\ntype = \"secret\"\nlabel = \"K\"\ndefault = \"x\"\n"
+            ))
+            .is_err()
+        );
+        assert!(
+            Manifest::parse(&format!(
+                "{base}[[settings]]\nkey = \"k\"\ntype = \"string\"\nlabel = \"K\"\n"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn user_network_hosts() {
+        let base = "id = \"s\"\nname = \"S\"\nversion = \"1\"\napi_version = 1\n";
+        let m = Manifest::parse(&format!(
+            "{base}permissions = [\"network\"]\nuser_network_hosts = true\n"
+        ))
+        .unwrap();
+        assert!(m.user_network_hosts && m.network_hosts.is_empty());
+        assert!(m.ignored_keys.is_empty());
+        // Needs the permission.
+        assert!(Manifest::parse(&format!("{base}user_network_hosts = true\n")).is_err());
+        for good in ["api.example.com", "translate.example.org", "a-b.co"] {
+            assert!(valid_user_host(good), "{good}");
+        }
+        for bad in [
+            "localhost",
+            "printer.local",
+            "nas.lan",
+            "router.home.arpa",
+            "1.0.0.10.in-addr.arpa",
+            "db.internal",
+            "abc.onion",
+            "10.0.0.1",
+            "127.0.0.1",
+            "discord.com",
+            "cdn.discordapp.com",
+            "*.example.com",
+            "example.com:8443",
+            "Example.com",
+        ] {
+            assert!(!valid_user_host(bad), "{bad}");
+        }
+        assert_eq!(
+            parse_user_host(" https://Api.Example.com/translate "),
+            Some("api.example.com".into())
+        );
+        assert_eq!(parse_user_host("http://192.168.1.2/"), None);
+        assert_eq!(parse_user_host("user@example.com"), None);
+    }
+
+    #[test]
+    fn action_conditions() {
+        let base = "id = \"s\"\nname = \"S\"\nversion = \"1\"\napi_version = 1\n";
+        let m = Manifest::parse(&format!(
+            "{base}[[actions]]\nid = \"a\"\nlabel = \"A\"\nwhen = [\"others\", \"has_links\"]\n\
+             [[actions]]\nid = \"b\"\nlabel = \"B\"\n"
+        ))
+        .unwrap();
+        let (a, b) = (&m.actions[0], &m.actions[1]);
+        assert_eq!(a.when, [When::Others, When::HasLinks]);
+        let mut f = MessageFacts {
+            has_links: has_link("see HTTPS://x.y"),
+            ..Default::default()
+        };
+        assert!(a.applies(&f) && b.applies(&f));
+        f.mine = true;
+        assert!(!a.applies(&f) && b.applies(&f));
+        assert!(!has_link("no link here"));
+        // Unknown conditions are refused, not ignored.
+        assert!(
+            Manifest::parse(&format!(
+                "{base}[[actions]]\nid = \"a\"\nlabel = \"A\"\nwhen = [\"always\"]\n"
+            ))
+            .is_err()
+        );
     }
 
     #[test]

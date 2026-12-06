@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use ferrocord_plugin_sdk::abi::{
-    self, DecorateReq, Decoration, HttpRequest, KeyReq, KvSetReq, LogReq, SetSettingReq,
-    SettingValue, TextReq, err, op,
+    self, DecorateReq, Decoration, HttpRequest, KeyReq, KvSetReq, LogReq, SelfUser, SetSettingReq,
+    SettingValue, TextReq, UserLookupReq, err, op,
 };
 use wasmi::StoreLimits;
 
@@ -32,6 +32,14 @@ pub const MAX_DECORATIONS: usize = 4;
 pub const MAX_DECORATION_TEXT: usize = 100;
 pub const MAX_TOOLTIP: usize = 200;
 pub const MAX_TOAST: usize = 200;
+/// Largest text `composer_insert` / `clipboard_write` take (kept as is,
+/// spaces included).
+pub const MAX_COMPOSER_TEXT: usize = 4000;
+pub const MAX_CLIPBOARD_TEXT: usize = 8000;
+/// Ids in one `lookup_users`.
+pub const MAX_LOOKUP_USERS: usize = 100;
+/// Length of a transform notice.
+pub const MAX_NOTICE: usize = 100;
 const MAX_LOG: usize = 1000;
 pub const MAX_HTTP_BODY: usize = 64 * 1024;
 const MAX_HTTP_HEADERS: usize = 16;
@@ -84,10 +92,12 @@ pub enum Out {
         id: String,
         text: String,
     },
-    /// Result of a transform ticket (`None`: send the text unchanged).
+    /// Result of a transform ticket (`None`: send the text unchanged),
+    /// with the notices plugins returned: (plugin id, text).
     Transformed {
         ticket: u64,
         text: Option<String>,
+        notices: Vec<(String, String)>,
     },
     Send {
         id: String,
@@ -124,6 +134,18 @@ pub enum Out {
         key: String,
         value: SettingValue,
     },
+    /// Resolve user names from the app's memory; answered with
+    /// `Job::Users`.
+    LookupUsers {
+        id: String,
+        request: u64,
+        req: UserLookupReq,
+        grant: Option<Grant>,
+    },
+    /// The plugin removed all its decorations.
+    ClearDecorations {
+        id: String,
+    },
 }
 
 impl std::fmt::Debug for Out {
@@ -140,6 +162,8 @@ impl std::fmt::Debug for Out {
             Self::Decorate { .. } => "Decorate",
             Self::Http { .. } => "Http",
             Self::SettingSaved { .. } => "SettingSaved",
+            Self::LookupUsers { .. } => "LookupUsers",
+            Self::ClearDecorations { .. } => "ClearDecorations",
         };
         write!(f, "Out::{name}")
     }
@@ -154,6 +178,13 @@ pub enum CallKind {
     Transform,
     /// A user action (or the HTTP answer of a request it started).
     User(Grant),
+}
+
+/// What the app told the plugin thread, shared by every instance.
+#[derive(Default)]
+pub struct HostInfo {
+    /// The logged-in user (`None` before READY and in mock mode).
+    pub me: Option<SelfUser>,
 }
 
 /// Per-instance host state (the wasmi store data).
@@ -173,6 +204,9 @@ pub struct Env {
     /// calls look it up by name only before that, from a start function).
     pub memory: Option<wasmi::Memory>,
     pub now_ms: fn() -> u64,
+    /// Hosts the user added on the Plugins page (on top of the manifest's).
+    pub user_hosts: Vec<String>,
+    pub host: Rc<RefCell<HostInfo>>,
     next_request: u64,
     /// Grants that already sent their message.
     spent: VecDeque<u64>,
@@ -198,6 +232,8 @@ impl Env {
             limits,
             memory: None,
             now_ms,
+            user_hosts: Vec::new(),
+            host: Rc::new(RefCell::new(HostInfo::default())),
             next_request: 1,
             spent: VecDeque::new(),
             toasted: false,
@@ -217,12 +253,19 @@ impl Env {
     /// into a fresh environment after a fault.
     pub fn carry_over(&mut self, old: Env) {
         self.settings = old.settings;
+        self.user_hosts = old.user_hosts;
         self.next_request = old.next_request;
         self.spent = old.spent;
     }
 
     fn id(&self) -> String {
         self.manifest.id.clone()
+    }
+
+    fn request_id(&mut self) -> u64 {
+        let r = self.next_request;
+        self.next_request += 1;
+        r
     }
 
     fn need(&self, p: Permission) -> Result<(), i32> {
@@ -263,6 +306,26 @@ fn text_in(s: &str, max: usize) -> Result<String, i32> {
         return Err(err::LIMIT);
     }
     Ok(s.to_owned())
+}
+
+/// Checks a text that is inserted as is (composer, clipboard): not empty,
+/// at most `max` chars, no control characters other than newlines and
+/// tabs. Leading and trailing spaces are kept.
+fn raw_text_in(s: &str, max: usize) -> Result<String, i32> {
+    if s.is_empty() || s.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+        return Err(err::BAD_INPUT);
+    }
+    if s.chars().count() > max {
+        return Err(err::LIMIT);
+    }
+    Ok(s.to_owned())
+}
+
+/// A transform notice: one short line, or `None` if it is not acceptable.
+pub fn notice_in(s: &str) -> Option<String> {
+    let s = s.trim();
+    (!s.is_empty() && !s.contains('\n')).then_some(())?;
+    text_in(s, MAX_NOTICE).ok()
 }
 
 /// Runs one host call.
@@ -342,9 +405,8 @@ pub fn handle(env: &mut Env, op_id: i32, input: &[u8]) -> Result<Vec<u8>, i32> {
         op::HTTP_FETCH => {
             env.need(Permission::Network)?;
             let mut r: HttpRequest = arg(input)?;
-            check_http(&env.manifest, &mut r)?;
-            let request = env.next_request;
-            env.next_request += 1;
+            check_http(&env.manifest, &env.user_hosts, &mut r)?;
+            let request = env.request_id();
             let grant = env.grant().ok();
             env.out.push(Out::Http {
                 id: env.id(),
@@ -396,6 +458,20 @@ pub fn handle(env: &mut Env, op_id: i32, input: &[u8]) -> Result<Vec<u8>, i32> {
                     tooltip,
                 });
             }
+            // The stored copy follows the latest call: kept only when this
+            // one asks for it (a failed write still shows them).
+            let id = env.manifest.id.clone();
+            let mut kv = env.kv.borrow_mut();
+            let stored = match abi::encode(&decorations) {
+                Ok(b) if r.persist && !decorations.is_empty() => {
+                    kv.put_decorations(&id, r.message_id, &b)
+                }
+                _ => kv.delete_decorations(&id, r.message_id),
+            };
+            drop(kv);
+            if stored.is_err() {
+                tracing::debug!(plugin = %id, "could not persist decorations");
+            }
             env.out.push(Out::Decorate {
                 id: env.id(),
                 message: r.message_id,
@@ -407,7 +483,7 @@ pub fn handle(env: &mut Env, op_id: i32, input: &[u8]) -> Result<Vec<u8>, i32> {
             env.need(Permission::Clipboard)?;
             env.grant()?;
             let r: TextReq = arg(input)?;
-            let text = text_in(&r.text, 8000)?;
+            let text = raw_text_in(&r.text, MAX_CLIPBOARD_TEXT)?;
             env.out.push(Out::Clipboard { id: env.id(), text });
             NONE
         }
@@ -415,7 +491,7 @@ pub fn handle(env: &mut Env, op_id: i32, input: &[u8]) -> Result<Vec<u8>, i32> {
             env.need(Permission::Composer)?;
             env.grant()?;
             let r: TextReq = arg(input)?;
-            let text = text_in(&r.text, 2000)?;
+            let text = raw_text_in(&r.text, MAX_COMPOSER_TEXT)?;
             env.out.push(Out::Composer { id: env.id(), text });
             NONE
         }
@@ -436,13 +512,47 @@ pub fn handle(env: &mut Env, op_id: i32, input: &[u8]) -> Result<Vec<u8>, i32> {
             NONE
         }
         op::NOW_MS => ok(&(env.now_ms)()),
+        op::SELF_USER => {
+            env.need(Permission::ReadMessages)?;
+            let me = env.host.borrow().me.clone();
+            ok(&me)
+        }
+        op::LOOKUP_USERS => {
+            env.need(Permission::ReadMessages)?;
+            let mut r: UserLookupReq = arg(input)?;
+            if r.user_ids.len() > MAX_LOOKUP_USERS {
+                return Err(err::LIMIT);
+            }
+            r.user_ids.sort_unstable();
+            r.user_ids.dedup();
+            r.user_ids.retain(|u| *u != 0);
+            let request = env.request_id();
+            let grant = env.grant().ok();
+            env.out.push(Out::LookupUsers {
+                id: env.id(),
+                request,
+                req: r,
+                grant,
+            });
+            ok(&request)
+        }
+        op::CLEAR_DECORATIONS => {
+            env.need(Permission::Decorations)?;
+            let id = env.manifest.id.clone();
+            if env.kv.borrow_mut().clear_decorations(&id).is_err() {
+                tracing::debug!(plugin = %id, "could not clear persisted decorations");
+            }
+            env.out.push(Out::ClearDecorations { id });
+            NONE
+        }
         _ => Err(err::UNKNOWN_OP),
     }
 }
 
-/// HTTPS to an allowlisted host on the default port, small bodies, no
-/// headers that belong to the client.
-pub fn check_http(m: &Manifest, r: &mut HttpRequest) -> Result<(), i32> {
+/// HTTPS to an allowlisted host (the manifest's, or one the user added:
+/// `user_hosts`) on the default port, small bodies, no headers that
+/// belong to the client.
+pub fn check_http(m: &Manifest, user_hosts: &[String], r: &mut HttpRequest) -> Result<(), i32> {
     r.method = r.method.to_ascii_uppercase();
     if !matches!(r.method.as_str(), "GET" | "POST") {
         return Err(err::BAD_INPUT);
@@ -453,7 +563,10 @@ pub fn check_http(m: &Manifest, r: &mut HttpRequest) -> Result<(), i32> {
         || !u.username().is_empty()
         || u.password().is_some()
         || u.port().is_some()
-        || !m.network_hosts.iter().any(|h| h == host)
+        || !(m.network_hosts.iter().any(|h| h == host)
+            || (m.user_network_hosts
+                && super::manifest::valid_user_host(host)
+                && user_hosts.iter().any(|h| h == host)))
     {
         return Err(err::HOST_NOT_ALLOWED);
     }
@@ -525,7 +638,7 @@ mod tests {
                 op::DECORATE,
                 abi::encode(&DecorateReq {
                     message_id: 1,
-                    decorations: vec![],
+                    ..Default::default()
                 })
                 .unwrap(),
             ),
@@ -597,7 +710,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            check_http(&m, &mut req("https://api.example.com/v1?q=1")),
+            check_http(&m, &[], &mut req("https://api.example.com/v1?q=1")),
             Ok(())
         );
         for bad in [
@@ -611,17 +724,17 @@ mod tests {
             "https://127.0.0.1/",
         ] {
             assert_eq!(
-                check_http(&m, &mut req(bad)),
+                check_http(&m, &[], &mut req(bad)),
                 Err(err::HOST_NOT_ALLOWED),
                 "{bad}"
             );
         }
         let mut r = req("https://api.example.com/");
         r.headers.push(("Cookie".into(), "x".into()));
-        assert_eq!(check_http(&m, &mut r), Err(err::BAD_INPUT));
+        assert_eq!(check_http(&m, &[], &mut r), Err(err::BAD_INPUT));
         let mut r = req("https://api.example.com/");
         r.method = "DELETE".into();
-        assert_eq!(check_http(&m, &mut r), Err(err::BAD_INPUT));
+        assert_eq!(check_http(&m, &[], &mut r), Err(err::BAD_INPUT));
     }
 
     #[test]
@@ -666,6 +779,7 @@ mod tests {
         let deco = |n: usize, t: &str| {
             abi::encode(&DecorateReq {
                 message_id: 3,
+                persist: false,
                 decorations: vec![
                     Decoration {
                         text: t.into(),
@@ -687,5 +801,200 @@ mod tests {
             let _ = handle(&mut e, op::NOW_MS, &[]);
         }
         assert_eq!(handle(&mut e, op::NOW_MS, &[]), Err(err::LIMIT));
+    }
+
+    #[test]
+    fn composer_and_clipboard_keep_spaces_with_a_cap() {
+        let mut e = env("\"composer\", \"clipboard\"", "");
+        e.begin(CallKind::User(grant()));
+        assert!(handle(&mut e, op::COMPOSER_INSERT, &text(" 42 km ")).is_ok());
+        assert!(handle(&mut e, op::CLIPBOARD_WRITE, &text("  x\n")).is_ok());
+        assert_eq!(
+            e.out,
+            [
+                Out::Composer {
+                    id: "t".into(),
+                    text: " 42 km ".into()
+                },
+                Out::Clipboard {
+                    id: "t".into(),
+                    text: "  x\n".into()
+                }
+            ]
+        );
+        assert_eq!(
+            handle(&mut e, op::COMPOSER_INSERT, &text("")),
+            Err(err::BAD_INPUT)
+        );
+        assert_eq!(
+            handle(&mut e, op::COMPOSER_INSERT, &text("\u{7}")),
+            Err(err::BAD_INPUT)
+        );
+        assert_eq!(
+            handle(
+                &mut e,
+                op::COMPOSER_INSERT,
+                &text(&"x".repeat(MAX_COMPOSER_TEXT + 1))
+            ),
+            Err(err::LIMIT)
+        );
+    }
+
+    #[test]
+    fn self_user_and_lookups_need_read_messages() {
+        let mut e = env("", "");
+        e.begin(CallKind::Passive);
+        assert_eq!(handle(&mut e, op::SELF_USER, &[]), Err(err::DENIED));
+        let req = |ids: Vec<u64>| {
+            abi::encode(&UserLookupReq {
+                user_ids: ids,
+                guild_id: Some(4),
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            handle(&mut e, op::LOOKUP_USERS, &req(vec![1])),
+            Err(err::DENIED)
+        );
+
+        let mut e = env("\"read_messages\"", "");
+        e.begin(CallKind::Passive);
+        let none = handle(&mut e, op::SELF_USER, &[]).unwrap();
+        assert_eq!(abi::decode::<Option<SelfUser>>(&none).unwrap(), None);
+        e.host.borrow_mut().me = Some(SelfUser {
+            id: 77,
+            name: "me".into(),
+        });
+        let me = handle(&mut e, op::SELF_USER, &[]).unwrap();
+        assert_eq!(
+            abi::decode::<Option<SelfUser>>(&me).unwrap().unwrap().id,
+            77
+        );
+        assert_eq!(
+            handle(
+                &mut e,
+                op::LOOKUP_USERS,
+                &req(vec![0; MAX_LOOKUP_USERS + 1])
+            ),
+            Err(err::LIMIT)
+        );
+        let id = handle(&mut e, op::LOOKUP_USERS, &req(vec![3, 2, 3, 0])).unwrap();
+        assert_eq!(abi::decode::<u64>(&id).unwrap(), 1);
+        match &e.out[..] {
+            [
+                Out::LookupUsers {
+                    request: 1,
+                    req,
+                    grant: None,
+                    ..
+                },
+            ] => {
+                assert_eq!(req.user_ids, [2, 3]);
+                assert_eq!(req.guild_id, Some(4));
+            }
+            o => panic!("{o:?}"),
+        }
+        // Not from the transform.
+        e.begin(CallKind::Transform);
+        assert_eq!(handle(&mut e, op::SELF_USER, &[]), Err(err::DENIED));
+    }
+
+    #[test]
+    fn persisted_decorations_follow_the_latest_call() {
+        let mut e = env("\"decorations\"", "");
+        e.begin(CallKind::Passive);
+        let deco = |persist: bool, n: usize| {
+            abi::encode(&DecorateReq {
+                message_id: 8,
+                persist,
+                decorations: vec![
+                    Decoration {
+                        kind: abi::DecorationKind::Line,
+                        text: "note".into(),
+                        tooltip: Some("why".into()),
+                    };
+                    n
+                ],
+            })
+            .unwrap()
+        };
+        handle(&mut e, op::DECORATE, &deco(true, 1)).unwrap();
+        assert_eq!(e.kv.borrow_mut().decoration_count("t").unwrap(), 1);
+        // A later non-persistent call replaces the stored copy.
+        handle(&mut e, op::DECORATE, &deco(false, 1)).unwrap();
+        assert_eq!(e.kv.borrow_mut().decoration_count("t").unwrap(), 0);
+        handle(&mut e, op::DECORATE, &deco(true, 2)).unwrap();
+        let stored = e.kv.borrow_mut().load_decorations("t", &[8]).unwrap();
+        let back: Vec<Decoration> = abi::decode(&stored[0].1).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].tooltip.as_deref(), Some("why"));
+        handle(&mut e, op::CLEAR_DECORATIONS, &[]).unwrap();
+        assert_eq!(e.kv.borrow_mut().decoration_count("t").unwrap(), 0);
+        assert!(matches!(e.out.last(), Some(Out::ClearDecorations { .. })));
+        let mut no = env("", "");
+        no.begin(CallKind::Passive);
+        assert_eq!(
+            handle(&mut no, op::CLEAR_DECORATIONS, &[]),
+            Err(err::DENIED)
+        );
+    }
+
+    #[test]
+    fn user_hosts_extend_the_allowlist_only_when_declared() {
+        let m = Manifest::parse(
+            "id = \"t\"\nname = \"T\"\nversion = \"1\"\napi_version = 1\npermissions = [\"network\"]\nuser_network_hosts = true\n",
+        )
+        .unwrap();
+        let req = |url: &str| HttpRequest {
+            method: "GET".into(),
+            url: url.into(),
+            ..Default::default()
+        };
+        let user = vec!["tr.example.org".to_owned(), "nas.local".to_owned()];
+        assert_eq!(
+            check_http(&m, &user, &mut req("https://tr.example.org/x")),
+            Ok(())
+        );
+        assert_eq!(
+            check_http(&m, &[], &mut req("https://tr.example.org/x")),
+            Err(err::HOST_NOT_ALLOWED)
+        );
+        // A private name never passes, even if it reached the list.
+        assert_eq!(
+            check_http(&m, &user, &mut req("https://nas.local/")),
+            Err(err::HOST_NOT_ALLOWED)
+        );
+        // Without `user_network_hosts` the extra list is ignored.
+        let fixed = Manifest::parse(
+            "id = \"t\"\nname = \"T\"\nversion = \"1\"\napi_version = 1\npermissions = [\"network\"]\nnetwork_hosts = [\"api.example.com\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            check_http(&fixed, &user, &mut req("https://tr.example.org/x")),
+            Err(err::HOST_NOT_ALLOWED)
+        );
+        // The worker's copy is used by the host call.
+        let mut e = Env::new(
+            Arc::new(m),
+            BTreeMap::new(),
+            Rc::new(RefCell::new(Kv::new(None))),
+            wasmi::StoreLimitsBuilder::new().build(),
+            || 1_000,
+        );
+        e.user_hosts = user;
+        e.begin(CallKind::Passive);
+        let r = abi::encode(&req("https://tr.example.org/x")).unwrap();
+        assert!(handle(&mut e, op::HTTP_FETCH, &r).is_ok());
+    }
+
+    #[test]
+    fn notices_are_one_short_line() {
+        assert_eq!(
+            notice_in(" 2 links cleaned "),
+            Some("2 links cleaned".into())
+        );
+        assert_eq!(notice_in(""), None);
+        assert_eq!(notice_in("a\nb"), None);
+        assert_eq!(notice_in(&"x".repeat(MAX_NOTICE + 1)), None);
     }
 }
