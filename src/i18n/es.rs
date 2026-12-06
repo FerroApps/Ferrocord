@@ -1711,4 +1711,121 @@ pub static ES: &[(&str, &str)] = &[
         "No se pudo guardar la imagen.",
     ),
     ("Open in browser", "Abrir en el navegador"),
+    ("Browse", "Explorar"),
+    (
+        "Downloaded from {host} and checked against the catalog's SHA-256",
+        "Descargado de {host} y comprobado con el SHA-256 del catálogo",
+    ),
+    ("Ferrocord plugin", "Complemento de Ferrocord"),
+    ("From the file {file}", "Del archivo {file}"),
+    (
+        "Ignored manifest keys (made for a newer Ferrocord?): {keys}",
+        "Claves del manifiesto ignoradas (¿hecho para un Ferrocord más reciente?): {keys}",
+    ),
+    ("Install a plugin", "Instalar un complemento"),
+    ("Install from file…", "Instalar desde archivo…"),
+    ("Install", "Instalar"),
+    ("Installed", "Instalados"),
+    (
+        "Installing plugins is disabled in mock mode.",
+        "La instalación de complementos está desactivada en el modo de prueba.",
+    ),
+    (
+        "It is installed turned off. Nothing runs until you turn it on and accept these permissions.",
+        "Se instala desactivado. No se ejecuta nada hasta que lo actives y aceptes estos permisos.",
+    ),
+    (
+        "Loading the plugin catalog…",
+        "Cargando el catálogo de complementos…",
+    ),
+    (
+        "Needs Ferrocord {version} or newer",
+        "Necesita Ferrocord {version} o posterior",
+    ),
+    (
+        "Needs a newer Ferrocord",
+        "Necesita un Ferrocord más reciente",
+    ),
+    (
+        "No plugin matches your search.",
+        "Ningún complemento coincide con tu búsqueda.",
+    ),
+    (
+        "No plugins installed. Browse the community catalog, install a .ferroplug file, or put plugins in {folder}",
+        "No hay complementos instalados. Explora el catálogo de la comunidad, instala un archivo .ferroplug o pon complementos en {folder}",
+    ),
+    ("Permissions: none", "Permisos: ninguno"),
+    (
+        "Plugins are installed from .ferroplug or .zip files.",
+        "Los complementos se instalan desde archivos .ferroplug o .zip.",
+    ),
+    ("Refresh", "Actualizar"),
+    ("Reinstall", "Reinstalar"),
+    (
+        "Removing plugins is disabled in mock mode.",
+        "La eliminación de complementos está desactivada en el modo de prueba.",
+    ),
+    ("Search plugins", "Buscar complementos"),
+    ("Source", "Código fuente"),
+    ("The catalog is empty.", "El catálogo está vacío."),
+    (
+        "The plugin catalog could not be loaded: {error}",
+        "No se pudo cargar el catálogo de complementos: {error}",
+    ),
+    (
+        "The plugin was not installed: {error}",
+        "El complemento no se instaló: {error}",
+    ),
+    (
+        "The plugin was not removed: {error}",
+        "El complemento no se eliminó: {error}",
+    ),
+    (
+        "This is not a plugin Ferrocord can install: {error}",
+        "Esto no es un complemento que Ferrocord pueda instalar: {error}",
+    ),
+    (
+        "This replaces the installed version and keeps its settings. If the new version asks for more permissions, it is turned off until you review them.",
+        "Esto reemplaza la versión instalada y conserva sus ajustes. Si la nueva versión pide más permisos, se desactiva hasta que los revises.",
+    ),
+    ("Uninstall", "Desinstalar"),
+    (
+        "Update available (v{version} installed)",
+        "Actualización disponible (v{version} instalada)",
+    ),
+    ("clipboard", "portapapeles"),
+    ("network", "red"),
+    ("presence", "presencia"),
+    ("reactions", "reacciones"),
+    ("storage", "almacenamiento"),
+    ("{name} was removed.", "{name} se ha eliminado."),
+    (
+        "{name} was updated to version {version}. It is still off.",
+        "{name} se ha actualizado a la versión {version}. Sigue desactivado.",
+    ),
+    (
+        "{name} was updated to version {version}.",
+        "{name} se ha actualizado a la versión {version}.",
+    ),
+    (
+        "{name} is installed. It stays off until you turn it on and accept its permissions.",
+        "{name} está instalado. Sigue desactivado hasta que lo actives y aceptes sus permisos.",
+    ),
+    (
+        "Plugins are third-party code that runs inside Ferrocord, sandboxed and limited to the permissions you grant. Only install plugins you trust. Plugins that automate your account (selfbots) break Discord's Terms of Service.",
+        "Los complementos son código de terceros que se ejecuta dentro de Ferrocord, aislado y limitado a los permisos que concedas. Instala solo complementos de confianza. Los complementos que automatizan tu cuenta (selfbots) incumplen los Términos del servicio de Discord.",
+    ),
+    (
+        "Community plugins are made by other people, not by Ferrocord. They are listed after a review of their manifest, but only install plugins you trust: check the permissions and the source first.",
+        "Los complementos de la comunidad los hacen otras personas, no Ferrocord. Se listan tras revisar su manifiesto, pero instala solo complementos de confianza: revisa antes los permisos y el código fuente.",
+    ),
+    (
+        "Install \u{201c}{name}\u{201d}? Once you turn it on, it will be able to:",
+        "¿Instalar \u{201c}{name}\u{201d}? Cuando lo actives, podrá:",
+    ),
+    (
+        "Remove \u{201c}{name}\u{201d}? Its files, settings and stored data are deleted.",
+        "¿Eliminar \u{201c}{name}\u{201d}? Se borrarán sus archivos, ajustes y datos guardados.",
+    ),
+    ("Installed · v{version}", "Instalado · v{version}"),
 ];
