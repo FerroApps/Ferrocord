@@ -13,7 +13,7 @@ use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, ui};
 use crate::app::actions::OpenPicker;
 use crate::app::emoji::{self, PickerTarget, Section};
-use crate::app::message_actions::{MsgUi, can_forward, is_regular, links};
+use crate::app::message_actions::{MsgUi, can_forward, is_regular, links, message_gif};
 use crate::app::nitro::Usable;
 use crate::app::{App, Message, Ui, emoji_url, input};
 use crate::net::model::*;
@@ -643,6 +643,19 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
         action: Ui::CopyLink(m),
         danger: false,
     });
+    if let Some(gif) = message_gif(msg) {
+        let saved = app.gif_favorites.contains(&gif.url);
+        v.push(Item {
+            icon: if saved { Icon::StarFilled } else { Icon::Star },
+            label: if saved {
+                tr("Remove GIF from Favorites")
+            } else {
+                tr("Add GIF to Favorites")
+            },
+            action: MsgUi::FavoriteGif(Box::new(gif)).into(),
+            danger: false,
+        });
+    }
     if app.developer_mode() {
         v.push(Item {
             icon: Icon::Copy,

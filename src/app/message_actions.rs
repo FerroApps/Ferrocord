@@ -25,6 +25,8 @@ pub enum MsgUi {
         url: String,
         masked: bool,
     },
+    /// Saves or unsaves a GIF of a message as a favourite.
+    FavoriteGif(Box<Gif>),
     /// Moderation: removes every reaction of a message.
     ClearReactions(MessageId),
     /// Moderation: removes everyone's reaction with one emoji.
@@ -107,6 +109,42 @@ pub fn links(blocks: &[Block]) -> Vec<MessageLink> {
     block(blocks, &mut out);
     out.truncate(MENU_LINKS);
     out
+}
+
+/// The first GIF of a message (a `gifv` embed), as the picker saves them.
+pub fn message_gif(m: &crate::net::model::Message) -> Option<Gif> {
+    m.parts().flat_map(|p| p.embeds.iter()).find_map(|e| {
+        if e.kind.as_deref() != Some("gifv") {
+            return None;
+        }
+        let url = e.url.clone()?;
+        let still = e.thumbnail.as_ref().or(e.image.as_ref());
+        let preview = still
+            .map(|s| s.download_url().to_owned())
+            .unwrap_or_default();
+        let src = e
+            .video
+            .as_ref()
+            .map(|v| v.download_url().to_owned())
+            .unwrap_or_default();
+        if src.is_empty() && preview.is_empty() {
+            return None;
+        }
+        let size = e
+            .video
+            .as_ref()
+            .and_then(|v| v.width.zip(v.height))
+            .or_else(|| still.and_then(|s| s.width.zip(s.height)))
+            .unwrap_or_default();
+        Some(Gif {
+            url,
+            gif_src: preview.clone(),
+            preview,
+            src,
+            width: size.0,
+            height: size.1,
+        })
+    })
 }
 
 /// Which reactions a moderator removes.
@@ -240,6 +278,10 @@ impl App {
                 } else {
                     Ui::OpenUrl(url)
                 })
+            }
+            MsgUi::FavoriteGif(gif) => {
+                self.menu = None;
+                self.update_ui(Ui::ToggleGifFavorite(gif))
             }
             MsgUi::ClearReactions(m) => self.moderate_reactions(m, Clear::All),
             MsgUi::ClearEmoji(m, e) => self.moderate_reactions(m, Clear::Emoji(e)),
@@ -622,6 +664,29 @@ pub(super) mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!((found[0].host(), found[0].masked), ("a.example", false));
         assert_eq!((found[1].host(), found[1].masked), ("b.example", true));
+    }
+
+    #[test]
+    fn a_gif_embed_can_be_saved() {
+        let mut m = mock::text_message(Snowflake(1), Snowflake(2), mock::user(2), "x");
+        assert!(message_gif(&m).is_none());
+        m.embeds.push(Embed {
+            kind: Some("gifv".into()),
+            url: Some("https://tenor.com/view/a".into()),
+            video: Some(EmbedVideo {
+                url: "https://media.tenor.com/a.mp4".into(),
+                proxy_url: None,
+                width: Some(220),
+                height: Some(120),
+            }),
+            ..Default::default()
+        });
+        let g = message_gif(&m).expect("gif");
+        assert_eq!(
+            (g.url.as_str(), g.width, g.height),
+            ("https://tenor.com/view/a", 220, 120)
+        );
+        assert_eq!(g.src, "https://media.tenor.com/a.mp4");
     }
 
     #[test]

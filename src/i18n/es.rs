@@ -2102,4 +2102,6 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Copy Link ({host})", "Copiar enlace ({host})"),
     ("Open Link ({host})", "Abrir enlace ({host})"),
+    ("Add GIF to Favorites", "Añadir GIF a favoritos"),
+    ("Remove GIF from Favorites", "Quitar GIF de favoritos"),
 ];

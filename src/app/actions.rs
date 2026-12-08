@@ -186,7 +186,15 @@ impl App {
                     at: input::cursor(),
                 });
                 self.emoji_picker = None;
-                Task::none()
+                // The menu says whether a GIF is already a favourite.
+                let gif = self
+                    .open_chan()
+                    .and_then(|c| self.chat.message(c, m))
+                    .and_then(super::message_actions::message_gif);
+                match gif {
+                    Some(_) => self.load_gif_favorites(),
+                    None => Task::none(),
+                }
             }
             Ui::CloseMenu => {
                 self.menu = None;
