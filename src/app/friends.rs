@@ -880,6 +880,7 @@ mod tests {
                     overwrites: vec![],
                     message_request: req,
                     spam,
+                    slowmode: 0,
                 },
             );
         }
