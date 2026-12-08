@@ -774,6 +774,7 @@ impl App {
                             path: "/tmp/design-notes.pdf".into(),
                             name: "design-notes.pdf".into(),
                             size: 482_113,
+                            description: None,
                         },
                         false,
                     ));

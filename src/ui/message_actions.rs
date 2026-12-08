@@ -37,7 +37,7 @@ pub fn shift_tools(app: &App, c: ChannelId, m: &model::Message) -> Vec<(Icon, Ui
 }
 
 /// A centred card over a dimmed backdrop; a click outside sends `close`.
-fn modal<'a>(app: &'a App, title: &'a str, body: El<'a>, close: Ui) -> El<'a> {
+pub(super) fn modal<'a>(app: &'a App, title: &'a str, body: El<'a>, close: Ui) -> El<'a> {
     let p = app.theme.palette;
     let header = row![
         text(title)

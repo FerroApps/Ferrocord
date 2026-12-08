@@ -115,6 +115,7 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(servers::folder_dialog(app).unwrap_or_else(empty));
     layers.push(reactions::dialog(app).unwrap_or_else(empty));
     layers.push(message_actions::dialog(app).unwrap_or_else(empty));
+    layers.push(compose::dialog(app).unwrap_or_else(empty));
     layers.push(friends::switcher(app).unwrap_or_else(empty));
     layers.push(if app.settings_open {
         settings::view(app)

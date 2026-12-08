@@ -683,7 +683,7 @@ impl App {
         if self.friends.switcher.take().is_some() || self.friends.confirm_remove.take().is_some() {
             return Task::none();
         }
-        if self.compose.close() {
+        if self.compose.close() || self.compose.dialog.take().is_some() {
             return Task::none();
         }
         if self.emoji_picker.take().is_some()
@@ -1049,6 +1049,7 @@ impl App {
                         path,
                         name: super::nitro::image_file_name(&name, img.ext),
                         size: img.bytes.len() as u64,
+                        description: None,
                     })
                 })
                 .await

@@ -1586,6 +1586,10 @@ fn draft_strip<'a>(app: &'a App) -> El<'a> {
             .padding(4)
             .on_press(ui(Ui::RemoveAttachment(i)))
             .style(theme::icon_button(p));
+        let options = button(icon(Icon::Pencil, 16.0, p.text_secondary))
+            .padding(4)
+            .on_press(ui(crate::app::compose::ComposeUi::OpenFile(i).into()))
+            .style(theme::icon_button(p));
         r = r.push(
             container(
                 column![
@@ -1596,6 +1600,7 @@ fn draft_strip<'a>(app: &'a App) -> El<'a> {
                             .color(p.text_normal)
                             .wrapping(text::Wrapping::None)
                             .width(Length::Fill),
+                        options,
                         remove,
                     ]
                     .align_y(Alignment::Center),

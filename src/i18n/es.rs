@@ -2147,4 +2147,8 @@ pub static ES: &[(&str, &str)] = &[
         "Could not change the nickname: {error}",
         "No se pudo cambiar el apodo: {error}",
     ),
+    ("Attachment options", "Opciones del adjunto"),
+    ("File name", "Nombre del archivo"),
+    ("Description (alt text)", "Descripción (texto alternativo)"),
+    ("Mark as spoiler", "Marcar como spoiler"),
 ];

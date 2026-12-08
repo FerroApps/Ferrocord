@@ -11,6 +11,7 @@ use super::permissions::{MENTION_EVERYONE, VIEW_CHANNEL};
 use super::{App, Done, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
+use crate::net::rest::{UploadFile, sanitize_filename};
 
 #[derive(Debug, Clone)]
 pub enum ComposeUi {
@@ -20,6 +21,60 @@ pub enum ComposeUi {
     Accept,
     /// Inserts a suggestion that was clicked.
     Pick(usize),
+    /// Opens the options of an attachment waiting to be sent.
+    OpenFile(usize),
+    FileName(String),
+    FileDescription(String),
+    FileSpoiler,
+    SaveFile,
+    CloseDialog,
+}
+
+/// Longest alt text Discord accepts, in characters.
+const DESCRIPTION_MAX: usize = 1024;
+const SPOILER_PREFIX: &str = "SPOILER_";
+
+/// A dialog opened from the message box.
+#[derive(Debug, Clone)]
+pub enum Dialog {
+    File(FileDialog),
+}
+
+/// Name, alt text and spoiler mark of an attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDialog {
+    pub index: usize,
+    pub name: String,
+    pub description: String,
+    pub spoiler: bool,
+}
+
+impl FileDialog {
+    pub fn new(index: usize, file: &UploadFile) -> Self {
+        let bare = file.name.strip_prefix(SPOILER_PREFIX);
+        Self {
+            index,
+            name: bare.unwrap_or(&file.name).to_owned(),
+            description: file.description.clone().unwrap_or_default(),
+            spoiler: bare.is_some(),
+        }
+    }
+
+    /// Writes the choices into `file` (a blank name keeps the old one).
+    pub fn apply(&self, file: &mut UploadFile) {
+        let old = file.name.strip_prefix(SPOILER_PREFIX).unwrap_or(&file.name);
+        let name = match self.name.trim() {
+            "" => old.to_owned(),
+            n => sanitize_filename(n),
+        };
+        file.name = if self.spoiler {
+            format!("{SPOILER_PREFIX}{name}")
+        } else {
+            name
+        };
+        let d = self.description.trim();
+        file.description = (!d.is_empty()).then(|| d.to_owned());
+    }
 }
 
 /// Suggestions listed at once.
@@ -210,6 +265,7 @@ pub struct ComposeState {
     pub selected: usize,
     /// Names inserted by the autocomplete, with what to send for them.
     pub picks: Vec<(String, String)>,
+    pub dialog: Option<Dialog>,
 }
 
 /// Picks remembered at once (more mentions than a message can ping).
@@ -254,6 +310,42 @@ impl App {
             }
             ComposeUi::Accept => self.accept_suggestion(self.compose.selected),
             ComposeUi::Pick(i) => self.accept_suggestion(i),
+            ComposeUi::OpenFile(i) => {
+                if let Some(a) = self.draft.get(i) {
+                    self.compose.dialog = Some(Dialog::File(FileDialog::new(i, &a.file)));
+                }
+                Task::none()
+            }
+            ComposeUi::FileName(n) => {
+                if let Some(Dialog::File(f)) = self.compose.dialog.as_mut() {
+                    f.name = n;
+                }
+                Task::none()
+            }
+            ComposeUi::FileDescription(d) => {
+                if let Some(Dialog::File(f)) = self.compose.dialog.as_mut() {
+                    f.description = d.chars().take(DESCRIPTION_MAX).collect();
+                }
+                Task::none()
+            }
+            ComposeUi::FileSpoiler => {
+                if let Some(Dialog::File(f)) = self.compose.dialog.as_mut() {
+                    f.spoiler = !f.spoiler;
+                }
+                Task::none()
+            }
+            ComposeUi::SaveFile => {
+                if let Some(Dialog::File(f)) = self.compose.dialog.take()
+                    && let Some(a) = self.draft.get_mut(f.index)
+                {
+                    f.apply(&mut a.file);
+                }
+                Task::none()
+            }
+            ComposeUi::CloseDialog => {
+                self.compose.dialog = None;
+                Task::none()
+            }
         }
     }
 
@@ -493,6 +585,26 @@ fn command_suggestions(query: &str) -> Vec<Suggestion> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachment_options_round_trip() {
+        let mut file = UploadFile {
+            path: "x".into(),
+            name: "cat.png".into(),
+            size: 1,
+            description: None,
+        };
+        let mut d = FileDialog::new(0, &file);
+        d.spoiler = true;
+        d.name = "  ".into();
+        d.description = "a cat".into();
+        d.apply(&mut file);
+        assert_eq!(file.name, "SPOILER_cat.png");
+        assert_eq!(file.description.as_deref(), Some("a cat"));
+        let again = FileDialog::new(0, &file);
+        assert!(again.spoiler);
+        assert_eq!(again.name, "cat.png");
+    }
 
     #[test]
     fn built_in_commands() {

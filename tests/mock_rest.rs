@@ -448,11 +448,13 @@ async fn multipart_upload_streams_files_with_progress() {
             path: a.clone(),
             name: "notes.txt".into(),
             size: a_body.len() as u64,
+            description: None,
         },
         UploadFile {
             path: b.clone(),
             name: "log.json".into(),
             size: 11,
+            description: None,
         },
     ];
     let server = http(Arc::new(|_, _| {
@@ -531,6 +533,7 @@ async fn upload_of_a_missing_file_fails_cleanly() {
         path: "/definitely/not/here.bin".into(),
         name: "here.bin".into(),
         size: 4,
+        description: None,
     }];
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let r = tokio::time::timeout(

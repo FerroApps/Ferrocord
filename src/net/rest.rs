@@ -740,13 +740,7 @@ impl RestClient {
     ) -> Result<Message> {
         let mut payload =
             serde_json::to_value(create_message_body(channel, content, nonce, reply))?;
-        payload["attachments"] = serde_json::Value::Array(
-            files
-                .iter()
-                .enumerate()
-                .map(|(i, f)| serde_json::json!({ "id": i, "filename": f.name }))
-                .collect(),
-        );
+        payload["attachments"] = attachments_field(files);
         let payload = payload.to_string();
         let boundary = multipart_boundary();
         let layout = MultipartLayout::new(&boundary, &payload, files);
@@ -1138,6 +1132,23 @@ pub fn parse_search(v: Value, guild: Option<GuildId>) -> Result<SearchPage> {
     Ok(SearchPage { total, messages })
 }
 
+/// The `attachments` array of an upload's `payload_json`.
+pub fn attachments_field(files: &[UploadFile]) -> Value {
+    Value::Array(
+        files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let mut v = serde_json::json!({ "id": i, "filename": f.name });
+                if let Some(d) = &f.description {
+                    v["description"] = d.as_str().into();
+                }
+                v
+            })
+            .collect(),
+    )
+}
+
 /// A file picked for upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadFile {
@@ -1145,6 +1156,8 @@ pub struct UploadFile {
     /// File name sent to Discord.
     pub name: String,
     pub size: u64,
+    /// Alt text.
+    pub description: Option<String>,
 }
 
 /// Upload limits (bytes). Tier numbers follow Discord's `premium_type`
