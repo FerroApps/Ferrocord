@@ -170,6 +170,7 @@ pub struct App {
     /// Recently used emoji (picker section, quick reactions).
     pub recent_emoji: emoji::Recent,
     pub skin_tone: u8,
+    pub favorites: emoji::Favorites,
     pub gif_picker: Option<gifs::GifPicker>,
     /// Decoded GIF picker stills, keyed by the GIF's page URL (own small
     /// LRU so they never push avatars and messages out).
@@ -336,6 +337,7 @@ impl App {
 
         let prefs = Prefs::load(&store);
         let recent_emoji = emoji::Recent::load(&store);
+        let favorites = emoji::Favorites::load(&store);
         let skin_tone = store
             .meta(emoji::TONE_KEY)
             .ok()
@@ -393,6 +395,7 @@ impl App {
             emoji_picker: None,
             recent_emoji,
             skin_tone,
+            favorites,
             gif_picker: None,
             gif_thumbs: images::ImageCache::new(gifs::THUMB_BUDGET),
             gif_favorites: gifs::Favorites::default(),
@@ -2734,6 +2737,13 @@ impl App {
         }
         if let Some(open) = &self.emoji_picker {
             let access = self.nitro_access();
+            if open.picker.section == emoji::Section::Favorites {
+                for item in self.favorites.shown(&self.chat.guilds, &access) {
+                    if let emoji::RecentItem::Custom(_, e, _) = item {
+                        urls.push(emoji_url(&self.cfg.cdn_url, e.id));
+                    }
+                }
+            }
             for (_, e, _) in emoji::shown_custom(&open.picker, &self.chat.guilds, &access) {
                 urls.push(emoji_url(&self.cfg.cdn_url, e.id));
             }

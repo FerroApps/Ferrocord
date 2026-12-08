@@ -2174,4 +2174,11 @@ pub static ES: &[(&str, &str)] = &[
         "Modo lento: espera {seconds} s antes de volver a escribir.",
     ),
     ("Slow mode is on.", "El modo lento está activado."),
+    ("Add Sticker to Favorites", "Añadir sticker a favoritos"),
+    (
+        "Remove Sticker from Favorites",
+        "Quitar sticker de favoritos",
+    ),
+    ("Add Emoji to Favorites", "Añadir emoji a favoritos"),
+    ("Remove Emoji from Favorites", "Quitar emoji de favoritos"),
 ];

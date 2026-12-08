@@ -57,6 +57,9 @@ pub enum ComposeUi {
     SendAsFile,
     /// The next skin tone of the emoji picker and autocomplete.
     CycleSkinTone,
+    /// Stars or unstars an emoji (right click, message menu).
+    FavoriteEmoji(Emoji),
+    FavoriteSticker(Snowflake),
 }
 
 /// Characters a message may have.
@@ -608,6 +611,18 @@ impl App {
                 iced::widget::operation::focus(super::actions::composer_id())
             }
             ComposeUi::SendAsFile => self.send_as_file(),
+            ComposeUi::FavoriteEmoji(e) => {
+                self.menu = None;
+                self.favorites.toggle_emoji(e);
+                self.save_favorites();
+                self.request_images()
+            }
+            ComposeUi::FavoriteSticker(id) => {
+                self.menu = None;
+                self.favorites.toggle_sticker(id);
+                self.save_favorites();
+                Task::none()
+            }
             ComposeUi::CycleSkinTone => {
                 self.skin_tone = (self.skin_tone + 1) % emoji::TONES;
                 let tone = self.skin_tone.to_string();
@@ -901,6 +916,14 @@ impl App {
         if let Some((text, picks)) = self.open_channel().and_then(|c| self.drafts.take(c)) {
             self.composer.set_text(&text);
             self.compose.picks = picks;
+        }
+    }
+
+    fn save_favorites(&self) {
+        if let Ok(json) = serde_json::to_string(&self.favorites)
+            && let Err(e) = self.store.set_meta(emoji::FAVORITES_KEY, &json)
+        {
+            tracing::warn!(error = %e, "could not save the favorites");
         }
     }
 

@@ -66,6 +66,8 @@ pub enum PickerTarget {
 pub enum Section {
     /// The recently used emoji ([`Recent`]).
     Recent,
+    /// The starred emoji ([`Favorites`]).
+    Favorites,
     /// Custom emoji of this server.
     Server(GuildId),
     /// Index into [`CATEGORIES`].
@@ -97,6 +99,55 @@ impl EmojiPicker {
             section,
             locked: None,
         }
+    }
+}
+
+/// `meta` key of the favourite emoji and stickers (kept on this computer).
+pub const FAVORITES_KEY: &str = "pref.favorites";
+
+/// Most favourites kept of each kind.
+const FAVORITES_MAX: usize = 60;
+
+/// The emoji and stickers the user starred.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Favorites {
+    #[serde(default)]
+    pub emoji: Vec<Emoji>,
+    #[serde(default)]
+    pub stickers: Vec<u64>,
+}
+
+impl Favorites {
+    pub fn load(store: &crate::store::Store) -> Self {
+        store
+            .meta(FAVORITES_KEY)
+            .ok()
+            .flatten()
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn toggle_emoji(&mut self, e: Emoji) {
+        if self.emoji.contains(&e) {
+            self.emoji.retain(|x| x != &e);
+        } else {
+            self.emoji.insert(0, e);
+            self.emoji.truncate(FAVORITES_MAX);
+        }
+    }
+
+    pub fn toggle_sticker(&mut self, id: Snowflake) {
+        if self.stickers.contains(&id.0) {
+            self.stickers.retain(|x| *x != id.0);
+        } else {
+            self.stickers.insert(0, id.0);
+            self.stickers.truncate(FAVORITES_MAX);
+        }
+    }
+
+    /// The favourite emoji as the picker draws them.
+    pub fn shown<'a>(&'a self, guilds: &'a [Guild], access: &Access<'_>) -> Vec<RecentItem<'a>> {
+        shown_list(&self.emoji, guilds, access)
     }
 }
 
@@ -203,7 +254,7 @@ pub fn shown_custom<'a>(
     let sections: Vec<&Guild> = if q.is_empty() {
         match picker.section {
             Section::Server(id) => guilds.iter().filter(|g| g.id == id).collect(),
-            Section::Unicode(_) | Section::Recent => vec![],
+            Section::Unicode(_) | Section::Recent | Section::Favorites => vec![],
         }
     } else {
         server_sections(guilds, access)
@@ -308,9 +359,15 @@ pub fn recent_shown<'a>(
     guilds: &'a [Guild],
     access: &Access<'_>,
 ) -> Vec<RecentItem<'a>> {
-    recent
-        .list()
-        .iter()
+    shown_list(recent.list(), guilds, access)
+}
+
+fn shown_list<'a>(
+    list: &'a [Emoji],
+    guilds: &'a [Guild],
+    access: &Access<'_>,
+) -> Vec<RecentItem<'a>> {
+    list.iter()
         .filter_map(|e| match e.id {
             None => Some(RecentItem::Unicode(e.name.as_str())),
             Some(id) => {
@@ -691,5 +748,16 @@ mod tests {
         assert_eq!(toned(hand, 0), hand);
         let rocket = emojis::get("\u{1F680}").unwrap();
         assert_eq!(toned(rocket, 3), rocket);
+    }
+
+    #[test]
+    fn favorites_toggle() {
+        let mut f = Favorites::default();
+        f.toggle_emoji(Emoji::unicode("a"));
+        f.toggle_sticker(Snowflake(3));
+        assert_eq!((f.emoji.len(), f.stickers.len()), (1, 1));
+        f.toggle_emoji(Emoji::unicode("a"));
+        f.toggle_sticker(Snowflake(3));
+        assert_eq!(f, Favorites::default());
     }
 }
