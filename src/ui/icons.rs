@@ -77,9 +77,10 @@ pub enum Icon {
     Clock,
     Mail,
     UserPlus,
+    Gift,
 }
 
-const ALL: [(Icon, &[u8]); 69] = [
+const ALL: [(Icon, &[u8]); 70] = [
     (
         Icon::ChevronLeft,
         include_bytes!("../../assets/icons/chevron-left.svg"),
@@ -287,6 +288,7 @@ const ALL: [(Icon, &[u8]); 69] = [
         Icon::UserPlus,
         include_bytes!("../../assets/icons/user-plus.svg"),
     ),
+    (Icon::Gift, include_bytes!("../../assets/icons/gift.svg")),
 ];
 
 /// Handles are created once so iced can cache the rasterised icons.
