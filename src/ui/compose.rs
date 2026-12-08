@@ -16,7 +16,7 @@ use crate::i18n::{tr, trf};
 use crate::net::model::ChannelId;
 
 /// The autocomplete list shown on top of the message box.
-pub fn suggestions<'a>(app: &'a App) -> Option<El<'a>> {
+pub fn suggestions(app: &App) -> Option<El<'_>> {
     let p = app.theme.palette;
     let state = &app.compose;
     if state.suggestions.is_empty() {
@@ -63,7 +63,7 @@ pub fn suggestions<'a>(app: &'a App) -> Option<El<'a>> {
 }
 
 /// The dialog opened from the message box, if any.
-pub fn dialog<'a>(app: &'a App) -> Option<El<'a>> {
+pub fn dialog(app: &App) -> Option<El<'_>> {
     let (title, body) = match app.compose.dialog.as_ref()? {
         Dialog::File(f) => (tr("Attachment options"), file(app, f)),
         Dialog::Thread { name, .. } => (tr("Create Thread"), thread(app, name)),
@@ -258,7 +258,7 @@ fn poll<'a>(app: &'a App, d: &'a PollDraft) -> El<'a> {
 
 /// The formatting buttons, shown while text of the message box is
 /// selected.
-pub fn format_bar<'a>(app: &'a App) -> Option<El<'a>> {
+pub fn format_bar(app: &App) -> Option<El<'_>> {
     let p = app.theme.palette;
     app.composer
         .content()
@@ -285,7 +285,7 @@ pub fn format_bar<'a>(app: &'a App) -> Option<El<'a>> {
 }
 
 /// The characters left near the limit and, past it, "send as a file".
-pub fn counter<'a>(app: &'a App) -> Option<El<'a>> {
+pub fn counter(app: &App) -> Option<El<'_>> {
     let p = app.theme.palette;
     let limit = message_limit(app.chat.premium_type);
     let left = remaining(app.composer.text().trim().chars().count(), limit)?;
@@ -304,7 +304,7 @@ pub fn counter<'a>(app: &'a App) -> Option<El<'a>> {
 }
 
 /// "Slow mode" above the message box, with the seconds left.
-pub fn slowmode<'a>(app: &'a App, c: ChannelId) -> Option<El<'a>> {
+pub fn slowmode(app: &App, c: ChannelId) -> Option<El<'_>> {
     let p = app.theme.palette;
     let seconds = app.slowmode(c);
     if seconds == 0 {
