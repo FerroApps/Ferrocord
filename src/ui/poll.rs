@@ -7,7 +7,7 @@ use iced::{Alignment, Background, Border, Length, Padding};
 use super::El;
 use super::emoji_font::emoji_text;
 use super::icons::{Icon, icon};
-use super::theme::{self, INTER, INTER_SEMIBOLD};
+use super::theme::{INTER, INTER_SEMIBOLD};
 use crate::app::{App, emoji_url};
 use crate::i18n::{tr, trf};
 use crate::net::content::{Poll, PollAnswer};
