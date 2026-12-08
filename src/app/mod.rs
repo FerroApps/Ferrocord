@@ -2460,7 +2460,13 @@ impl App {
             return;
         };
         let mut fresh = Vec::new();
-        for m in w.messages.iter().rev().take(60) {
+        for m in w
+            .messages
+            .iter()
+            .rev()
+            .take(60)
+            .flat_map(crate::net::model::Message::parts)
+        {
             for c in m.attachments.iter().filter_map(Clip::from_attachment) {
                 if let (Some(key), Some(hash)) = (c.placeholder_key(), &c.placeholder)
                     && self.images.get(&key).is_none()
@@ -2533,14 +2539,27 @@ impl App {
                 if let Some(u) = self.rest.avatar_url(&m.author, 80) {
                     urls.push(u);
                 }
-                for a in m.attachments.iter().filter(|a| a.is_image()) {
-                    urls.push(attachment_preview_url(a));
+                for p in m.parts() {
+                    for a in p.attachments.iter().filter(|a| a.is_image()) {
+                        urls.push(attachment_preview_url(a));
+                    }
+                    urls.extend(
+                        p.stickers
+                            .iter()
+                            .filter_map(|s| s.image_url(&self.cfg.cdn_url)),
+                    );
+                    if p.content.contains("<:") || p.content.contains("<a:") {
+                        let blocks = self.parsed_markdown(p.id, &p.content);
+                        collect_emoji(&blocks, &self.cfg.cdn_url, &mut urls);
+                    }
+                    urls.extend(crate::ui::embeds::media_keys(p));
+                    urls.extend(
+                        p.attachments
+                            .iter()
+                            .filter_map(Clip::from_attachment)
+                            .filter_map(|c| c.poster),
+                    );
                 }
-                urls.extend(
-                    m.stickers
-                        .iter()
-                        .filter_map(|s| s.image_url(&self.cfg.cdn_url)),
-                );
                 if let Some(a) = m.referenced.as_ref().and_then(|r| r.author.as_ref())
                     && let Some(u) = self.rest.avatar_url(a, 80)
                 {
@@ -2549,17 +2568,6 @@ impl App {
                 for r in m.reactions.iter().filter_map(|r| r.emoji.id) {
                     urls.push(emoji_url(&self.cfg.cdn_url, r));
                 }
-                if m.content.contains("<:") || m.content.contains("<a:") {
-                    let blocks = self.parsed_markdown(m.id, &m.content);
-                    collect_emoji(&blocks, &self.cfg.cdn_url, &mut urls);
-                }
-                urls.extend(crate::ui::embeds::media_keys(m));
-                urls.extend(
-                    m.attachments
-                        .iter()
-                        .filter_map(Clip::from_attachment)
-                        .filter_map(|c| c.poster),
-                );
             }
         }
         // Recent custom emoji: the picker's section and the quick reactions

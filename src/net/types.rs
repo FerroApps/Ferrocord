@@ -737,6 +737,34 @@ pub struct WireMember {
 pub struct WireMessageRef {
     #[serde(default)]
     pub message_id: Option<Snowflake>,
+    #[serde(default)]
+    pub channel_id: Option<Snowflake>,
+    /// 0 (or absent) = reply, 1 = forward.
+    #[serde(rename = "type", default)]
+    pub kind: Option<u8>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireSnapshot {
+    #[serde(default)]
+    pub message: WireSnapshotMessage,
+}
+
+/// The copy of a forwarded message: like a message without ids or author.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireSnapshotMessage {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<WireAttachment>,
+    #[serde(default)]
+    pub embeds: Vec<WireEmbed>,
+    #[serde(default)]
+    pub sticker_items: Vec<WireSticker>,
+    #[serde(default)]
+    pub timestamp: Option<String>,
+    #[serde(default)]
+    pub edited_timestamp: Option<String>,
 }
 
 fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -837,6 +865,8 @@ pub struct WireMessage {
     pub kind: u8,
     #[serde(default)]
     pub call: Option<WireCallMessage>,
+    #[serde(default)]
+    pub message_snapshots: Vec<WireSnapshot>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -845,6 +875,28 @@ pub struct WireCallMessage {
     pub participants: Vec<Snowflake>,
     #[serde(default)]
     pub ended_timestamp: Option<String>,
+}
+
+impl WireSnapshotMessage {
+    /// A [`Message`] the chat can draw like any other. It takes the
+    /// forwarding message's ids (media and spoiler state are keyed by them)
+    /// and counts as pending so no action applies to it.
+    fn into_domain(self, id: Snowflake, channel_id: Snowflake) -> Message {
+        let wire = WireMessage {
+            id,
+            channel_id,
+            content: Some(self.content),
+            attachments: Some(self.attachments),
+            embeds: Some(self.embeds),
+            sticker_items: Some(self.sticker_items),
+            edited_timestamp: self.edited_timestamp,
+            ..Default::default()
+        };
+        Message {
+            pending: true,
+            ..wire.into_domain()
+        }
+    }
 }
 
 /// RFC 3339 timestamp to Unix milliseconds.
@@ -927,7 +979,21 @@ pub struct WireCall {
 
 impl WireMessage {
     pub fn into_domain(self) -> Message {
-        let reply_to = self.message_reference.as_ref().and_then(|r| r.message_id);
+        let forward = self
+            .message_reference
+            .as_ref()
+            .is_some_and(|r| r.kind == Some(1));
+        let reply_to = self
+            .message_reference
+            .as_ref()
+            .filter(|_| !forward)
+            .and_then(|r| r.message_id);
+        let forwarded_from = self
+            .message_reference
+            .as_ref()
+            .filter(|_| forward)
+            .and_then(|r| r.channel_id.zip(r.message_id));
+        let snapshot = self.message_snapshots.into_iter().next();
         // Only real replies (type 19) get a header; other types can carry a
         // reference too (crossposts, pins).
         let referenced = if self.kind == 19 {
@@ -961,6 +1027,10 @@ impl WireMessage {
                 .cloned()
                 .map(User::from)
                 .collect();
+        }
+        if let Some(s) = snapshot {
+            extra.forwarded = Some(Box::new(s.message.into_domain(self.id, self.channel_id)));
+            extra.forwarded_from = forwarded_from;
         }
         Message {
             id: self.id,
@@ -2079,6 +2149,37 @@ pub struct RateLimitBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wire_message(json: serde_json::Value) -> Message {
+        serde_json::from_value::<WireMessage>(json)
+            .unwrap()
+            .into_domain()
+    }
+
+    #[test]
+    fn a_forwarded_message_keeps_its_copy_and_is_not_a_reply() {
+        let m = wire_message(serde_json::json!({
+            "id": "5", "channel_id": "1", "content": "",
+            "message_reference": {"type": 1, "channel_id": "2", "message_id": "3"},
+            "message_snapshots": [{"message": {
+                "content": "original words",
+                "attachments": [{"id": "7", "filename": "a.txt", "size": 1, "url": "u"}]
+            }}]
+        }));
+        assert_eq!(m.reply_to, None);
+        let f = m.forwarded().expect("copy");
+        assert_eq!(f.content, "original words");
+        assert_eq!(f.attachments.len(), 1);
+        assert_eq!(f.id, Snowflake(5));
+        assert_eq!(
+            m.extra.as_ref().and_then(|e| e.forwarded_from),
+            Some((Snowflake(2), Snowflake(3)))
+        );
+        assert_eq!(m.parts().count(), 2);
+        // The cache keeps it.
+        let back: Message = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert!(back.forwarded().is_some());
+    }
 
     #[test]
     fn opcode_roundtrip() {

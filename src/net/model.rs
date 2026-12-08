@@ -790,6 +790,11 @@ pub struct Message {
 pub struct MessageExtra {
     /// Mentioned users of a service message ("X added Y").
     pub mentioned: Vec<User>,
+    /// A forwarded message's content: a copy of the original, carrying the
+    /// id of the forwarding message and no author.
+    pub forwarded: Option<Box<Message>>,
+    /// Where the forwarded original is.
+    pub forwarded_from: Option<(ChannelId, MessageId)>,
 }
 
 impl fmt::Debug for Message {
@@ -818,6 +823,16 @@ impl Message {
                 .embeds
                 .iter()
                 .any(|e| e.kind.as_deref() == Some("gifv") && e.url.as_deref() == Some(c))
+    }
+
+    /// This message and, when it forwards one, the copy inside it: what to
+    /// look at when collecting media.
+    pub fn parts(&self) -> impl Iterator<Item = &Message> {
+        std::iter::once(self).chain(self.forwarded())
+    }
+
+    pub fn forwarded(&self) -> Option<&Message> {
+        self.extra.as_ref()?.forwarded.as_deref()
     }
 
     /// Users a service message is about (see [`MessageExtra::mentioned`]).

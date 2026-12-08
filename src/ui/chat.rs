@@ -393,6 +393,7 @@ fn message<'a>(
         p.text_normal
     };
     let editing = app.editing.as_ref().filter(|e| e.message == m.id);
+    let forwarded = m.forwarded().map(|f| forwarded_block(app, m, f));
     let mut body = column![].spacing(4).width(Length::Fill);
     if let Some(e) = editing {
         body = body.push(edit_box(app, e));
@@ -408,6 +409,9 @@ fn message<'a>(
         } else {
             body = body.push(content);
         }
+    }
+    if let Some(f) = forwarded {
+        body = body.push(f);
     }
     for a in &m.attachments {
         body = body.push(attachment(app, a));
@@ -585,6 +589,71 @@ fn message<'a>(
     } else {
         el
     }
+}
+
+/// "↪ Forwarded" and the copy of the original behind a quote bar.
+fn forwarded_block<'a>(app: &'a App, outer: &model::Message, f: &'a model::Message) -> El<'a> {
+    let p = app.theme.palette;
+    let mut col = column![
+        row![
+            icon(Icon::Reply, 14.0, p.text_muted),
+            text(tr("Forwarded"))
+                .size(13)
+                .font(theme::INTER_ITALIC)
+                .color(p.text_muted),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center)
+    ]
+    .spacing(4);
+    if !f.content.is_empty() && (!f.content_is_gif_link() || !app.show_embeds()) {
+        col = col.push(markdown::render(
+            app,
+            f.id,
+            &f.content,
+            p.text_normal,
+            app.chat_font(),
+        ));
+    }
+    for a in &f.attachments {
+        col = col.push(attachment(app, a));
+    }
+    for s in &f.stickers {
+        col = col.push(message_sticker(app, s, STICKER_SIZE, Some(f.id)));
+    }
+    if app.show_embeds() {
+        for card in super::embeds::message_embeds(app, f) {
+            col = col.push(card);
+        }
+    }
+    // The way back to the original, when we can see it.
+    let source = outer
+        .extra
+        .as_ref()
+        .and_then(|e| e.forwarded_from)
+        .filter(|(c, _)| app.chat.channels.contains_key(c));
+    if let Some((channel, message)) = source {
+        col = col.push(
+            button(
+                text(tr("Jump to original"))
+                    .size(12)
+                    .color(p.text_secondary),
+            )
+            .padding(0)
+            .on_press(ui(Ui::JumpTo { channel, message }))
+            .style(theme::link_button(p)),
+        );
+    }
+    row![
+        container(Space::new())
+            .width(3)
+            .height(Length::Fill)
+            .style(theme::rounded_bg(p.border, 2.0)),
+        col.width(Length::Fill),
+    ]
+    .spacing(10)
+    .height(Length::Shrink)
+    .into()
 }
 
 fn system_line(app: &App, c: &Channel, m: &model::Message) -> Option<system_message::Line> {

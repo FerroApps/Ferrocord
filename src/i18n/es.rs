@@ -2009,4 +2009,6 @@ pub static ES: &[(&str, &str)] = &[
         "Yay you made it, {name}!",
         "¡Bien, lo has conseguido, {name}!",
     ),
+    ("Forwarded", "Reenviado"),
+    ("Jump to original", "Ir al original"),
 ];
