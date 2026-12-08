@@ -436,6 +436,11 @@ fn message<'a>(
             body = body.push(card);
         }
     }
+    if app.show_embeds() {
+        for card in super::link_cards::cards(app, &m.content) {
+            body = body.push(card);
+        }
+    }
     if !m.components().is_empty() {
         body = body.push(super::components::view(app, m));
     }

@@ -241,6 +241,8 @@ pub enum Ui {
     JoinInputChanged(String),
     SubmitJoin,
     ConfirmJoin,
+    /// "Join" on an invite card: the join dialog, on that invite.
+    JoinFromCard(String),
     // -- discover
     OpenDiscover,
     CloseDiscover,
@@ -289,6 +291,8 @@ pub enum Ui {
 /// Completion of a `Task`.
 #[derive(Debug, Clone)]
 pub enum Done {
+    /// The invite behind a card (`None`: invalid).
+    InviteCard(String, Option<Box<crate::net::extras::InvitePreview>>),
     /// A text attachment arrived (`None`: it failed).
     Preview(crate::net::model::Snowflake, Option<Vec<u8>>),
     /// Quit: the bounded shutdown work finished (or ran out of time).

@@ -14,6 +14,7 @@ pub mod frame_stats;
 pub mod friends;
 pub mod icons;
 pub mod lightbox;
+pub mod link_cards;
 pub mod login;
 pub mod markdown;
 pub mod members;

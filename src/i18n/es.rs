@@ -2055,4 +2055,10 @@ pub static ES: &[(&str, &str)] = &[
         "Only the beginning is shown.",
         "Solo se muestra el principio.",
     ),
+    ("SERVER INVITE", "INVITACIÓN A UN SERVIDOR"),
+    (
+        "Online: {online} • Members: {members}",
+        "En línea: {online} • Miembros: {members}",
+    ),
+    ("Go to server", "Ir al servidor"),
 ];

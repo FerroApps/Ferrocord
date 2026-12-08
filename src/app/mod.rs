@@ -23,6 +23,7 @@ pub mod images;
 pub mod input;
 pub mod jump;
 pub mod lightbox;
+pub mod link_cards;
 #[cfg(test)]
 mod list_flows;
 pub mod markdown;
@@ -219,6 +220,8 @@ pub struct App {
     pub lightbox_zoom: f32,
     /// Text attachments whose preview is open.
     pub previews: text_preview::Previews,
+    /// What the links in the open channel point at.
+    pub cards: link_cards::Cards,
     /// The right-click menu of an image.
     pub image_menu: Option<media_menu::ImageMenu>,
     /// The message whose text is open for selection ("Select Text").
@@ -2364,6 +2367,7 @@ impl App {
             Done::Created(r) => self.on_created(r),
             Done::Admin(d) => self.on_admin_done(d),
             Done::Media(d) => self.on_media_done(d),
+            Done::InviteCard(code, found) => self.on_invite_card(code, found),
             Done::Preview(id, bytes) => {
                 self.on_preview(id, bytes);
                 Task::none()
@@ -2522,7 +2526,8 @@ impl App {
 
     fn request_images(&mut self) -> Task<Message> {
         self.decode_placeholders();
-        let profiles = self.request_profiles();
+        let link_cards = self.request_link_cards();
+        let profiles = Task::batch([self.request_profiles(), link_cards]);
         if self.cfg.mock {
             return profiles;
         }
@@ -2553,6 +2558,13 @@ impl App {
             && let Some(u) = p.icon_url(&self.cfg.cdn_url)
         {
             urls.push(u);
+        }
+        for found in self.cards.invites.values() {
+            if let link_cards::Lookup::Ready(p) = found
+                && let Some(u) = p.icon_url(&self.cfg.cdn_url)
+            {
+                urls.push(u);
+            }
         }
         // Authors in the pins / inbox popovers.
         for m in self
