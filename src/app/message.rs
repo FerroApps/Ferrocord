@@ -78,6 +78,10 @@ pub enum Ui {
     /// Shows an image or GIF full-window.
     OpenLightbox(Box<super::lightbox::Lightbox>),
     CloseLightbox,
+    /// Zoom the viewer in (`true`) or out.
+    LightboxZoom(bool),
+    /// Show the previous (-1) or next (1) image.
+    LightboxStep(i32),
     /// The "X" on a message's embeds: sets `SUPPRESS_EMBEDS` on the message.
     SuppressEmbeds(MessageId),
     Logout,

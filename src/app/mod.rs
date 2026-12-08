@@ -213,6 +213,8 @@ pub struct App {
     pub pending_link: Option<String>,
     /// Image shown full-window (a click on a chat image or GIF).
     pub lightbox: Option<lightbox::Lightbox>,
+    /// Zoom factor of the open viewer.
+    pub lightbox_zoom: f32,
     /// The right-click menu of an image.
     pub image_menu: Option<media_menu::ImageMenu>,
     /// The message whose text is open for selection ("Select Text").
@@ -393,6 +395,7 @@ impl App {
             toast_generation: 0,
             pending_link: None,
             lightbox: None,
+            lightbox_zoom: 1.0,
             image_menu: None,
             selecting: None,
             boot_at,
@@ -1420,7 +1423,13 @@ impl App {
                 self.pending_link = None;
                 Task::none()
             }
+            Ui::LightboxZoom(closer) => {
+                self.lightbox_zoom = lightbox::zoom_step(self.lightbox_zoom, closer);
+                Task::none()
+            }
+            Ui::LightboxStep(delta) => self.lightbox_step(delta),
             Ui::OpenLightbox(lb) => {
+                self.lightbox_zoom = 1.0;
                 self.lightbox = Some(*lb);
                 self.request_images()
             }
@@ -1484,6 +1493,21 @@ impl App {
             | Ui::ToggleAutoplayGifs => self.update_cosmetics(u),
             other => self.update_action(other),
         }
+    }
+
+    fn lightbox_step(&mut self, delta: i32) -> Task<Message> {
+        let found = self.lightbox.as_ref().and_then(|lb| {
+            let w = self.chat.messages.get(&self.open_channel()?)?;
+            lightbox::neighbour(&w.messages, &lb.key, delta)
+        });
+        let Some(a) = found else {
+            return Task::none();
+        };
+        let animated = self.media_anim(&preview_key(a)).is_some();
+        let next = lightbox::Lightbox::attachment(a, animated);
+        self.lightbox = Some(next);
+        self.lightbox_zoom = 1.0;
+        self.request_images()
     }
 
     /// Typing indicator after the composer text changed.
@@ -2888,6 +2912,14 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
         }) if modifiers.command() && c.as_str().eq_ignore_ascii_case("v") => {
             Some(Message::Ui(Ui::Paste))
         }
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowLeft),
+            ..
+        }) if status == iced::event::Status::Ignored => Some(Message::Ui(Ui::LightboxStep(-1))),
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowRight),
+            ..
+        }) if status == iced::event::Status::Ignored => Some(Message::Ui(Ui::LightboxStep(1))),
         // Ctrl+K: "Find or start a conversation".
         iced::Event::Keyboard(Key::KeyPressed {
             key: K::Character(c),

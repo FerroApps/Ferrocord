@@ -11,6 +11,7 @@ pub enum Icon {
     AtSign,
     Bell,
     ChevronDown,
+    ChevronLeft,
     ChevronRight,
     CirclePlus,
     Compass,
@@ -78,7 +79,11 @@ pub enum Icon {
     UserPlus,
 }
 
-const ALL: [(Icon, &[u8]); 68] = [
+const ALL: [(Icon, &[u8]); 69] = [
+    (
+        Icon::ChevronLeft,
+        include_bytes!("../../assets/icons/chevron-left.svg"),
+    ),
     (
         Icon::AtSign,
         include_bytes!("../../assets/icons/at-sign.svg"),

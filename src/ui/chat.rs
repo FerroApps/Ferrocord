@@ -19,8 +19,7 @@ use super::{
 use crate::app::actions::{composer_id, edit_id, search_id};
 use crate::app::composer;
 use crate::app::emoji::{self, PickerTarget};
-use crate::app::lightbox::{Lightbox, proxy_resized};
-use crate::app::media_menu::ImageRef;
+use crate::app::lightbox::Lightbox;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
 use crate::app::{App, Message, Ui, View, emoji_url, jump, now_ms, preview_key};
@@ -1289,18 +1288,8 @@ fn attachment<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
     }
     if a.is_image() {
         let key = preview_key(a);
-        let (nw, nh) = (a.width.unwrap_or(400), a.height.unwrap_or(300));
-        let base = a.proxy_url.as_deref().unwrap_or(&a.url);
         // GIFs keep their chat-size animation; still images get a sharper copy.
-        let full = (app.media_anim(&key).is_none() && !base.starts_with("mock://"))
-            .then(|| proxy_resized(base, nw, nh, 1920, 1080));
-        let zoom = Lightbox {
-            key: key.clone(),
-            full,
-            width: nw,
-            height: nh,
-            image: Some(ImageRef::attachment(a, &key)),
-        };
+        let zoom = Lightbox::attachment(a, app.media_anim(&key).is_some());
         return image_box(app, &key, a.width, a.height, zoom);
     }
     if let Some(clip) = Clip::from_sound(a) {
