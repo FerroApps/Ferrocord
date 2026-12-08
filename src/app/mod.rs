@@ -404,6 +404,8 @@ impl App {
             pending_link: None,
             lightbox: None,
             lightbox_zoom: 1.0,
+            previews: Default::default(),
+            cards: Default::default(),
             image_menu: None,
             selecting: None,
             boot_at,
