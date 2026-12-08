@@ -6,8 +6,9 @@ use iced::widget::text_editor::{Action, Edit};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::emoji;
+use super::message_actions::MsgDone;
 use super::nitro::Usable;
-use super::permissions::{MENTION_EVERYONE, VIEW_CHANNEL};
+use super::permissions::{CREATE_PUBLIC_THREADS, MENTION_EVERYONE, VIEW_CHANNEL};
 use super::{App, Done, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
@@ -27,6 +28,12 @@ pub enum ComposeUi {
     FileDescription(String),
     FileSpoiler,
     SaveFile,
+    /// The "+" menu of the message box.
+    TogglePlus,
+    UploadFiles,
+    OpenThread,
+    ThreadName(String),
+    CreateThread,
     CloseDialog,
 }
 
@@ -38,7 +45,15 @@ const SPOILER_PREFIX: &str = "SPOILER_";
 #[derive(Debug, Clone)]
 pub enum Dialog {
     File(FileDialog),
+    /// A thread of the channel, not tied to a message.
+    Thread {
+        channel: ChannelId,
+        name: String,
+    },
 }
+
+/// Longest thread name Discord accepts, in characters.
+const THREAD_NAME_MAX: usize = 100;
 
 /// Name, alt text and spoiler mark of an attachment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,6 +281,8 @@ pub struct ComposeState {
     /// Names inserted by the autocomplete, with what to send for them.
     pub picks: Vec<(String, String)>,
     pub dialog: Option<Dialog>,
+    /// The "+" menu is open.
+    pub plus: bool,
 }
 
 /// Picks remembered at once (more mentions than a message can ping).
@@ -273,7 +290,8 @@ const MAX_PICKS: usize = 100;
 
 impl ComposeState {
     pub fn close(&mut self) -> bool {
-        let open = !self.suggestions.is_empty();
+        let open = !self.suggestions.is_empty() || self.plus;
+        self.plus = false;
         self.suggestions.clear();
         self.selected = 0;
         open
@@ -342,6 +360,33 @@ impl App {
                 }
                 Task::none()
             }
+            ComposeUi::TogglePlus => {
+                let open = !self.compose.plus;
+                self.compose.close();
+                self.compose.plus = open;
+                Task::none()
+            }
+            ComposeUi::UploadFiles => {
+                self.compose.plus = false;
+                self.update_ui(Ui::PickFiles)
+            }
+            ComposeUi::OpenThread => {
+                self.compose.plus = false;
+                if let Some(channel) = self.open_chan() {
+                    self.compose.dialog = Some(Dialog::Thread {
+                        channel,
+                        name: String::new(),
+                    });
+                }
+                Task::none()
+            }
+            ComposeUi::ThreadName(n) => {
+                if let Some(Dialog::Thread { name, .. }) = self.compose.dialog.as_mut() {
+                    *name = n.chars().take(THREAD_NAME_MAX).collect();
+                }
+                Task::none()
+            }
+            ComposeUi::CreateThread => self.create_channel_thread(),
             ComposeUi::CloseDialog => {
                 self.compose.dialog = None;
                 Task::none()
@@ -399,6 +444,40 @@ impl App {
         }
         self.compose.close();
         iced::widget::operation::focus(super::actions::composer_id())
+    }
+
+    /// Whether the open channel takes new public threads from the user.
+    pub fn can_create_thread(&self, c: ChannelId) -> bool {
+        self.chat
+            .channels
+            .get(&c)
+            .is_some_and(|ch| ch.kind == ChannelKind::Text)
+            && self.chat.channel_permissions(c) & CREATE_PUBLIC_THREADS != 0
+    }
+
+    fn create_channel_thread(&mut self) -> Task<Message> {
+        let Some(Dialog::Thread { channel, name }) = &self.compose.dialog else {
+            return Task::none();
+        };
+        let (channel, name) = (*channel, name.trim().to_owned());
+        let guild = self.chat.channels.get(&channel).and_then(|c| c.guild_id);
+        let (false, Some(guild)) = (name.is_empty(), guild) else {
+            return Task::none();
+        };
+        self.compose.dialog = None;
+        if self.cfg.mock || !self.can_create_thread(channel) {
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        Task::perform(
+            async move { rest.create_channel_thread(channel, &name).await },
+            move |r| {
+                Message::Done(Done::Msg(MsgDone::ThreadCreated(
+                    guild,
+                    r.map_err(|e| e.user_message()),
+                )))
+            },
+        )
     }
 
     /// "/nick": changes (or resets) the user's nickname here.

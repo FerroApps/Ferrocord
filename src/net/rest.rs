@@ -520,6 +520,27 @@ impl RestClient {
             .map_or(Snowflake(message.0), Snowflake))
     }
 
+    /// `POST /channels/{c}/threads` — a public thread without a starter
+    /// message. Returns its id.
+    pub async fn create_channel_thread(&self, channel: ChannelId, name: &str) -> Result<ChannelId> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/threads"),
+                Some(serde_json::json!({
+                    "name": name,
+                    "type": 11,
+                    "auto_archive_duration": 4320,
+                })),
+            )
+            .await?;
+        v.get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse().ok())
+            .map(Snowflake)
+            .ok_or_else(|| Error::Protocol("thread without an id".into()))
+    }
+
     /// `PATCH /channels/{c}/messages/{m}` — edits the content of one of the
     /// user's own messages. Returns the updated message.
     pub async fn edit_message(

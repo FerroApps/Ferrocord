@@ -2151,4 +2151,5 @@ pub static ES: &[(&str, &str)] = &[
     ("File name", "Nombre del archivo"),
     ("Description (alt text)", "Descripción (texto alternativo)"),
     ("Mark as spoiler", "Marcar como spoiler"),
+    ("Upload a File", "Subir un archivo"),
 ];

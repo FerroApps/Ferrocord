@@ -1423,6 +1423,9 @@ fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     for u in app.uploads.iter().filter(|u| u.channel == c.id) {
         col = col.push(upload_strip(app, u));
     }
+    if let Some(menu) = super::compose::plus_menu(app, c.id) {
+        col = col.push(menu);
+    }
     if let Some(list) = super::compose::suggestions(app) {
         col = col.push(list);
     }
@@ -1482,7 +1485,10 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     };
     container(
         row![
-            tools_end(tool(Icon::CirclePlus, Some(Ui::PickFiles))),
+            tools_end(tool(
+                Icon::CirclePlus,
+                Some(crate::app::compose::ComposeUi::TogglePlus.into())
+            )),
             input,
             tools_end(tool(Icon::Gif, Some(Ui::OpenGifPicker))),
             tools_end(tool(Icon::Sticker, Some(Ui::OpenStickerPicker))),
