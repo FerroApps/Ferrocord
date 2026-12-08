@@ -893,6 +893,7 @@ impl ChatState {
                     count: 1,
                     me: true,
                     burst_count: 0,
+                    burst_colors: Vec::new(),
                 });
                 Some(ReactionChange::Added)
             }
@@ -933,6 +934,7 @@ impl ChatState {
                 count: 1,
                 me: true,
                 burst_count: 0,
+                burst_colors: Vec::new(),
             }),
             (Some(i), false) => {
                 let r = &mut m.reactions[i];
@@ -988,6 +990,7 @@ impl ChatState {
                         count: 1,
                         me: is_me,
                         burst_count: u32::from(*burst),
+                        burst_colors: Vec::new(),
                     }),
                 }
             }

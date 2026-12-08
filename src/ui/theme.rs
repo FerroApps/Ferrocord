@@ -864,6 +864,31 @@ pub fn reaction_pill(p: Palette, me: bool) -> impl Fn(&Theme, button::Status) ->
     }
 }
 
+/// A reaction pill with super reactions: ringed in the effect's colour.
+pub fn burst_pill(
+    p: Palette,
+    rgb: Option<u32>,
+    me: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let ring = rgb.map_or(p.accent, |c| {
+        Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    });
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let a = if hovered || me { 0.28 } else { 0.16 };
+        button::Style {
+            background: Some(Background::Color(Color { a, ..ring })),
+            text_color: p.text_normal,
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: ring,
+            },
+            ..Default::default()
+        }
+    }
+}
+
 /// Text-like button (links, spoiler reveal).
 /// Outlined button on a coloured notice bar (the update banner), like the
 /// official client's notice buttons.

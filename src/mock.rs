@@ -706,6 +706,7 @@ pub fn history(channel: ChannelId) -> Vec<Message> {
                         count,
                         me,
                         burst_count: 0,
+                        burst_colors: Vec::new(),
                     })
                     .collect();
                 m
@@ -868,6 +869,7 @@ fn general(channel: ChannelId) -> Vec<Message> {
         count,
         me,
         burst_count: 0,
+        burst_colors: Vec::new(),
     };
     v[3].reactions = vec![
         react(Emoji::unicode("👍"), 3, true),

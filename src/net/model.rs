@@ -427,6 +427,9 @@ pub struct Reaction {
     /// How many of `count` are burst ("super") reactions.
     #[serde(default)]
     pub burst_count: u32,
+    /// Colours of the burst effect, `0xRRGGBB`.
+    #[serde(default)]
+    pub burst_colors: Vec<u32>,
 }
 
 /// The message a reply points at, as shown in the reply header.

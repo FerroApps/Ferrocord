@@ -3,7 +3,7 @@
 use crate::i18n::tr;
 use std::time::Duration;
 
-use iced::widget::{button, column, container, mouse_area, row, scrollable, text, tooltip};
+use iced::widget::{button, column, container, mouse_area, row, scrollable, stack, text, tooltip};
 use iced::{Alignment, Length, Padding};
 
 use super::emoji_font::emoji_text;
@@ -20,6 +20,8 @@ const DIALOG_W: f32 = 520.0;
 const DIALOG_H: f32 = 420.0;
 const TABS_W: f32 = 132.0;
 const TOOLTIP_W: f32 = 240.0;
+const SPARKLE_W: f32 = 28.0;
+const SPARKLE_H: f32 = 22.0;
 
 /// The emoji of a reaction at `size` (custom emoji image, animated when
 /// decoded and `animate`, or the Twemoji glyph).
@@ -56,9 +58,23 @@ pub fn pill<'a>(
     re: &'a Reaction,
 ) -> El<'a> {
     let p = app.theme.palette;
+    let burst_pill = re.burst_count > 0;
+    let mut emoji = face(app, &re.emoji, 18.0, true);
+    if burst_pill {
+        // A fixed box, so the effect never moves the pill.
+        let slot = container(emoji).center_x(SPARKLE_W).center_y(SPARKLE_H);
+        let hovered =
+            app.reactions.hovered.as_ref().is_some_and(|k| {
+                k.message == m.id && k.emoji == reactions::emoji_identity(&re.emoji)
+            });
+        emoji = match app.reactions.sparkle.as_ref().filter(|_| hovered) {
+            Some(a) => stack![slot, message_anim(app, a, SPARKLE_W, SPARKLE_H)].into(),
+            None => slot.into(),
+        };
+    }
     let button = button(
         row![
-            face(app, &re.emoji, 18.0, true),
+            emoji,
             text(re.count.to_string())
                 .size(14)
                 .font(INTER_MEDIUM)
@@ -70,6 +86,15 @@ pub fn pill<'a>(
     .padding(Padding::from([2, 6]))
     .on_press(ui(Ui::ToggleReaction(m.id, re.emoji.clone())))
     .style(theme::reaction_pill(p, re.me));
+    let button = if burst_pill {
+        button.style(theme::burst_pill(
+            p,
+            re.burst_colors.first().copied(),
+            re.me,
+        ))
+    } else {
+        button
+    };
     let (burst, count) = pill_kind(re);
     let key = ReactionKey::new(channel, m.id, &re.emoji, burst);
     let tip = container(

@@ -818,7 +818,24 @@ pub struct WireReaction {
     /// `{ burst, normal }` (burst = super reactions).
     #[serde(default, deserialize_with = "super::cosmetics::lenient")]
     pub count_details: Option<WireCountDetails>,
+    /// `"#rrggbb"` strings.
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub burst_colors: Option<Vec<String>>,
 }
+
+/// At most [`MAX_BURST_COLORS`] readable `#rrggbb` colours.
+fn burst_colors(raw: Option<Vec<String>>) -> Vec<u32> {
+    raw.unwrap_or_default()
+        .iter()
+        .filter_map(|c| {
+            let hex = c.strip_prefix('#')?;
+            (hex.len() == 6).then(|| u32::from_str_radix(hex, 16).ok())?
+        })
+        .take(MAX_BURST_COLORS)
+        .collect()
+}
+
+const MAX_BURST_COLORS: usize = 4;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WireCountDetails {
@@ -1038,6 +1055,7 @@ impl WireMessage {
                 count: r.count,
                 me: r.me,
                 burst_count: r.count_details.map_or(0, |d| d.burst),
+                burst_colors: burst_colors(r.burst_colors),
             })
             .collect();
         let mut extra = MessageExtra::default();
@@ -2306,5 +2324,20 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::burst_colors;
+
+    #[test]
+    fn only_readable_burst_colours_are_kept() {
+        let raw = ["#ff0080", "red", "#12345", "#zzzzzz", "#000001"];
+        assert_eq!(
+            burst_colors(Some(raw.map(String::from).to_vec())),
+            [0xff0080, 1]
+        );
+        assert!(burst_colors(None).is_empty());
     }
 }
