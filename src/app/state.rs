@@ -1623,8 +1623,10 @@ fn own_pending_echo(w: &MessageWindow, m: &Message) -> bool {
 pub fn continues_group(a: &Message, b: &Message) -> bool {
     a.author.id == b.author.id
         && b.reply_to.is_none()
+        // A command answer shows its own header.
+        && b.interaction().is_none()
         && b.kind == 0
-        && matches!(a.kind, 0 | 19)
+        && matches!(a.kind, 0 | 19 | 20 | 23)
         && b.timestamp_ms().saturating_sub(a.timestamp_ms()) < GROUP_WINDOW_MS
 }
 

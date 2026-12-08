@@ -802,6 +802,7 @@ pub struct MessageExtra {
     pub forwarded_from: Option<(ChannelId, MessageId)>,
     pub poll: Option<crate::net::content::Poll>,
     pub components: Vec<crate::net::content::Component>,
+    pub interaction: Option<crate::net::content::Interaction>,
 }
 
 impl fmt::Debug for Message {
@@ -894,6 +895,10 @@ impl Message {
 
     pub fn components(&self) -> &[crate::net::content::Component] {
         self.extra.as_ref().map_or(&[], |e| &e.components)
+    }
+
+    pub fn interaction(&self) -> Option<&crate::net::content::Interaction> {
+        self.extra.as_ref()?.interaction.as_ref()
     }
 
     pub fn poll(&self) -> Option<&crate::net::content::Poll> {

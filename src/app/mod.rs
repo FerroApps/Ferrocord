@@ -2568,6 +2568,11 @@ impl App {
                 {
                     urls.push(u);
                 }
+                if let Some(i) = m.interaction()
+                    && let Some(u) = self.rest.avatar_url(&i.user, 80)
+                {
+                    urls.push(u);
+                }
                 for r in m.reactions.iter().filter_map(|r| r.emoji.id) {
                     urls.push(emoji_url(&self.cfg.cdn_url, r));
                 }

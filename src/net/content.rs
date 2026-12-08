@@ -166,6 +166,42 @@ impl From<WirePoll> for Poll {
     }
 }
 
+/// The slash (or context menu) command a bot message answers.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Interaction {
+    pub user: super::model::User,
+    /// Command name; empty when the payload did not carry it.
+    pub name: String,
+}
+
+impl std::fmt::Debug for Interaction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Interaction")
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireInteraction {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub user: Option<super::types::WireUser>,
+}
+
+/// From `interaction` (carries the name) and `interaction_metadata` (the
+/// current shape, which may not).
+pub fn interaction(
+    old: Option<WireInteraction>,
+    metadata: Option<WireInteraction>,
+) -> Option<Interaction> {
+    let old = old.unwrap_or_default();
+    let metadata = metadata.unwrap_or_default();
+    Some(Interaction {
+        user: metadata.user.or(old.user)?.into(),
+        name: old.name.or(metadata.name).unwrap_or_default(),
+    })
+}
+
 /// Bounds on a component tree (Discord allows 40 components in all).
 const MAX_CHILDREN: usize = 40;
 const MAX_DEPTH: u8 = 4;
@@ -402,6 +438,18 @@ mod tests {
         let mut count = 0;
         components(vec![nested])[0].walk(&mut |_| count += 1);
         assert_eq!(count, u32::from(MAX_DEPTH));
+    }
+
+    #[test]
+    fn a_command_answer_knows_who_used_what() {
+        let wire = |v| serde_json::from_value::<WireInteraction>(v).ok();
+        let i = interaction(
+            wire(serde_json::json!({"name": "play", "user": {"id": "1", "username": "ana"}})),
+            wire(serde_json::json!({"user": {"id": "1", "username": "ana"}})),
+        )
+        .unwrap();
+        assert_eq!((i.name.as_str(), i.user.username.as_str()), ("play", "ana"));
+        assert!(interaction(None, None).is_none());
     }
 
     #[test]

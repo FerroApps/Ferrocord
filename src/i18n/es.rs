@@ -2026,4 +2026,6 @@ pub static ES: &[(&str, &str)] = &[
         "This audio could not be played.",
         "No se pudo reproducir este audio.",
     ),
+    ("{name} used a command", "{name} ha usado un comando"),
+    ("{name} used /{command}", "{name} ha usado /{command}"),
 ];

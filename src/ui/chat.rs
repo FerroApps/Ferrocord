@@ -524,12 +524,10 @@ fn message<'a>(
             column![name_row, body].spacing(2).width(Length::Fill)
         ]
         .padding(Padding::from([2, 0]).right(48));
-        match preview {
-            Some(pv) => column![
-                container(reply_header(app, c, m, &pv)).padding(Padding::ZERO.top(16)),
-                main
-            ]
-            .into(),
+        let preview = preview.map(|pv| reply_header(app, c, m, &pv));
+        let header = preview.or_else(|| command_header(app, c, m));
+        match header {
+            Some(header) => column![container(header).padding(Padding::ZERO.top(16)), main].into(),
             None => container(main).padding(Padding::ZERO.top(16)).into(),
         }
     };
@@ -569,7 +567,8 @@ fn message<'a>(
             .into(),
         None => container(bar).width(Length::Fill).into(),
     };
-    let interactive = !m.pending && !m.failed && matches!(m.kind, 0 | 19) && editing.is_none();
+    let interactive =
+        !m.pending && !m.failed && matches!(m.kind, 0 | 19 | 20 | 23) && editing.is_none();
     let el: El<'a> = if interactive {
         let overlay = container(action_bar(app, c, m))
             .width(Length::Fill)
@@ -812,6 +811,33 @@ fn reply_header<'a>(
         _ => El::from(pressable),
     });
     r.into()
+}
+
+/// "╭─ (avatar) name used /command" above a bot's answer.
+fn command_header<'a>(app: &'a App, c: &'a Channel, m: &'a model::Message) -> Option<El<'a>> {
+    let p = app.theme.palette;
+    let i = m.interaction()?;
+    let guild = m.guild_id.or(c.guild_id);
+    let name = app.chat.display_name(guild, &i.user);
+    let line = if i.name.is_empty() {
+        trf(tr("{name} used a command"), &[("name", &name)])
+    } else {
+        trf(
+            tr("{name} used /{command}"),
+            &[("name", &name), ("command", &i.name)],
+        )
+    };
+    Some(
+        row![
+            container(icon(Icon::ReplySpine, 24.0, p.text_muted))
+                .padding(Padding::ZERO.left(36).top(6)),
+            avatar(app, &i.user, 16.0),
+            emoji_text(line, 14.0, p.text_secondary, INTER, false),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .into(),
+    )
 }
 
 fn reactions_row<'a>(app: &'a App, c: &'a Channel, m: &'a model::Message) -> El<'a> {
@@ -1162,12 +1188,12 @@ fn compact_line<'a>(
         row![time, container(name).padding(Padding::ZERO.right(6)), body].into()
     };
     let row = container(row).padding(Padding::from([1, 0]).right(48));
-    match preview {
-        Some(pv) if !grouped => column![
-            container(reply_header(app, c, m, pv)).padding(Padding::ZERO.top(6)),
-            row
-        ]
-        .into(),
+    let header = preview
+        .filter(|_| !grouped)
+        .map(|pv| reply_header(app, c, m, pv))
+        .or_else(|| command_header(app, c, m));
+    match header {
+        Some(header) => column![container(header).padding(Padding::ZERO.top(6)), row].into(),
         _ => container(row)
             .padding(Padding::ZERO.top(if grouped { 0 } else { 4 }))
             .into(),
