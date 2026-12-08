@@ -177,6 +177,13 @@ type Saved = (u64, String, Picks);
 #[derive(Default)]
 pub struct Drafts(HashMap<ChannelId, (String, Picks)>);
 
+/// Drafts are the user's unsent words: never printed.
+impl std::fmt::Debug for Drafts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Drafts({})", self.0.len())
+    }
+}
+
 impl Drafts {
     pub fn save(&mut self, c: ChannelId, text: String, picks: Picks) {
         if text.trim().is_empty() {
