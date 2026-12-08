@@ -1470,3 +1470,16 @@ fn multipart_body(
     });
     reqwest::Body::wrap_stream(s)
 }
+
+#[cfg(test)]
+mod silent_tests {
+    use super::*;
+
+    #[test]
+    fn silent_prefix_becomes_a_flag() {
+        let body = create_message_body(Snowflake(1), "@silent hi", "n", None);
+        assert_eq!((body.content, body.flags), ("hi", Some(4096)));
+        let body = create_message_body(Snowflake(1), "@silently", "n", None);
+        assert_eq!((body.content, body.flags), ("@silently", None));
+    }
+}

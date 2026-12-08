@@ -1785,7 +1785,7 @@ impl App {
         self.reply = None;
         let Some(pending) = self.chat.push_pending(
             c,
-            content.clone(),
+            crate::net::rest::split_silent(&content).0.to_owned(),
             nonce.clone(),
             now,
             reply.map(|r| r.message),
