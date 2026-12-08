@@ -143,11 +143,11 @@ pub fn view(app: &App) -> El<'_> {
 
 /// Base content + discover page + popup slots + voice user menu + incoming
 /// call + add-server dialog + folder dialog + reactions dialog + message
-/// action dialog +
+/// action dialog + message box dialog +
 /// conversation switcher + settings + server settings + admin dialog +
 /// channel dialog + role/member dialog + link dialog + image viewer +
 /// image menu + full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 11 + 1 + 1 + 1;
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 12 + 1 + 1 + 1;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {

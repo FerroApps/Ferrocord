@@ -1413,32 +1413,29 @@ fn file_card<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
 }
 
 fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
-    let mut col = column![].padding(Padding::from([0, 16]));
-    if let Some(r) = reply_bar(app, c) {
-        col = col.push(r);
-    }
-    if !app.draft.is_empty() {
-        col = col.push(draft_strip(app));
-    }
-    for u in app.uploads.iter().filter(|u| u.channel == c.id) {
-        col = col.push(upload_strip(app, u));
-    }
-    if let Some(menu) = super::compose::plus_menu(app, c.id) {
-        col = col.push(menu);
-    }
-    if let Some(list) = super::compose::suggestions(app) {
-        col = col.push(list);
-    }
-    if let Some(bar) = super::compose::format_bar(app) {
-        col = col.push(bar);
-    }
-    if let Some(counter) = super::compose::counter(app) {
-        col = col.push(counter);
-    }
-    if let Some(note) = super::compose::slowmode(app, c.id) {
-        col = col.push(note);
-    }
-    col = col.push(composer_bar(app, c));
+    // Every row keeps its slot, shown or not: a row appearing above the
+    // message box must not move it in the widget tree, or the editor would
+    // lose focus while typing.
+    let drafts = (!app.draft.is_empty()).then(|| draft_strip(app));
+    let uploads = column(
+        app.uploads
+            .iter()
+            .filter(|u| u.channel == c.id)
+            .map(|u| upload_strip(app, u)),
+    );
+    let slot = |row: Option<El<'a>>| row.unwrap_or_else(super::empty);
+    let col = column![
+        slot(reply_bar(app, c)),
+        slot(drafts),
+        uploads,
+        slot(super::compose::plus_menu(app, c.id)),
+        slot(super::compose::suggestions(app)),
+        slot(super::compose::format_bar(app)),
+        slot(super::compose::counter(app)),
+        slot(super::compose::slowmode(app, c.id)),
+        composer_bar(app, c),
+    ]
+    .padding(Padding::from([0, 16]));
     column![col, typing(app, c)].into()
 }
 
