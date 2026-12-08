@@ -1781,8 +1781,19 @@ impl App {
         content = compose::apply_picks(&content, &self.compose.picks);
         let mut tts = false;
         if self.draft.is_empty() {
-            match compose::command(&content) {
-                Some(compose::Command::Text(t)) => content = t,
+            // A transform plugin sees the text as typed and may rewrite
+            // it (or not) itself: text built-ins would preempt it.
+            let running = self.plugins.is_running();
+            let plugin_text = running && self.plugins.has_transform();
+            // A plugin command of the same name wins over the built-in.
+            let plugin_command = running
+                && content
+                    .strip_prefix('/')
+                    .and_then(|s| s.split_whitespace().next())
+                    .is_some_and(|n| self.plugins.command(n).is_some());
+            match compose::command(&content).filter(|_| !plugin_command) {
+                Some(compose::Command::Text(t)) if !plugin_text => content = t,
+                Some(compose::Command::Text(_)) => {}
                 Some(compose::Command::Tts(t)) => {
                     content = t;
                     tts = true;
@@ -1801,7 +1812,8 @@ impl App {
         if content.is_empty() {
             return Task::none();
         }
-        if let Some(t) = self.plugin_intercept_send(c, &content) {
+        // The transform path cannot carry the TTS flag.
+        if !tts && let Some(t) = self.plugin_intercept_send(c, &content) {
             return t;
         }
         self.composer.clear();
