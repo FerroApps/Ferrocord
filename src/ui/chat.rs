@@ -1355,10 +1355,8 @@ fn file_card<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
             text: body,
             truncated,
         }) => {
-            let code = text(body.clone())
-                .font(theme::MONO)
-                .size(13)
-                .color(p.text_normal);
+            let lang = text_preview::extension(&a.filename);
+            let code = markdown::code_text(p, body, Some(&lang), 13.0);
             card = card.push(
                 container(code)
                     .width(Length::Fill)

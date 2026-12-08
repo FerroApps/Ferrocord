@@ -18,6 +18,7 @@ pub mod friends;
 pub mod gif_anim;
 pub mod gifs;
 pub mod guild_admin;
+pub mod highlight;
 pub mod images;
 pub mod input;
 pub mod jump;

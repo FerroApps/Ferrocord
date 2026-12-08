@@ -362,6 +362,19 @@ pub const INTER_ITALIC: Font = Font {
 };
 pub const MONO: Font = Font::MONOSPACE;
 
+/// Colour of a piece of a highlighted code block.
+pub fn syntax(p: Palette, kind: crate::app::highlight::Kind) -> Color {
+    use crate::app::highlight::Kind;
+    match kind {
+        Kind::Plain => p.text_normal,
+        Kind::Keyword => p.link,
+        Kind::Text | Kind::Added => p.success,
+        Kind::Number => p.mention_bar,
+        Kind::Comment => p.text_muted,
+        Kind::Removed => p.danger,
+    }
+}
+
 /// Twemoji (graphics CC-BY 4.0 by Twitter and jdecked/twemoji, COLRv0 build
 /// Apache-2.0 by Mozilla / Sable), renamed "Ferrocord Twemoji" so no system
 /// face can shadow it. Loaded by `emoji_font::install`.
