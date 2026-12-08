@@ -127,7 +127,10 @@ impl App {
             Ui::TogglePreview(a) => self.toggle_preview(*a),
             Ui::DismissNew => {
                 self.chat.new_marker = None;
-                Task::none()
+                match self.chat.held_unread {
+                    Some(c) => self.mark_read(c),
+                    None => Task::none(),
+                }
             }
             Ui::StartEdit(m) => self.start_edit(m),
             Ui::EditChanged(s) => {

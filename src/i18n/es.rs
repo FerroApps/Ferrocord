@@ -2074,4 +2074,9 @@ pub static ES: &[(&str, &str)] = &[
         "Could not pin the message: {e}",
         "No se pudo anclar el mensaje: {e}",
     ),
+    ("Mark Unread", "Marcar como no leído"),
+    (
+        "Could not mark the message as unread: {error}",
+        "No se pudo marcar el mensaje como no leído: {error}",
+    ),
 ];

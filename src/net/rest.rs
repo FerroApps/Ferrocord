@@ -666,6 +666,23 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// "Mark Unread": a manual ACK that moves the read position back to
+    /// `message`.
+    pub async fn ack_manual(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        mention_count: u32,
+    ) -> Result<()> {
+        self.request(
+            Method::POST,
+            &format!("/channels/{channel}/messages/{message}/ack"),
+            Some(serde_json::json!({ "manual": true, "mention_count": mention_count })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `POST /users/@me/remote-auth/login` — exchanges a QR-login ticket for
     /// the RSA-encrypted token.
     pub async fn remote_auth_login(&self, ticket: &str) -> Result<String> {

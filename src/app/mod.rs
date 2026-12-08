@@ -1467,7 +1467,9 @@ impl App {
             Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
-                if f && let Some(c) = self.open_channel() {
+                if f && let Some(c) = self.open_channel()
+                    && self.chat.held_unread != Some(c)
+                {
                     return self.mark_read(c);
                 }
                 Task::none()

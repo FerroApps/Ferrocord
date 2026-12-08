@@ -584,6 +584,14 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
             danger: false,
         });
     }
+    if regular {
+        v.push(Item {
+            icon: Icon::Mail,
+            label: tr("Mark Unread"),
+            action: MsgUi::MarkUnread(m).into(),
+            danger: false,
+        });
+    }
     if !msg.content.is_empty() {
         v.push(Item {
             icon: Icon::Copy,
