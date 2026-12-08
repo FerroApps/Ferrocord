@@ -538,6 +538,11 @@ pub struct Attachment {
     /// blurred while the real one loads.
     #[serde(default)]
     pub placeholder: Option<String>,
+    /// Voice messages: length and loudness samples (base64 bytes).
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub waveform: Option<String>,
 }
 
 impl fmt::Debug for Attachment {

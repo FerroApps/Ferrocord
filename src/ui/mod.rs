@@ -1,6 +1,7 @@
 //! Views: pure functions `&App -> Element<Message>`.
 
 pub mod anim_image;
+pub mod audio;
 pub mod channel_admin;
 pub mod chat;
 pub mod clock;

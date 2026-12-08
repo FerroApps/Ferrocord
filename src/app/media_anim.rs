@@ -359,6 +359,8 @@ mod tests {
             width: None,
             height: None,
             placeholder: None,
+            duration_ms: None,
+            waveform: None,
         }
     }
 

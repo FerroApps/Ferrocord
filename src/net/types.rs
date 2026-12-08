@@ -571,6 +571,10 @@ pub struct WireAttachment {
     pub height: Option<u32>,
     #[serde(default)]
     pub placeholder: Option<String>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub waveform: Option<String>,
 }
 
 impl From<WireAttachment> for Attachment {
@@ -585,6 +589,11 @@ impl From<WireAttachment> for Attachment {
             width: w.width,
             height: w.height,
             placeholder: w.placeholder.filter(|p| !p.is_empty() && p.len() <= 64),
+            duration_ms: w
+                .duration_secs
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .map(|s| (s * 1000.0) as u64),
+            waveform: w.waveform.filter(|s| !s.is_empty() && s.len() <= 1024),
         }
     }
 }

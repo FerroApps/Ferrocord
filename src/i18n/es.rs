@@ -2022,4 +2022,8 @@ pub static ES: &[(&str, &str)] = &[
         "Las interacciones con bots aún no son compatibles",
     ),
     ("Spoiler content", "Contenido oculto"),
+    (
+        "This audio could not be played.",
+        "No se pudo reproducir este audio.",
+    ),
 ];

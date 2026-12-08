@@ -341,6 +341,7 @@ fn video_view<'a>(
             height: height.or(Some(b.h)),
             poster: b.key.clone(),
             placeholder: None,
+            sound: None,
         };
         return video::inline(app, &clip);
     }

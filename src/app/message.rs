@@ -65,6 +65,8 @@ pub enum Ui {
     /// The seek slider moved to this position (ms).
     VideoSeekDrag(u64),
     VideoSeekRelease,
+    /// A click on the waveform: go there at once (ms).
+    VideoSeek(u64),
     VideoVolume(u8),
     VideoMute,
     VideoFullscreen,

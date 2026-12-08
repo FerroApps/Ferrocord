@@ -1199,6 +1199,9 @@ fn attachment<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
         };
         return image_box(app, &key, a.width, a.height, zoom);
     }
+    if let Some(clip) = Clip::from_sound(a) {
+        return super::audio::inline(app, a, &clip);
+    }
     if let Some(clip) = Clip::from_attachment(a) {
         return video::inline(app, &clip);
     }
