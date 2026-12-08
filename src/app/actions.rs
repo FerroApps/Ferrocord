@@ -291,6 +291,7 @@ impl App {
                     self.load_gif_favorites(),
                     self.request_gif_anims(),
                     self.prefetch_gif_favorites(),
+                    self.fetch_gif_categories(),
                 ])
             }
             Ui::GifPage(page) => {
@@ -786,7 +787,10 @@ impl App {
 
     pub(super) fn gif_search_due(&mut self, generation: u64) -> Task<Message> {
         match self.gif_picker.as_mut().and_then(|p| p.due(generation)) {
-            Some(q) => self.fetch_gifs(generation, q),
+            Some(q) => Task::batch([
+                self.fetch_gif_suggestions(generation, q.clone()),
+                self.fetch_gifs(generation, q),
+            ]),
             None => Task::none(),
         }
     }

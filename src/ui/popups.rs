@@ -175,28 +175,34 @@ fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
         Some(GifPage::Home) => {
             let fav_bg = favorites.first().and_then(|g| app.gif_thumb(&g.url));
             let trend_bg = gp.results.first().and_then(|g| app.gif_thumb(&g.url));
-            scroll(
-                row![
-                    gif_home_tile(
-                        app,
-                        tile_w,
-                        fav_bg,
-                        Icon::Star,
-                        tr("Favorites"),
-                        GifPage::Favorites
-                    ),
-                    gif_home_tile(
-                        app,
-                        tile_w,
-                        trend_bg,
-                        Icon::Gif,
-                        tr("Trending GIFs"),
-                        GifPage::Trending
-                    ),
-                ]
-                .spacing(GAP)
-                .into(),
-            )
+            let tiles = row![
+                gif_home_tile(
+                    app,
+                    tile_w,
+                    fav_bg,
+                    Icon::Star,
+                    tr("Favorites"),
+                    GifPage::Favorites
+                ),
+                gif_home_tile(
+                    app,
+                    tile_w,
+                    trend_bg,
+                    Icon::Gif,
+                    tr("Trending GIFs"),
+                    GifPage::Trending
+                ),
+            ]
+            .spacing(GAP);
+            let mut home = column![tiles].spacing(GAP);
+            for pair in gp.categories.chunks(2) {
+                let mut line = row![].spacing(GAP);
+                for name in pair {
+                    line = line.push(term_button(app, name, Length::Fixed(tile_w)));
+                }
+                home = home.push(line);
+            }
+            scroll(home.into())
         }
         Some(GifPage::Favorites) if favorites.is_empty() => notice(
             p,
@@ -223,10 +229,35 @@ fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
         .into(),
         None => Space::new().into(),
     };
-    container(column![container(header).padding(8), title, body].spacing(4))
+    // Related searches, under the box while searching.
+    let related: El<'a> = if gp.searching() && !gp.suggestions.is_empty() {
+        let mut line = row![].spacing(4);
+        for term in &gp.suggestions {
+            line = line.push(term_button(app, term, Length::Shrink));
+        }
+        scrollable(container(line).padding(Padding::from([0, 8])))
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new().width(0).scroller_width(0),
+            ))
+            .into()
+    } else {
+        Space::new().into()
+    };
+    container(column![container(header).padding(8), related, title, body].spacing(4))
         .width(GIF_PICKER_W)
         .height(GIF_PICKER_H)
         .style(theme::popup(p))
+        .into()
+}
+
+/// A category or related search: clicking it searches for it.
+fn term_button<'a>(app: &'a App, term: &'a str, width: Length) -> El<'a> {
+    let p = app.theme.palette;
+    button(text(term).size(13).font(INTER_MEDIUM))
+        .width(width)
+        .padding(Padding::from([6, 10]))
+        .on_press(ui(Ui::GifQuery(term.to_owned())))
+        .style(theme::secondary_button(p))
         .into()
 }
 

@@ -370,6 +370,27 @@ impl RestClient {
         Ok(wire.iter().filter_map(parse_gif).collect())
     }
 
+    /// `GET /gifs/trending` — the category names of the picker's home.
+    pub async fn gif_categories(&self) -> Result<Vec<String>> {
+        let v: Value = self
+            .get("/gifs/trending?provider=tenor&media_format=mp4&locale=en-US")
+            .await?;
+        Ok(gif_terms(v["categories"].as_array(), |c| {
+            c["name"].as_str()
+        }))
+    }
+
+    /// `GET /gifs/suggest` — searches related to `query`.
+    pub async fn gif_suggestions(&self, query: &str) -> Result<Vec<String>> {
+        let v: Value = self
+            .get(&format!(
+                "/gifs/suggest?q={}&provider=tenor&limit=5&locale=en-US",
+                percent_encode(query.trim())
+            ))
+            .await?;
+        Ok(gif_terms(v.as_array(), Value::as_str))
+    }
+
     /// `GET /users/@me` — validates the token.
     pub async fn me(&self) -> Result<User> {
         let u: WireUser = self.get("/users/@me").await.map_err(|e| match e {
@@ -1197,6 +1218,17 @@ pub fn parse_search(v: Value, guild: Option<GuildId>) -> Result<SearchPage> {
         }
     }
     Ok(SearchPage { total, messages })
+}
+
+/// Search terms from a GIF response, bounded (they come from a third party).
+fn gif_terms(list: Option<&Vec<Value>>, name: impl Fn(&Value) -> Option<&str>) -> Vec<String> {
+    list.into_iter()
+        .flatten()
+        .filter_map(name)
+        .filter(|s| !s.is_empty())
+        .take(20)
+        .map(|s| s.chars().take(40).collect())
+        .collect()
 }
 
 /// A poll to post.

@@ -208,6 +208,8 @@ pub enum ComposeDone {
     PollSent(Result<(), String>),
     /// The pause after typing ended: write the drafts.
     SaveDrafts(u64),
+    GifCategories(Vec<String>),
+    GifSuggestions(u64, Vec<String>),
 }
 
 /// Longest thread name Discord accepts, in characters.
@@ -818,6 +820,18 @@ impl App {
                 ));
             }
             ComposeDone::Voted { .. } | ComposeDone::PollSent(Ok(())) => {}
+            ComposeDone::GifCategories(list) => {
+                if let Some(p) = self.gif_picker.as_mut() {
+                    p.categories = list;
+                }
+            }
+            ComposeDone::GifSuggestions(generation, list) => {
+                if let Some(p) = self.gif_picker.as_mut()
+                    && p.generation == generation
+                {
+                    p.suggestions = list;
+                }
+            }
             ComposeDone::SaveDrafts(generation) => {
                 if generation == self.draft_generation {
                     self.persist_drafts();
@@ -925,6 +939,39 @@ impl App {
         {
             tracing::warn!(error = %e, "could not save the favorites");
         }
+    }
+
+    /// The home screen's categories; failing only leaves them out.
+    pub(super) fn fetch_gif_categories(&mut self) -> Task<Message> {
+        if self.cfg.mock {
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        Task::perform(async move { rest.gif_categories().await }, |r| {
+            Message::Done(Done::Compose(ComposeDone::GifCategories(
+                r.unwrap_or_default(),
+            )))
+        })
+    }
+
+    pub(super) fn fetch_gif_suggestions(
+        &mut self,
+        generation: u64,
+        query: String,
+    ) -> Task<Message> {
+        if self.cfg.mock || query.trim().is_empty() {
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        Task::perform(
+            async move { rest.gif_suggestions(&query).await },
+            move |r| {
+                Message::Done(Done::Compose(ComposeDone::GifSuggestions(
+                    generation,
+                    r.unwrap_or_default(),
+                )))
+            },
+        )
     }
 
     /// "/nick": changes (or resets) the user's nickname here.
