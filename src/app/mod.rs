@@ -155,6 +155,8 @@ pub struct App {
     pub reply: Option<ReplyDraft>,
     pub editing: Option<Editing>,
     pub pending_delete: Option<(ChannelId, MessageId)>,
+    /// Message actions: open dialogs and the like.
+    pub msg: message_actions::MsgState,
     pub menu: Option<MessageMenu>,
     /// Right-click menu of a user or channel.
     pub ctx_menu: Option<context::CtxMenu>,
@@ -363,6 +365,7 @@ impl App {
             reply: None,
             editing: None,
             pending_delete: None,
+            msg: Default::default(),
             menu: None,
             ctx_menu: None,
             emoji_picker: None,

@@ -438,6 +438,34 @@ impl RestClient {
         Ok(wire.into_domain())
     }
 
+    /// `POST /channels/{target}/messages` with a forward reference
+    /// (`type` 1) to `message` of `source`.
+    pub async fn forward_message(
+        &self,
+        target: ChannelId,
+        source: ChannelId,
+        source_guild: Option<GuildId>,
+        message: MessageId,
+        nonce: &str,
+    ) -> Result<()> {
+        let mut reference = serde_json::json!({
+            "type": 1,
+            "message_id": message.to_string(),
+            "channel_id": source.to_string(),
+            "fail_if_not_exists": false,
+        });
+        if let Some(g) = source_guild {
+            reference["guild_id"] = g.to_string().into();
+        }
+        self.request(
+            Method::POST,
+            &format!("/channels/{target}/messages"),
+            Some(serde_json::json!({ "nonce": nonce, "message_reference": reference })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `PATCH /channels/{c}/messages/{m}` — edits the content of one of the
     /// user's own messages. Returns the updated message.
     pub async fn edit_message(

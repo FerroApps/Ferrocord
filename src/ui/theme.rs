@@ -725,6 +725,12 @@ pub fn presence_color(p: &Palette, status: crate::net::model::Presence) -> Color
 }
 
 /// Floating menu / popover (context menu, emoji picker, status menu).
+/// The dimmed backdrop behind a dialog.
+pub const SCRIM: Color = Color {
+    a: 0.7,
+    ..Color::BLACK
+};
+
 pub fn popup(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(p.bg_elevated)),

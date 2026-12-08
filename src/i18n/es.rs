@@ -2079,4 +2079,13 @@ pub static ES: &[(&str, &str)] = &[
         "Could not mark the message as unread: {error}",
         "No se pudo marcar el mensaje como no leído: {error}",
     ),
+    ("Forward", "Reenviar"),
+    ("Forward To", "Reenviar a"),
+    ("Send", "Enviar"),
+    ("Sent", "Enviado"),
+    ("Add an optional message", "Añade un mensaje opcional"),
+    (
+        "Could not forward the message: {e}",
+        "No se pudo reenviar el mensaje: {e}",
+    ),
 ];

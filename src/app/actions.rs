@@ -99,6 +99,7 @@ impl App {
         self.gif_picker = None;
         self.sticker_picker = None;
         self.pending_delete = None;
+        self.msg.close_dialog();
         self.highlight = None;
     }
 
@@ -694,7 +695,8 @@ impl App {
         {
             return Task::none();
         }
-        if self.pending_delete.take().is_some()
+        if self.msg.close_dialog()
+            || self.pending_delete.take().is_some()
             || self.pending_link.take().is_some()
             || self.reactions.dialog.take().is_some()
         {
