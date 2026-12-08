@@ -6,6 +6,7 @@ pub mod channel_admin;
 pub mod chat;
 pub mod clock;
 pub mod components;
+pub mod compose;
 pub mod context_menu;
 pub mod cosmetics;
 pub mod embeds;

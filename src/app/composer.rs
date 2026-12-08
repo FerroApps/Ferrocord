@@ -9,6 +9,7 @@ use std::sync::Arc;
 use iced::keyboard::{Key, key::Named};
 use iced::widget::text_editor::{Action, Binding, Content, Edit, KeyPress, Status};
 
+use super::compose::ComposeUi;
 use super::message::Ui;
 use crate::net::model::ChannelId;
 
@@ -64,6 +65,12 @@ impl Composer {
         edit
     }
 
+    /// Inserts `text` at the cursor, replacing any selection.
+    pub fn insert(&mut self, text: &str) {
+        self.content
+            .perform(Action::Edit(Edit::Paste(Arc::new(text.to_owned()))));
+    }
+
     /// Inserts `text` at the end of the buffer (emoji picker).
     pub fn push_str(&mut self, text: &str) {
         self.content.move_to(end_cursor(&self.content));
@@ -103,6 +110,23 @@ pub fn key_binding(kp: KeyPress, empty: bool, submit: Ui, up: Option<Ui>) -> Opt
         _ => {}
     }
     Binding::from_key_press(kp)
+}
+
+/// The message box's bindings: while the autocomplete is open, the arrows
+/// move in it and Tab or Enter picks.
+pub fn composer_binding(kp: KeyPress, empty: bool, completing: bool) -> Option<Binding<Ui>> {
+    if completing && matches!(kp.status, Status::Focused { .. }) && !kp.modifiers.shift() {
+        let pick = match kp.modified_key.as_ref() {
+            Key::Named(Named::Enter | Named::Tab) => Some(ComposeUi::Accept),
+            Key::Named(Named::ArrowUp) => Some(ComposeUi::Move(-1)),
+            Key::Named(Named::ArrowDown) => Some(ComposeUi::Move(1)),
+            _ => None,
+        };
+        if let Some(p) = pick {
+            return Some(Binding::Custom(p.into()));
+        }
+    }
+    key_binding(kp, empty, Ui::Send, Some(Ui::EditLast))
 }
 
 /// Pane share the box may grow to before it scrolls.
@@ -193,6 +217,17 @@ mod tests {
         assert!(matches!(b, Some(Binding::Custom(Ui::EditLast))));
         let b = key_binding(k(), false, Ui::Send, Some(Ui::EditLast));
         assert!(matches!(b, Some(Binding::Move(Motion::Up))));
+    }
+
+    #[test]
+    fn open_autocomplete_takes_enter() {
+        let b = composer_binding(press(Named::Enter, Modifiers::empty()), false, true);
+        assert!(matches!(
+            b,
+            Some(Binding::Custom(Ui::Compose(ComposeUi::Accept)))
+        ));
+        let b = composer_binding(press(Named::Enter, Modifiers::empty()), false, false);
+        assert!(matches!(b, Some(Binding::Custom(Ui::Send))));
     }
 
     #[test]

@@ -1,0 +1,436 @@
+//! What the message box does beyond typing: the `@` / `#` / `:`
+//! autocomplete. The text helpers are pure and unit-tested.
+
+use iced::Task;
+use iced::widget::text_editor::{Action, Edit};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::emoji;
+use super::nitro::Usable;
+use super::permissions::{MENTION_EVERYONE, VIEW_CHANNEL};
+use super::{App, Message, Ui};
+use crate::net::model::*;
+
+#[derive(Debug, Clone)]
+pub enum ComposeUi {
+    /// Moves the highlighted suggestion.
+    Move(i32),
+    /// Inserts the highlighted suggestion.
+    Accept,
+    /// Inserts a suggestion that was clicked.
+    Pick(usize),
+}
+
+/// Suggestions listed at once.
+pub const MAX_SUGGESTIONS: usize = 8;
+
+/// What is being completed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    Mention,
+    Channel,
+    Emoji,
+}
+
+/// The word being typed before the cursor that opens the autocomplete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Token {
+    pub trigger: Trigger,
+    pub query: String,
+}
+
+/// The token that ends `before` (the cursor's line up to the cursor).
+pub fn token(before: &str) -> Option<Token> {
+    let word = before.rsplit(char::is_whitespace).next()?;
+    let mut chars = word.chars();
+    let trigger = match chars.next()? {
+        '@' => Trigger::Mention,
+        '#' => Trigger::Channel,
+        ':' => Trigger::Emoji,
+        _ => return None,
+    };
+    let query = chars.as_str();
+    // `:)` and `a: b` are not emoji; `<:name:id>` never starts a word.
+    if trigger == Trigger::Emoji
+        && (query.chars().count() < 2
+            || !query
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '+' | '-')))
+    {
+        return None;
+    }
+    Some(Token {
+        trigger,
+        query: query.to_owned(),
+    })
+}
+
+/// One line of the autocomplete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    pub label: String,
+    pub detail: String,
+    /// What goes into the message box.
+    pub insert: String,
+    /// What is sent in its place (`<@id>`), when the box shows a name.
+    pub wire: Option<String>,
+}
+
+/// How well `query` matches one of `names`: 0 prefix, 1 inside, else not.
+fn score(query: &str, names: &[&str]) -> Option<u8> {
+    let q = query.to_lowercase();
+    let lower: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    if lower.iter().any(|n| n.starts_with(&q)) {
+        Some(0)
+    } else if lower.iter().any(|n| n.contains(&q)) {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+fn best(mut found: Vec<(u8, Suggestion)>) -> Vec<Suggestion> {
+    found.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.label.to_lowercase().cmp(&b.1.label.to_lowercase()))
+    });
+    found
+        .into_iter()
+        .take(MAX_SUGGESTIONS)
+        .map(|(_, s)| s)
+        .collect()
+}
+
+/// Replaces the names picked from the autocomplete with what Discord
+/// expects. Only whole names are replaced, longest first.
+pub fn apply_picks(content: &str, picks: &[(String, String)]) -> String {
+    let mut sorted: Vec<&(String, String)> = picks.iter().filter(|p| !p.0.is_empty()).collect();
+    sorted.sort_by_key(|p| std::cmp::Reverse(p.0.len()));
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    let mut prev: Option<char> = None;
+    while let Some(c) = rest.chars().next() {
+        let hit = sorted.iter().find(|(shown, _)| {
+            if prev.is_some_and(|p| word(p) || p == '<') || !rest.starts_with(shown.as_str()) {
+                return false;
+            }
+            let mut after = rest[shown.len()..].chars();
+            match after.next() {
+                // A dot inside a username, not the end of a sentence.
+                Some('.') => !after.next().is_some_and(word),
+                Some(n) => !word(n),
+                None => true,
+            }
+        });
+        match hit {
+            Some((shown, wire)) => {
+                out.push_str(wire);
+                prev = shown.chars().last();
+                rest = &rest[shown.len()..];
+            }
+            None => {
+                out.push(c);
+                prev = Some(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
+/// State of the message box's helpers.
+#[derive(Debug, Clone, Default)]
+pub struct ComposeState {
+    pub suggestions: Vec<Suggestion>,
+    pub selected: usize,
+    /// Names inserted by the autocomplete, with what to send for them.
+    pub picks: Vec<(String, String)>,
+}
+
+/// Picks remembered at once (more mentions than a message can ping).
+const MAX_PICKS: usize = 100;
+
+impl ComposeState {
+    pub fn close(&mut self) -> bool {
+        let open = !self.suggestions.is_empty();
+        self.suggestions.clear();
+        self.selected = 0;
+        open
+    }
+
+    pub fn shift(&mut self, by: i32) {
+        let n = self.suggestions.len() as i32;
+        if n > 0 {
+            self.selected = (self.selected as i32 + by).rem_euclid(n) as usize;
+        }
+    }
+
+    fn remember(&mut self, shown: String, wire: String) {
+        self.picks.retain(|p| p.0 != shown);
+        if self.picks.len() >= MAX_PICKS {
+            self.picks.remove(0);
+        }
+        self.picks.push((shown, wire));
+    }
+}
+
+impl From<ComposeUi> for Ui {
+    fn from(m: ComposeUi) -> Self {
+        Ui::Compose(m)
+    }
+}
+
+impl App {
+    pub(super) fn update_compose(&mut self, u: ComposeUi) -> Task<Message> {
+        match u {
+            ComposeUi::Move(by) => {
+                self.compose.shift(by);
+                Task::none()
+            }
+            ComposeUi::Accept => self.accept_suggestion(self.compose.selected),
+            ComposeUi::Pick(i) => self.accept_suggestion(i),
+        }
+    }
+
+    /// The token at the cursor of the message box.
+    fn composer_token(&self) -> Option<Token> {
+        let content = self.composer.content();
+        let cursor = content.cursor();
+        if cursor.selection.is_some() {
+            return None;
+        }
+        let line = content.line(cursor.position.line)?;
+        token(line.text.get(..cursor.position.column)?)
+    }
+
+    /// Rebuilds the suggestions after the text or the cursor changed.
+    pub(super) fn refresh_suggestions(&mut self) {
+        let found = match (self.composer_token(), self.open_chan()) {
+            (Some(t), Some(c)) => match t.trigger {
+                Trigger::Mention => self.mention_suggestions(c, &t.query),
+                Trigger::Channel => self.channel_suggestions(c, &t.query),
+                Trigger::Emoji => self.emoji_suggestions(&t.query),
+            },
+            _ => Vec::new(),
+        };
+        if found != self.compose.suggestions {
+            self.compose.selected = 0;
+            self.compose.suggestions = found;
+        }
+    }
+
+    fn accept_suggestion(&mut self, i: usize) -> Task<Message> {
+        let (Some(s), Some(t)) = (
+            self.compose.suggestions.get(i).cloned(),
+            self.composer_token(),
+        ) else {
+            self.compose.close();
+            return Task::none();
+        };
+        // The trigger character and what was typed after it.
+        for _ in 0..=t.query.graphemes(true).count() {
+            self.composer.perform(Action::Edit(Edit::Backspace));
+        }
+        self.composer.insert(&format!("{} ", s.insert));
+        if let Some(wire) = s.wire {
+            self.compose.remember(s.insert, wire);
+        }
+        self.compose.close();
+        iced::widget::operation::focus(super::actions::composer_id())
+    }
+
+    fn mention_suggestions(&self, c: ChannelId, query: &str) -> Vec<Suggestion> {
+        let Some(channel) = self.chat.channels.get(&c) else {
+            return Vec::new();
+        };
+        let guild = channel.guild_id;
+        // The people this client knows of here: who wrote, who is in the
+        // DM, and the server members seen so far.
+        let mut ids: Vec<UserId> = channel.recipients.clone();
+        ids.extend(self.chat.me_id());
+        if let Some(g) = guild {
+            ids.extend(
+                self.chat
+                    .member_roles
+                    .keys()
+                    .filter(|(mg, _)| *mg == g)
+                    .map(|(_, u)| *u),
+            );
+        }
+        let authors: Vec<&User> = self
+            .chat
+            .messages
+            .get(&c)
+            .map(|w| w.messages.iter().map(|m| &m.author).collect())
+            .unwrap_or_default();
+        let known = ids.iter().filter_map(|id| self.chat.users.get(id));
+        let mut seen = std::collections::HashSet::new();
+        let mut found = Vec::new();
+        for u in authors.into_iter().chain(known) {
+            if !seen.insert(u.id) {
+                continue;
+            }
+            let name = self.chat.display_name(guild, u);
+            let global = u.global_name.as_deref().unwrap_or_default();
+            let Some(rank) = score(query, &[name, &u.username, global]) else {
+                continue;
+            };
+            found.push((
+                rank,
+                Suggestion {
+                    label: name.to_owned(),
+                    detail: u.username.clone(),
+                    insert: format!("@{}", u.username),
+                    wire: Some(format!("<@{}>", u.id)),
+                },
+            ));
+        }
+        if let Some(g) = guild {
+            let everyone = self.chat.channel_permissions(c) & MENTION_EVERYONE != 0;
+            if let Some(g) = self.chat.guild(g) {
+                for r in g.roles.iter().filter(|r| r.id.0 != g.id.0) {
+                    let Some(rank) = score(query, &[&r.name]) else {
+                        continue;
+                    };
+                    found.push((
+                        rank,
+                        Suggestion {
+                            label: format!("@{}", r.name),
+                            detail: String::new(),
+                            insert: format!("@{}", r.name),
+                            wire: Some(format!("<@&{}>", r.id)),
+                        },
+                    ));
+                }
+            }
+            if everyone {
+                for name in ["everyone", "here"] {
+                    if let Some(rank) = score(query, &[name]) {
+                        found.push((
+                            rank,
+                            Suggestion {
+                                label: format!("@{name}"),
+                                detail: String::new(),
+                                insert: format!("@{name}"),
+                                wire: None,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        best(found)
+    }
+
+    fn channel_suggestions(&self, c: ChannelId, query: &str) -> Vec<Suggestion> {
+        let Some(g) = self.chat.channels.get(&c).and_then(|c| c.guild_id) else {
+            return Vec::new();
+        };
+        let found = self
+            .chat
+            .channels
+            .values()
+            .filter(|ch| ch.guild_id == Some(g))
+            .filter(|ch| ch.kind.is_textual() || ch.kind == ChannelKind::Voice)
+            .filter(|ch| self.chat.channel_permissions(ch.id) & VIEW_CHANNEL != 0)
+            .filter_map(|ch| {
+                let name = ch.name.as_deref()?;
+                Some((
+                    score(query, &[name])?,
+                    Suggestion {
+                        label: format!("#{name}"),
+                        detail: String::new(),
+                        insert: format!("#{name}"),
+                        wire: Some(format!("<#{}>", ch.id)),
+                    },
+                ))
+            })
+            .collect();
+        best(found)
+    }
+
+    /// Custom emoji the user can send here, then Unicode ones.
+    fn emoji_suggestions(&self, query: &str) -> Vec<Suggestion> {
+        let access = self.nitro_access();
+        let mut out = Vec::new();
+        for g in emoji::server_sections(&self.chat.guilds, &access) {
+            for e in emoji::custom_matching(g, query) {
+                if access.emoji(g, e) == Usable::Yes && out.len() < MAX_SUGGESTIONS {
+                    out.push(Suggestion {
+                        label: format!(":{}:", e.name),
+                        detail: g.name.clone(),
+                        insert: Emoji::custom(e).composer_text(),
+                        wire: None,
+                    });
+                }
+            }
+        }
+        for e in emoji::search(query) {
+            if out.len() >= MAX_SUGGESTIONS {
+                break;
+            }
+            out.push(Suggestion {
+                label: format!(
+                    "{} :{}:",
+                    e.as_str(),
+                    e.shortcode().unwrap_or_else(|| e.name())
+                ),
+                detail: String::new(),
+                insert: e.as_str().to_owned(),
+                wire: None,
+            });
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_start_a_word() {
+        let t = token("hi @jo").unwrap();
+        assert_eq!((t.trigger, t.query.as_str()), (Trigger::Mention, "jo"));
+        assert_eq!(token("#").unwrap().trigger, Trigger::Channel);
+        assert_eq!(token("so :sm").unwrap().trigger, Trigger::Emoji);
+        assert!(token("a@b").is_none());
+        assert!(token("@jo ").is_none());
+        assert!(token(":)").is_none());
+        assert!(token(":a").is_none());
+    }
+
+    #[test]
+    fn picks_replace_whole_names_only() {
+        let picks = vec![
+            ("@jo".to_owned(), "<@1>".to_owned()),
+            ("@jo.hn".to_owned(), "<@2>".to_owned()),
+            ("#general".to_owned(), "<#3>".to_owned()),
+        ];
+        assert_eq!(
+            apply_picks("@jo, @jo.hn @john #general. a@jo", &picks),
+            "<@1>, <@2> @john <#3>. a@jo"
+        );
+    }
+
+    #[test]
+    fn selection_wraps_around() {
+        let s = Suggestion {
+            label: "a".into(),
+            detail: String::new(),
+            insert: "a".into(),
+            wire: None,
+        };
+        let mut st = ComposeState {
+            suggestions: vec![s.clone(), s],
+            ..Default::default()
+        };
+        st.shift(-1);
+        assert_eq!(st.selected, 1);
+        st.shift(1);
+        assert_eq!(st.selected, 0);
+        assert!(st.close());
+        assert!(!st.close());
+    }
+}

@@ -1423,6 +1423,9 @@ fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     for u in app.uploads.iter().filter(|u| u.channel == c.id) {
         col = col.push(upload_strip(app, u));
     }
+    if let Some(list) = super::compose::suggestions(app) {
+        col = col.push(list);
+    }
     col = col.push(composer_bar(app, c));
     column![col, typing(app, c)].into()
 }
@@ -1452,14 +1455,13 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     // Enter sends, Shift+Enter breaks the line; the box grows with its text
     // up to half of the window and then scrolls.
     let empty = app.composer.is_empty();
+    let completing = !app.compose.suggestions.is_empty();
     let (min_h, max_h) = composer::text_height_limits(crate::app::input::window_size().height);
     let input = text_editor(app.composer.content())
         .id(composer_id())
         .placeholder(placeholder)
         .on_action(|a| Message::Ui(Ui::ComposerAction(a)))
-        .key_binding(move |kp| {
-            composer::key_binding(kp, empty, Ui::Send, Some(Ui::EditLast)).map(bind)
-        })
+        .key_binding(move |kp| composer::composer_binding(kp, empty, completing).map(bind))
         .size(16)
         .line_height(iced::widget::text::LineHeight::Absolute(
             composer::LINE_HEIGHT.into(),

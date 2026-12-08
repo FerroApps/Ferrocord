@@ -6,6 +6,7 @@ pub mod anim;
 mod background;
 pub mod channel_admin;
 pub mod clipboard;
+pub mod compose;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
@@ -138,6 +139,7 @@ pub struct App {
     pub chat: ChatState,
     pub view: View,
     pub composer: composer::Composer,
+    pub compose: compose::ComposeState,
     drafts: composer::Drafts,
     last_typing_sent: HashMap<ChannelId, u64>,
     pub collapsed: HashSet<ChannelId>,
@@ -354,6 +356,7 @@ impl App {
             chat: ChatState::default(),
             view: View::Home(None),
             composer: composer::Composer::new(),
+            compose: Default::default(),
             drafts: composer::Drafts::default(),
             last_typing_sent: HashMap::new(),
             collapsed: HashSet::new(),
@@ -1402,10 +1405,13 @@ impl App {
             }
             Ui::ComposerChanged(s) => {
                 self.composer.set_text(&s);
+                self.refresh_suggestions();
                 self.after_composer_edit()
             }
             Ui::ComposerAction(a) => {
-                if self.composer.perform(a) {
+                let edited = self.composer.perform(a);
+                self.refresh_suggestions();
+                if edited {
                     self.after_composer_edit()
                 } else {
                     Task::none()
@@ -1434,6 +1440,7 @@ impl App {
                 Task::none()
             }
             Ui::Msg(m) => self.update_msg(m),
+            Ui::Compose(m) => self.update_compose(m),
             Ui::SuppressEmbeds(m) => self.suppress_embeds(m),
             Ui::CancelLink => {
                 self.pending_link = None;
@@ -1557,6 +1564,7 @@ impl App {
         }
         self.view = view;
         self.composer.clear();
+        self.compose = Default::default();
         self.reactions.dialog = None;
         self.reactions.hovered = None;
         let next = match view {
@@ -1717,6 +1725,7 @@ impl App {
     }
 
     fn send(&mut self) -> Task<Message> {
+        self.compose.close();
         let mut content = self.composer.text().trim().to_owned();
         if self
             .settings
@@ -1732,6 +1741,8 @@ impl App {
             self.toast = Some(tr("Messages can be at most 2000 characters.").into());
             return Task::none();
         }
+        // Names picked from the autocomplete become mentions and links.
+        content = compose::apply_picks(&content, &self.compose.picks);
         // Emoji written in the message count as used (also in a caption).
         self.note_emoji(emoji::used_in(&content));
         if !self.draft.is_empty() {
