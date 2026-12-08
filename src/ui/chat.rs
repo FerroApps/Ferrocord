@@ -1432,6 +1432,9 @@ fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     if let Some(bar) = super::compose::format_bar(app) {
         col = col.push(bar);
     }
+    if let Some(counter) = super::compose::counter(app) {
+        col = col.push(counter);
+    }
     col = col.push(composer_bar(app, c));
     column![col, typing(app, c)].into()
 }

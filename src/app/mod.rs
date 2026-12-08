@@ -1738,8 +1738,12 @@ impl App {
         let Some(c) = self.open_channel() else {
             return Task::none();
         };
-        if content.chars().count() > 2000 {
-            self.toast = Some(tr("Messages can be at most 2000 characters.").into());
+        let limit = compose::message_limit(self.chat.premium_type);
+        if content.chars().count() > limit {
+            self.toast = Some(trf(
+                tr("Messages can be at most {count} characters."),
+                &[("count", &limit)],
+            ));
             return Task::none();
         }
         // Names picked from the autocomplete become mentions and links.

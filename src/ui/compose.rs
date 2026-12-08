@@ -9,7 +9,8 @@ use super::theme::{self, INTER, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::App;
 use crate::app::compose::{
-    ComposeUi, Dialog, FileDialog, Mark, POLL_HOURS, POLL_MAX_ANSWERS, PollDraft,
+    ComposeUi, Dialog, FileDialog, Mark, POLL_HOURS, POLL_MAX_ANSWERS, PollDraft, message_limit,
+    remaining,
 };
 use crate::i18n::tr;
 use crate::net::model::ChannelId;
@@ -281,4 +282,23 @@ pub fn format_bar<'a>(app: &'a App) -> Option<El<'a>> {
         );
     }
     Some(container(bar).padding(4).style(theme::popup(p)).into())
+}
+
+/// The characters left near the limit and, past it, "send as a file".
+pub fn counter<'a>(app: &'a App) -> Option<El<'a>> {
+    let p = app.theme.palette;
+    let limit = message_limit(app.chat.premium_type);
+    let left = remaining(app.composer.text().trim().chars().count(), limit)?;
+    let color = if left < 0 { p.danger } else { p.text_muted };
+    let mut line = row![].spacing(8).align_y(Alignment::Center);
+    if left < 0 {
+        line = line.push(
+            button(text(tr("Send as a .txt file")).size(12))
+                .padding(Padding::from([2, 8]))
+                .on_press(ui(ComposeUi::SendAsFile.into()))
+                .style(theme::secondary_button(p)),
+        );
+    }
+    line = line.push(text(left.to_string()).size(12).color(color));
+    Some(container(line).align_right(Length::Fill).into())
 }

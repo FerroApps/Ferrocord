@@ -9,10 +9,10 @@ use super::emoji;
 use super::message_actions::MsgDone;
 use super::nitro::Usable;
 use super::permissions::{CREATE_PUBLIC_THREADS, MENTION_EVERYONE, SEND_POLLS, VIEW_CHANNEL};
-use super::{App, Done, Message, Ui, now_ms};
+use super::{App, Done, Message, Ui, now_ms, upload};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
-use crate::net::rest::{NewPoll, UploadFile, sanitize_filename};
+use crate::net::rest::{MAX_FILES_PER_MESSAGE, NewPoll, UploadFile, sanitize_filename};
 
 #[derive(Debug, Clone)]
 pub enum ComposeUi {
@@ -48,6 +48,21 @@ pub enum ComposeUi {
     CloseDialog,
     /// Wraps the selection in a markdown mark (or unwraps it).
     Format(Mark),
+    /// Moves a message that is too long into an attached text file.
+    SendAsFile,
+}
+
+/// Characters a message may have.
+pub fn message_limit(premium_type: u8) -> usize {
+    if premium_type == 2 { 4000 } else { 2000 }
+}
+
+/// The counter shows up this close to the limit.
+const COUNTER_FROM: usize = 200;
+
+/// Characters left, once they are few (negative: over the limit).
+pub fn remaining(length: usize, limit: usize) -> Option<i64> {
+    (length + COUNTER_FROM >= limit).then(|| limit as i64 - length as i64)
 }
 
 /// The formats of the selection toolbar and its shortcuts.
@@ -574,6 +589,7 @@ impl App {
                 self.format_selection(mark);
                 iced::widget::operation::focus(super::actions::composer_id())
             }
+            ComposeUi::SendAsFile => self.send_as_file(),
             ComposeUi::CloseDialog => {
                 self.compose.dialog = None;
                 Task::none()
@@ -783,6 +799,28 @@ impl App {
             }
         }
         self.compose.close();
+    }
+
+    /// Attaches the message box's text as "message.txt"; the user still
+    /// sends it.
+    fn send_as_file(&mut self) -> Task<Message> {
+        if self.draft.len() >= MAX_FILES_PER_MESSAGE {
+            return Task::none();
+        }
+        let text = apply_picks(&self.composer.text(), &self.compose.picks);
+        let file = upload::save_temp_file(text.as_bytes(), "message", "txt")
+            .map_err(|_| ())
+            .and_then(|p| upload::file_from_path(&p).map_err(|_| ()));
+        match file {
+            Ok(mut f) => {
+                f.name = "message.txt".into();
+                self.draft.push(upload::DraftAttachment::from_file(f, true));
+                self.composer.clear();
+                self.compose.close();
+            }
+            Err(()) => self.toast = Some(tr("Could not create the text file.").into()),
+        }
+        Task::none()
     }
 
     /// "/nick": changes (or resets) the user's nickname here.
@@ -1015,6 +1053,15 @@ mod tests {
         assert_eq!(toggle_mark("**hi**", Mark::Bold), "hi");
         assert_eq!(toggle_mark("**hi**", Mark::Italic), "***hi***");
         assert_eq!(toggle_mark("*hi*", Mark::Italic), "hi");
+    }
+
+    #[test]
+    fn counter_appears_near_the_limit() {
+        assert_eq!(message_limit(0), 2000);
+        assert_eq!(message_limit(2), 4000);
+        assert_eq!(remaining(100, 2000), None);
+        assert_eq!(remaining(1900, 2000), Some(100));
+        assert_eq!(remaining(2001, 2000), Some(-1));
     }
 
     #[test]

@@ -111,8 +111,8 @@ pub static ES: &[(&str, &str)] = &[
         "Los diálogos de archivos están desactivados en el modo de prueba.",
     ),
     (
-        "Messages can be at most 2000 characters.",
-        "Los mensajes pueden tener como máximo 2000 caracteres.",
+        "Messages can be at most {count} characters.",
+        "Los mensajes pueden tener como máximo {count} caracteres.",
     ),
     (
         "Could not send the image: {e}",
@@ -2163,5 +2163,10 @@ pub static ES: &[(&str, &str)] = &[
     (
         "Could not create the poll: {error}",
         "No se pudo crear la encuesta: {error}",
+    ),
+    ("Send as a .txt file", "Enviar como archivo .txt"),
+    (
+        "Could not create the text file.",
+        "No se pudo crear el archivo de texto.",
     ),
 ];
