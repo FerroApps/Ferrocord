@@ -124,6 +124,10 @@ impl App {
             }
             Ui::JumpTo { channel, message } => self.jump_to(channel, message),
             Ui::JumpToPresent => self.jump_to_present(),
+            Ui::DismissNew => {
+                self.chat.new_marker = None;
+                Task::none()
+            }
             Ui::StartEdit(m) => self.start_edit(m),
             Ui::EditChanged(s) => {
                 if let Some(e) = self.editing.as_mut() {

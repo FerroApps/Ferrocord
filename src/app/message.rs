@@ -67,6 +67,8 @@ pub enum Ui {
     VideoSeekRelease,
     /// A click on the waveform: go there at once (ms).
     VideoSeek(u64),
+    /// Dismisses the "new messages" bar and divider.
+    DismissNew,
     VideoVolume(u8),
     VideoMute,
     VideoFullscreen,

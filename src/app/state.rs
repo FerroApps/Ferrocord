@@ -168,6 +168,8 @@ pub struct ChatState {
     pub guilds: Vec<Guild>,
     pub channels: HashMap<ChannelId, Channel>,
     pub users: HashMap<UserId, User>,
+    /// Where unread began in the open channel.
+    pub new_marker: Option<crate::app::new_messages::Marker>,
     pub messages: HashMap<ChannelId, MessageWindow>,
     pub read_states: HashMap<ChannelId, ReadState>,
     pub typing: HashMap<ChannelId, Vec<Typing>>,
@@ -1090,6 +1092,21 @@ impl ChatState {
 
         let own = Some(m.author.id) == me;
         let viewing = ctx.open_channel == Some(m.channel_id) && ctx.window_focused;
+        if ctx.open_channel == Some(m.channel_id) {
+            if own {
+                // Answering means everything above was seen.
+                self.new_marker = None;
+            } else if !ctx.window_focused && self.new_marker.is_none() {
+                self.new_marker = self
+                    .read_states
+                    .get(&m.channel_id)
+                    .and_then(|r| r.last_read)
+                    .map(|last_read| crate::app::new_messages::Marker {
+                        channel: m.channel_id,
+                        last_read,
+                    });
+            }
+        }
         if own || viewing {
             let rs = self.read_states.entry(m.channel_id).or_default();
             rs.last_read = Some(m.id);
@@ -1319,6 +1336,20 @@ impl ChatState {
             unread: mentions > 0,
             mentions,
         }
+    }
+
+    /// Remembers where unread starts in `c`, before it is acknowledged.
+    /// Called when `c` is opened: a read channel clears the marker.
+    pub fn note_unread(&mut self, c: ChannelId) {
+        self.new_marker = self
+            .read_states
+            .get(&c)
+            .and_then(|r| r.last_read)
+            .filter(|_| self.is_unread(c))
+            .map(|last_read| crate::app::new_messages::Marker {
+                channel: c,
+                last_read,
+            });
     }
 
     /// Marks `c` read locally. Returns the message id to ACK on the server,

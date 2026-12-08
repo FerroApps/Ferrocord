@@ -23,8 +23,8 @@ use crate::app::lightbox::{Lightbox, proxy_resized};
 use crate::app::media_menu::ImageRef;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
-use crate::app::system_message;
 use crate::app::{App, Message, Ui, View, emoji_url, jump, now_ms, preview_key};
+use crate::app::{new_messages, system_message};
 use crate::media::clip::Clip;
 use crate::net::model::{self as model, Attachment, Channel, ChannelKind};
 use crate::ui::anim_image::message_anim;
@@ -37,6 +37,7 @@ pub fn view(app: &App) -> El<'_> {
         Some(c) => column![
             header(app, c),
             super::voice::dm_call_area(app, c).unwrap_or_else(super::empty),
+            new_bar(app, c),
             messages(app, c),
             detached_bar(app, c),
             composer(app, c)
@@ -340,12 +341,18 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     }
     if let Some(w) = window {
         let mut prev: Option<&model::Message> = None;
+        let first_new = unread_in(app, c).map(|u| u.first);
         for m in &w.messages {
             let new_day = prev.is_none_or(|pm| !same_day(pm.timestamp_ms(), m.timestamp_ms()));
             if new_day && prev.is_some() {
                 col = col.push(day_divider(app, m.timestamp_ms()));
             }
-            let grouped = !new_day && prev.is_some_and(|pm| continues_group(pm, m));
+            let is_first_new = first_new == Some(m.id);
+            if is_first_new {
+                col = col.push(new_divider(app));
+            }
+            let grouped =
+                !new_day && !is_first_new && prev.is_some_and(|pm| continues_group(pm, m));
             if m.kind == 3 {
                 // Call service message.
                 col = col.push(super::voice::call_message(app, m, now));
@@ -661,6 +668,77 @@ fn forwarded_block<'a>(app: &'a App, outer: &model::Message, f: &'a model::Messa
     ]
     .spacing(10)
     .height(Length::Shrink)
+    .into()
+}
+
+fn unread_in(app: &App, c: &Channel) -> Option<new_messages::Unread> {
+    let marker = app.chat.new_marker.filter(|n| n.channel == c.id)?;
+    let w = app.chat.messages.get(&c.id)?;
+    new_messages::unread(marker, &w.messages, app.chat.me_id(), w.reached_start)
+}
+
+/// The red "NEW" line above the first unread message.
+fn new_divider(app: &App) -> El<'_> {
+    let p = app.theme.palette;
+    let line = row![
+        container(Space::new())
+            .width(Length::Fill)
+            .height(1)
+            .style(theme::bg(p.danger)),
+        container(
+            text(tr("NEW"))
+                .size(10)
+                .font(INTER_BOLD)
+                .color(p.accent_text)
+        )
+        .padding(Padding::from([1, 4]))
+        .style(theme::rounded_bg(p.danger, 3.0)),
+    ]
+    .align_y(Alignment::Center);
+    container(line).padding(Padding::from([4, 16])).into()
+}
+
+/// "N new messages" with "Jump" and "Mark as read".
+fn new_bar<'a>(app: &'a App, c: &Channel) -> El<'a> {
+    let p = app.theme.palette;
+    let Some(u) = unread_in(app, c) else {
+        return Space::new().into();
+    };
+    let count = if u.more {
+        format!("{}+", u.count)
+    } else {
+        u.count.to_string()
+    };
+    let since = format_timestamp(u.first.timestamp_ms(), now_ms());
+    let label = trf(
+        tr("New messages: {count}, since {time}"),
+        &[("count", &count), ("time", &since)],
+    );
+    container(
+        row![
+            button(text(label).size(13).font(INTER_MEDIUM).color(p.accent_text))
+                .padding(0)
+                .on_press(ui(Ui::JumpTo {
+                    channel: c.id,
+                    message: u.first,
+                }))
+                .style(theme::link_button(p)),
+            Space::new().width(Length::Fill),
+            button(
+                text(tr("Mark as read"))
+                    .size(13)
+                    .font(INTER_SEMIBOLD)
+                    .color(p.accent_text)
+            )
+            .padding(0)
+            .on_press(ui(Ui::DismissNew))
+            .style(theme::link_button(p)),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([4, 16]))
+    .width(Length::Fill)
+    .style(theme::bg(p.accent))
     .into()
 }
 

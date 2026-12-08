@@ -29,6 +29,7 @@ pub mod media_anim;
 pub mod media_menu;
 pub mod members;
 pub mod message;
+pub mod new_messages;
 pub mod nitro;
 pub mod notify;
 mod opener;
@@ -1555,6 +1556,7 @@ impl App {
         let Some(c) = c else {
             return Task::batch([persist, members]);
         };
+        self.chat.note_unread(c);
         Task::batch([
             persist,
             members,

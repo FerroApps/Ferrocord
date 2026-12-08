@@ -2028,4 +2028,10 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("{name} used a command", "{name} ha usado un comando"),
     ("{name} used /{command}", "{name} ha usado /{command}"),
+    ("NEW", "NUEVO"),
+    (
+        "New messages: {count}, since {time}",
+        "Mensajes nuevos: {count}, desde {time}",
+    ),
+    ("Mark as read", "Marcar como leído"),
 ];
