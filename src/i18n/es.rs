@@ -2068,4 +2068,10 @@ pub static ES: &[(&str, &str)] = &[
     ("SERVER EVENT", "EVENTO DEL SERVIDOR"),
     ("Messages: {count}", "Mensajes: {count}"),
     ("THREAD", "HILO"),
+    ("Pin Message", "Anclar mensaje"),
+    ("Message pinned.", "Mensaje anclado."),
+    (
+        "Could not pin the message: {e}",
+        "No se pudo anclar el mensaje: {e}",
+    ),
 ];

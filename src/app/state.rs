@@ -476,6 +476,13 @@ impl ChatState {
         self.channel_permissions(c) & permissions::MANAGE_MESSAGES != 0
     }
 
+    /// Whether the current user may pin messages in `c`: Pin Messages, or
+    /// Manage Messages (which covered it before the two were split).
+    pub fn can_pin(&self, c: ChannelId) -> bool {
+        self.channel_permissions(c) & (permissions::MANAGE_MESSAGES | permissions::PIN_MESSAGES)
+            != 0
+    }
+
     /// Whether the user may suppress the embeds of OTHER people's messages
     /// in `c`: only in a server channel, with Manage Messages there. In
     /// DMs and group DMs (whose permissions read as "all" for pins) nobody

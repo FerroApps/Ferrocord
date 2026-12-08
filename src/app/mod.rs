@@ -31,6 +31,7 @@ pub mod media_anim;
 pub mod media_menu;
 pub mod members;
 pub mod message;
+pub mod message_actions;
 pub mod new_messages;
 pub mod nitro;
 pub mod notify;
@@ -1428,6 +1429,7 @@ impl App {
                 self.pending_link = embeds::web_url(&url).map(str::to_owned);
                 Task::none()
             }
+            Ui::Msg(m) => self.update_msg(m),
             Ui::SuppressEmbeds(m) => self.suppress_embeds(m),
             Ui::CancelLink => {
                 self.pending_link = None;
@@ -2365,6 +2367,7 @@ impl App {
                 message,
                 result,
             } => self.on_unpinned(channel, message, result),
+            Done::Msg(d) => self.on_msg_done(d),
             Done::Invite { generation, result } => self.on_invite(generation, result),
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),

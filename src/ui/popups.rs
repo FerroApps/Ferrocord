@@ -13,6 +13,7 @@ use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, ui};
 use crate::app::actions::OpenPicker;
 use crate::app::emoji::{self, PickerTarget, Section};
+use crate::app::message_actions::{MsgUi, is_regular};
 use crate::app::nitro::Usable;
 use crate::app::{App, Message, Ui, emoji_url, input};
 use crate::net::model::*;
@@ -574,6 +575,15 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
         action: Ui::StartReply(m),
         danger: false,
     });
+    let regular = is_regular(msg);
+    if regular && app.chat.can_pin(c) {
+        v.push(Item {
+            icon: Icon::Pin,
+            label: tr("Pin Message"),
+            action: MsgUi::Pin(m).into(),
+            danger: false,
+        });
+    }
     if !msg.content.is_empty() {
         v.push(Item {
             icon: Icon::Copy,

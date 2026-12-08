@@ -16,6 +16,7 @@ pub const SEND_MESSAGES: u64 = 1 << 11;
 pub const MANAGE_MESSAGES: u64 = 1 << 13;
 pub const MANAGE_ROLES: u64 = 1 << 28;
 pub const MODERATE_MEMBERS: u64 = 1 << 40;
+pub const PIN_MESSAGES: u64 = 1 << 51;
 
 /// One editable permission: (bit, name, description).
 pub type PermissionInfo = (u64, &'static str, &'static str);
