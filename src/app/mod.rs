@@ -335,6 +335,12 @@ impl App {
 
         let prefs = Prefs::load(&store);
         let recent_emoji = emoji::Recent::load(&store);
+        let drafts = store
+            .meta(composer::DRAFTS_KEY)
+            .ok()
+            .flatten()
+            .map(|j| composer::Drafts::from_json(&j))
+            .unwrap_or_default();
         let local_settings = settings::LocalSettings::load(&store);
         // The UI language is known before the first view is built.
         crate::i18n::apply(local_settings.language);
@@ -361,12 +367,7 @@ impl App {
             composer: composer::Composer::new(),
             compose: Default::default(),
             last_sent: Default::default(),
-            drafts: store
-                .meta(composer::DRAFTS_KEY)
-                .ok()
-                .flatten()
-                .map(|j| composer::Drafts::from_json(&j))
-                .unwrap_or_default(),
+            drafts,
             draft_generation: 0,
             last_typing_sent: HashMap::new(),
             collapsed: HashSet::new(),
