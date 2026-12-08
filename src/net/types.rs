@@ -2189,6 +2189,8 @@ pub struct CreateMessage<'a> {
     pub allowed_mentions: Option<AllowedMentions>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sticker_ids: Vec<Snowflake>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flags: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

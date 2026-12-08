@@ -1429,6 +1429,9 @@ fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     if let Some(list) = super::compose::suggestions(app) {
         col = col.push(list);
     }
+    if let Some(bar) = super::compose::format_bar(app) {
+        col = col.push(bar);
+    }
     col = col.push(composer_bar(app, c));
     column![col, typing(app, c)].into()
 }

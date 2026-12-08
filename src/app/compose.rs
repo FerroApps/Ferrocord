@@ -2,7 +2,7 @@
 //! autocomplete and the built-in commands. The text helpers are pure and unit-tested.
 
 use iced::Task;
-use iced::widget::text_editor::{Action, Edit};
+use iced::widget::text_editor::{Action, Edit, Motion};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::emoji;
@@ -46,6 +46,55 @@ pub enum ComposeUi {
     /// Votes for (or takes back) an answer of a poll in the open channel.
     Vote(MessageId, u32),
     CloseDialog,
+    /// Wraps the selection in a markdown mark (or unwraps it).
+    Format(Mark),
+}
+
+/// The formats of the selection toolbar and its shortcuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Code,
+    Spoiler,
+}
+
+impl Mark {
+    pub const ALL: [Self; 6] = [
+        Self::Bold,
+        Self::Italic,
+        Self::Underline,
+        Self::Strike,
+        Self::Code,
+        Self::Spoiler,
+    ];
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Bold => "**",
+            Self::Italic => "*",
+            Self::Underline => "__",
+            Self::Strike => "~~",
+            Self::Code => "`",
+            Self::Spoiler => "||",
+        }
+    }
+}
+
+/// `text` wrapped in the mark, or without it when already wrapped.
+pub fn toggle_mark(text: &str, mark: Mark) -> String {
+    let m = mark.symbol();
+    let inner = text
+        .strip_prefix(m)
+        .and_then(|t| t.strip_suffix(m))
+        // `**bold**` is not an italic `*bold*`.
+        .filter(|t| mark != Mark::Italic || !t.starts_with('*') || t.starts_with("**"));
+    match inner {
+        Some(t) => t.to_owned(),
+        None => format!("{m}{text}{m}"),
+    }
 }
 
 /// Longest alt text Discord accepts, in characters.
@@ -521,6 +570,10 @@ impl App {
             }
             ComposeUi::CreatePoll => self.create_poll(),
             ComposeUi::Vote(m, answer) => self.vote(m, answer),
+            ComposeUi::Format(mark) => {
+                self.format_selection(mark);
+                iced::widget::operation::focus(super::actions::composer_id())
+            }
             ComposeUi::CloseDialog => {
                 self.compose.dialog = None;
                 Task::none()
@@ -710,6 +763,26 @@ impl App {
             ComposeDone::Voted { .. } | ComposeDone::PollSent(Ok(())) => {}
         }
         Task::none()
+    }
+
+    fn format_selection(&mut self, mark: Mark) {
+        match self
+            .composer
+            .content()
+            .selection()
+            .filter(|s| !s.is_empty())
+        {
+            Some(selected) => self.composer.insert(&toggle_mark(&selected, mark)),
+            None => {
+                // An empty pair with the cursor inside.
+                let m = mark.symbol();
+                self.composer.insert(&format!("{m}{m}"));
+                for _ in 0..m.len() {
+                    self.composer.perform(Action::Move(Motion::Left));
+                }
+            }
+        }
+        self.compose.close();
     }
 
     /// "/nick": changes (or resets) the user's nickname here.
@@ -934,6 +1007,14 @@ mod tests {
         assert_eq!(vote_changes(&[1], 2, false), [(1, false), (2, true)]);
         assert_eq!(vote_changes(&[1], 2, true), [(2, true)]);
         assert_eq!(vote_changes(&[1], 1, false), [(1, false)]);
+    }
+
+    #[test]
+    fn marks_toggle() {
+        assert_eq!(toggle_mark("hi", Mark::Bold), "**hi**");
+        assert_eq!(toggle_mark("**hi**", Mark::Bold), "hi");
+        assert_eq!(toggle_mark("**hi**", Mark::Italic), "***hi***");
+        assert_eq!(toggle_mark("*hi*", Mark::Italic), "hi");
     }
 
     #[test]

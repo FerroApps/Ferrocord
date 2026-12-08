@@ -9,7 +9,7 @@ use std::sync::Arc;
 use iced::keyboard::{Key, key::Named};
 use iced::widget::text_editor::{Action, Binding, Content, Edit, KeyPress, Status};
 
-use super::compose::ComposeUi;
+use super::compose::{ComposeUi, Mark};
 use super::message::Ui;
 use crate::net::model::ChannelId;
 
@@ -124,6 +124,21 @@ pub fn composer_binding(kp: KeyPress, empty: bool, completing: bool) -> Option<B
         };
         if let Some(p) = pick {
             return Some(Binding::Custom(p.into()));
+        }
+    }
+    if matches!(kp.status, Status::Focused { .. })
+        && kp.modifiers.command()
+        && let Key::Character(c) = kp.key.as_ref()
+    {
+        let mark = match (c, kp.modifiers.shift()) {
+            ("b" | "B", false) => Some(Mark::Bold),
+            ("i" | "I", false) => Some(Mark::Italic),
+            ("u" | "U", false) => Some(Mark::Underline),
+            ("x" | "X", true) => Some(Mark::Strike),
+            _ => None,
+        };
+        if let Some(m) = mark {
+            return Some(Binding::Custom(ComposeUi::Format(m).into()));
         }
     }
     key_binding(kp, empty, Ui::Send, Some(Ui::EditLast))

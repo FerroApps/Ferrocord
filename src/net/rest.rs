@@ -1070,13 +1070,30 @@ pub struct ReplyTarget {
     pub mention: bool,
 }
 
+/// The message flag that sends without a notification.
+const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
+
+/// "@silent hi" is "hi" sent without a notification, as in the official
+/// client.
+pub fn split_silent(content: &str) -> (&str, bool) {
+    match content
+        .strip_prefix("@silent")
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+    {
+        Some(rest) => (rest.trim_start(), true),
+        None => (content, false),
+    }
+}
+
 pub fn create_message_body<'a>(
     channel: ChannelId,
     content: &'a str,
     nonce: &'a str,
     reply: Option<ReplyTarget>,
 ) -> CreateMessage<'a> {
+    let (content, silent) = split_silent(content);
     CreateMessage {
+        flags: silent.then_some(SUPPRESS_NOTIFICATIONS),
         content,
         nonce,
         tts: false,

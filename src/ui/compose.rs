@@ -5,10 +5,12 @@ use iced::{Alignment, Length, Padding};
 
 use super::emoji_font::emoji_text;
 use super::icons::{Icon, icon};
-use super::theme::{self, INTER};
+use super::theme::{self, INTER, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::App;
-use crate::app::compose::{ComposeUi, Dialog, FileDialog, POLL_HOURS, POLL_MAX_ANSWERS, PollDraft};
+use crate::app::compose::{
+    ComposeUi, Dialog, FileDialog, Mark, POLL_HOURS, POLL_MAX_ANSWERS, PollDraft,
+};
 use crate::i18n::tr;
 use crate::net::model::ChannelId;
 
@@ -251,4 +253,32 @@ fn poll<'a>(app: &'a App, d: &'a PollDraft) -> El<'a> {
         ))
         .push(confirm(app, tr("Post"), send))
         .into()
+}
+
+/// The formatting buttons, shown while text of the message box is
+/// selected.
+pub fn format_bar<'a>(app: &'a App) -> Option<El<'a>> {
+    let p = app.theme.palette;
+    app.composer
+        .content()
+        .selection()
+        .filter(|s| !s.is_empty())?;
+    let mut bar = row![].spacing(2);
+    for mark in Mark::ALL {
+        let label = match mark {
+            Mark::Bold => "B",
+            Mark::Italic => "I",
+            Mark::Underline => "U",
+            Mark::Strike => "S",
+            Mark::Code => "</>",
+            Mark::Spoiler => "||",
+        };
+        bar = bar.push(
+            button(text(label).size(14).font(INTER_SEMIBOLD))
+                .padding(Padding::from([4, 10]))
+                .on_press(ui(ComposeUi::Format(mark).into()))
+                .style(theme::icon_button(p)),
+        );
+    }
+    Some(container(bar).padding(4).style(theme::popup(p)).into())
 }
