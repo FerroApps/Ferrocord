@@ -3,7 +3,9 @@
 
 use iced::Task;
 
+use super::embeds::web_url;
 use super::friends::{SwitchTarget, switcher_hits};
+use super::markdown::{Block, Inline};
 use super::permissions::{CREATE_PUBLIC_THREADS, SEND_MESSAGES, VIEW_CHANNEL};
 use super::state::ChatState;
 use super::{App, Done, Message, Ui, now_ms};
@@ -16,6 +18,13 @@ pub enum MsgUi {
     MarkUnread(MessageId),
     /// A quick reaction picked in the message menu.
     React(MessageId, Emoji),
+    /// "Copy Link" on a link of a message.
+    CopyUrl(String),
+    /// "Open Link": a masked one asks first, like a click on it.
+    OpenLink {
+        url: String,
+        masked: bool,
+    },
     /// Moderation: removes every reaction of a message.
     ClearReactions(MessageId),
     /// Moderation: removes everyone's reaction with one emoji.
@@ -39,6 +48,65 @@ pub enum MsgDone {
     Pinned(Result<(), String>),
     Forwarded(ChannelId, Result<(), String>),
     ThreadCreated(GuildId, Result<ChannelId, String>),
+}
+
+/// Links listed in a message menu.
+const MENU_LINKS: usize = 3;
+
+/// A web link written in a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageLink {
+    pub url: String,
+    /// The visible text is not the address.
+    pub masked: bool,
+}
+
+impl MessageLink {
+    /// The host, to tell several links apart.
+    pub fn host(&self) -> &str {
+        let rest = self.url.split_once("://").map_or("", |(_, r)| r);
+        rest.split(['/', '?', '#']).next().unwrap_or_default()
+    }
+}
+
+/// The distinct web links of a parsed message, in order, at most
+/// [`MENU_LINKS`].
+pub fn links(blocks: &[Block]) -> Vec<MessageLink> {
+    fn inline(v: &[Inline], out: &mut Vec<MessageLink>) {
+        for i in v {
+            match i {
+                Inline::Link { url, label } => {
+                    if web_url(url).is_some() && !out.iter().any(|l| l.url == *url) {
+                        let masked = !matches!(label.as_slice(), [Inline::Text(t)] if t == url);
+                        out.push(MessageLink {
+                            url: url.clone(),
+                            masked,
+                        });
+                    }
+                }
+                Inline::Bold(c)
+                | Inline::Italic(c)
+                | Inline::Underline(c)
+                | Inline::Strike(c)
+                | Inline::Spoiler(c) => inline(c, out),
+                _ => {}
+            }
+        }
+    }
+    fn block(blocks: &[Block], out: &mut Vec<MessageLink>) {
+        for b in blocks {
+            match b {
+                Block::Paragraph(v) | Block::Heading(_, v) | Block::Subtext(v) => inline(v, out),
+                Block::Quote(inner) => block(inner, out),
+                Block::List(items) => items.iter().for_each(|v| inline(v, out)),
+                Block::CodeBlock { .. } => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    block(blocks, &mut out);
+    out.truncate(MENU_LINKS);
+    out
 }
 
 /// Which reactions a moderator removes.
@@ -160,6 +228,18 @@ impl App {
                     Some(c) => self.react(c, m, emoji),
                     None => Task::none(),
                 }
+            }
+            MsgUi::CopyUrl(url) => {
+                self.menu = None;
+                iced::clipboard::write(url)
+            }
+            MsgUi::OpenLink { url, masked } => {
+                self.menu = None;
+                self.update_ui(if masked {
+                    Ui::ConfirmLink(url)
+                } else {
+                    Ui::OpenUrl(url)
+                })
             }
             MsgUi::ClearReactions(m) => self.moderate_reactions(m, Clear::All),
             MsgUi::ClearEmoji(m, e) => self.moderate_reactions(m, Clear::Emoji(e)),
@@ -530,6 +610,18 @@ pub(super) mod tests {
         send(&mut a, MsgUi::ClearReactions(m));
         let msg = a.chat.message(mock::DM_ALICE, m).expect("message");
         assert!(msg.reactions.iter().any(|r| r.emoji == thumbs));
+    }
+
+    #[test]
+    fn links_of_a_message_are_listed_once_with_their_host() {
+        let blocks = crate::app::markdown::parse(
+            "see https://a.example/x and **https://a.example/x**
+> [here](https://b.example/y?z=1)",
+        );
+        let found = links(&blocks);
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].host(), found[0].masked), ("a.example", false));
+        assert_eq!((found[1].host(), found[1].masked), ("b.example", true));
     }
 
     #[test]

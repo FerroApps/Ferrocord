@@ -1,7 +1,7 @@
 //! Popups drawn over the main view: message context menu, emoji, GIF and
 //! sticker pickers, delete confirmation and the status menu.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use iced::widget::{
     Space, button, column, container, image, mouse_area, opaque, row, scrollable, text, text_input,
 };
@@ -13,7 +13,7 @@ use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, ui};
 use crate::app::actions::OpenPicker;
 use crate::app::emoji::{self, PickerTarget, Section};
-use crate::app::message_actions::{MsgUi, can_forward, is_regular};
+use crate::app::message_actions::{MsgUi, can_forward, is_regular, links};
 use crate::app::nitro::Usable;
 use crate::app::{App, Message, Ui, emoji_url, input};
 use crate::net::model::*;
@@ -525,7 +525,9 @@ fn popup_layer_from<'a>(app: &'a App, card: El<'a>, at: Point, close: Ui, top: f
 }
 
 fn menu_height(app: &App, m: MessageId) -> f32 {
-    let n = (menu_items(app, m).len() + super::plugins::menu_entries(app, m).len()) as f32;
+    let n = (menu_items(app, m).len()
+        + link_entries(app, m).len()
+        + super::plugins::menu_entries(app, m).len()) as f32;
     let quick = if quick_row(app, m).is_some() {
         32.0
     } else {
@@ -675,6 +677,41 @@ fn quick_row(app: &App, m: MessageId) -> Option<El<'_>> {
     })
 }
 
+/// "Copy Link" / "Open Link" for the links written in the message. The text
+/// widget does not say which one was right-clicked, so each has its rows.
+fn link_entries(app: &App, m: MessageId) -> Vec<(Icon, String, Ui)> {
+    let Some(msg) = app.open_channel().and_then(|c| app.chat.message(c, m)) else {
+        return vec![];
+    };
+    let found = links(&app.parsed_markdown(m, &msg.content));
+    let several = found.len() > 1;
+    let mut out = Vec::new();
+    for l in found {
+        let label = |plain: &str, with_host: &str| {
+            if several {
+                trf(with_host, &[("host", &l.host())])
+            } else {
+                plain.to_owned()
+            }
+        };
+        out.push((
+            Icon::Copy,
+            label(tr("Copy Link"), tr("Copy Link ({host})")),
+            MsgUi::CopyUrl(l.url.clone()).into(),
+        ));
+        out.push((
+            Icon::ExternalLink,
+            label(tr("Open Link"), tr("Open Link ({host})")),
+            MsgUi::OpenLink {
+                url: l.url.clone(),
+                masked: l.masked,
+            }
+            .into(),
+        ));
+    }
+    out
+}
+
 fn context_menu(app: &App, m: MessageId) -> El<'_> {
     let p = app.theme.palette;
     let mut col = column![].spacing(2).padding(8);
@@ -702,6 +739,25 @@ fn context_menu(app: &App, m: MessageId) -> El<'_> {
             .width(Length::Fill)
             .on_press(ui(it.action))
             .style(theme::menu_item(p, it.danger)),
+        );
+    }
+    for (i, label, action) in link_entries(app, m) {
+        col = col.push(
+            button(
+                row![
+                    text(label)
+                        .size(14)
+                        .font(INTER_MEDIUM)
+                        .width(Length::Fill)
+                        .wrapping(text::Wrapping::None),
+                    icon(i, 18.0, p.text_secondary),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([6, 8]))
+            .width(Length::Fill)
+            .on_press(ui(action))
+            .style(theme::menu_item(p, false)),
         );
     }
     // Plugin actions (labels from their manifests), after the built-ins.

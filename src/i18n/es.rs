@@ -2100,4 +2100,6 @@ pub static ES: &[(&str, &str)] = &[
         "Could not remove the reaction: {error}",
         "No se pudo quitar la reacción: {error}",
     ),
+    ("Copy Link ({host})", "Copiar enlace ({host})"),
+    ("Open Link ({host})", "Abrir enlace ({host})"),
 ];
