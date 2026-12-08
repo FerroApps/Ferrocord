@@ -143,6 +143,7 @@ pub struct App {
     /// When the user last wrote in each slow-mode channel.
     last_sent: std::collections::HashMap<ChannelId, u64>,
     drafts: composer::Drafts,
+    draft_generation: u64,
     last_typing_sent: HashMap<ChannelId, u64>,
     pub collapsed: HashSet<ChannelId>,
     pub revealed_spoilers: HashSet<MessageId>,
@@ -360,7 +361,13 @@ impl App {
             composer: composer::Composer::new(),
             compose: Default::default(),
             last_sent: Default::default(),
-            drafts: composer::Drafts::default(),
+            drafts: store
+                .meta(composer::DRAFTS_KEY)
+                .ok()
+                .flatten()
+                .map(|j| composer::Drafts::from_json(&j))
+                .unwrap_or_default(),
+            draft_generation: 0,
             last_typing_sent: HashMap::new(),
             collapsed: HashSet::new(),
             revealed_spoilers: HashSet::new(),
@@ -495,6 +502,7 @@ impl App {
                         },
                         (_, c) => View::Home(c.filter(|c| app.chat.channels.contains_key(c))),
                     };
+                    app.restore_draft();
                 }
                 Err(e) => tracing::warn!(error = %e, "could not read cache snapshot"),
             }
@@ -1410,18 +1418,22 @@ impl App {
             Ui::ComposerChanged(s) => {
                 self.composer.set_text(&s);
                 self.refresh_suggestions();
-                self.after_composer_edit()
+                Task::batch([self.after_composer_edit(), self.schedule_draft_save()])
             }
             Ui::ComposerAction(a) => {
                 let edited = self.composer.perform(a);
                 self.refresh_suggestions();
                 if edited {
-                    self.after_composer_edit()
+                    Task::batch([self.after_composer_edit(), self.schedule_draft_save()])
                 } else {
                     Task::none()
                 }
             }
-            Ui::Send => self.send(),
+            Ui::Send => {
+                let task = self.send();
+                self.persist_drafts();
+                task
+            }
             Ui::Scrolled(vp) => {
                 let from_top = vp.absolute_offset_reversed().y;
                 if from_top < 400.0 {
@@ -1564,20 +1576,16 @@ impl App {
         if let Some(prev) = prev {
             self.chat.trim_inactive(prev);
             // Keep the unsent text of the channel we leave.
-            self.drafts.save(prev, self.composer.text());
+            self.drafts
+                .save(prev, self.composer.text(), self.compose.picks.clone());
         }
         self.view = view;
         self.composer.clear();
         self.compose = Default::default();
         self.reactions.dialog = None;
         self.reactions.hovered = None;
-        let next = match view {
-            View::Home(c) => c,
-            View::Guild { channel, .. } => channel,
-        };
-        if let Some(t) = next.and_then(|c| self.drafts.take(c)) {
-            self.composer.set_text(&t);
-        }
+        self.restore_draft();
+        self.persist_drafts();
         self.reset_channel_ui();
         let members = self.sync_members();
         let (g, c) = match view {
@@ -1785,6 +1793,7 @@ impl App {
             return t;
         }
         self.composer.clear();
+        self.compose.picks.clear();
         self.send_text_tts(c, content, tts)
     }
 
@@ -1877,6 +1886,9 @@ impl App {
         self.connection = ConnectionState::Disconnected;
         self.chat = ChatState::default();
         self.view = View::Home(None);
+        self.drafts = Default::default();
+        self.composer.clear();
+        self.compose = Default::default();
         self.qr = None;
         self.web_login = None;
         if self.cfg.mock {

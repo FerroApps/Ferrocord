@@ -5,6 +5,8 @@ use iced::Task;
 use iced::widget::text_editor::{Action, Edit, Motion};
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::actions::delayed;
+use super::composer;
 use super::emoji;
 use super::message_actions::MsgDone;
 use super::nitro::Usable;
@@ -199,6 +201,8 @@ pub enum ComposeDone {
         result: Result<(), String>,
     },
     PollSent(Result<(), String>),
+    /// The pause after typing ended: write the drafts.
+    SaveDrafts(u64),
 }
 
 /// Longest thread name Discord accepts, in characters.
@@ -240,6 +244,8 @@ impl FileDialog {
         file.description = (!d.is_empty()).then(|| d.to_owned());
     }
 }
+
+const DRAFT_DEBOUNCE_MS: u64 = 800;
 
 /// Suggestions listed at once.
 pub const MAX_SUGGESTIONS: usize = 8;
@@ -787,6 +793,11 @@ impl App {
                 ));
             }
             ComposeDone::Voted { .. } | ComposeDone::PollSent(Ok(())) => {}
+            ComposeDone::SaveDrafts(generation) => {
+                if generation == self.draft_generation {
+                    self.persist_drafts();
+                }
+            }
         }
         Task::none()
     }
@@ -852,6 +863,34 @@ impl App {
     pub(super) fn note_sent(&mut self, c: ChannelId) {
         if self.slowmode(c) > 0 {
             self.last_sent.insert(c, now_ms());
+        }
+    }
+
+    /// Writes the drafts once typing pauses.
+    pub(super) fn schedule_draft_save(&mut self) -> Task<Message> {
+        self.draft_generation += 1;
+        delayed(
+            Done::Compose(ComposeDone::SaveDrafts(self.draft_generation)),
+            DRAFT_DEBOUNCE_MS,
+        )
+    }
+
+    pub(super) fn persist_drafts(&self) {
+        let open = self
+            .open_channel()
+            .map(|c| (c, self.composer.text(), self.compose.picks.clone()));
+        if let Some(json) = self.drafts.to_json(open)
+            && let Err(e) = self.store.set_meta(composer::DRAFTS_KEY, &json)
+        {
+            tracing::warn!(error = %e, "could not save drafts");
+        }
+    }
+
+    /// Puts the open channel's saved draft back in the message box.
+    pub(super) fn restore_draft(&mut self) {
+        if let Some((text, picks)) = self.open_channel().and_then(|c| self.drafts.take(c)) {
+            self.composer.set_text(&text);
+            self.compose.picks = picks;
         }
     }
 

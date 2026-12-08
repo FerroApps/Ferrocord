@@ -163,12 +163,22 @@ pub fn text_height_limits(window_height: f32) -> (f32, f32) {
     (LINE_HEIGHT, (max_total - 2.0 * PADDING_Y).max(LINE_HEIGHT))
 }
 
+/// `meta` key of the saved drafts. Not a `pref.` key: logging out deletes
+/// them with the rest of the account's data.
+pub const DRAFTS_KEY: &str = "drafts";
+
+/// Names picked from the autocomplete, with what to send for them.
+pub type Picks = Vec<(String, String)>;
+
+/// One saved draft: channel, text, picks.
+type Saved = (u64, String, Picks);
+
 /// Drafts of the channels that are not open.
-#[derive(Debug, Default)]
-pub struct Drafts(HashMap<ChannelId, String>);
+#[derive(Default)]
+pub struct Drafts(HashMap<ChannelId, (String, Picks)>);
 
 impl Drafts {
-    pub fn save(&mut self, c: ChannelId, text: String) {
+    pub fn save(&mut self, c: ChannelId, text: String, picks: Picks) {
         if text.trim().is_empty() {
             self.0.remove(&c);
         } else {
@@ -178,11 +188,11 @@ impl Drafts {
             {
                 self.0.remove(&k);
             }
-            self.0.insert(c, text);
+            self.0.insert(c, (text, picks));
         }
     }
 
-    pub fn take(&mut self, c: ChannelId) -> Option<String> {
+    pub fn take(&mut self, c: ChannelId) -> Option<(String, Picks)> {
         self.0.remove(&c)
     }
 
@@ -192,6 +202,32 @@ impl Drafts {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Everything to keep on disk, `open` being the draft in the box.
+    pub fn to_json(&self, open: Option<(ChannelId, String, Picks)>) -> Option<String> {
+        let mut all: Vec<Saved> = self
+            .0
+            .iter()
+            .filter(|(c, _)| open.as_ref().is_none_or(|o| o.0 != **c))
+            .map(|(c, (t, p))| (c.0, t.clone(), p.clone()))
+            .collect();
+        if let Some((c, text, picks)) = open
+            && !text.trim().is_empty()
+        {
+            all.push((c.0, text, picks));
+        }
+        all.sort_by_key(|d| d.0);
+        serde_json::to_string(&all).ok()
+    }
+
+    pub fn from_json(json: &str) -> Self {
+        let saved: Vec<Saved> = serde_json::from_str(json).unwrap_or_default();
+        let mut drafts = Self::default();
+        for (c, text, picks) in saved {
+            drafts.save(crate::net::model::Snowflake(c), text, picks);
+        }
+        drafts
     }
 }
 
@@ -274,15 +310,29 @@ mod tests {
     fn drafts_are_per_channel_and_bounded() {
         let mut d = Drafts::default();
         for i in 0..100u64 {
-            d.save(crate::net::model::Snowflake(i + 1), format!("t{i}"));
+            d.save(crate::net::model::Snowflake(i + 1), format!("t{i}"), vec![]);
         }
         assert!(d.len() <= MAX_DRAFTS);
-        d.save(crate::net::model::Snowflake(500), "keep".into());
+        d.save(crate::net::model::Snowflake(500), "keep".into(), vec![]);
         assert_eq!(
-            d.take(crate::net::model::Snowflake(500)).as_deref(),
-            Some("keep")
+            d.take(crate::net::model::Snowflake(500)).map(|d| d.0),
+            Some("keep".to_owned())
         );
-        d.save(crate::net::model::Snowflake(501), "  ".into());
+        d.save(crate::net::model::Snowflake(501), "  ".into(), vec![]);
         assert!(d.take(crate::net::model::Snowflake(501)).is_none());
+    }
+
+    #[test]
+    fn drafts_survive_a_restart() {
+        let channel = crate::net::model::Snowflake(7);
+        let picks = vec![("@jo".to_owned(), "<@1>".to_owned())];
+        let json = Drafts::default()
+            .to_json(Some((channel, "hi @jo".into(), picks.clone())))
+            .unwrap();
+        assert_eq!(
+            Drafts::from_json(&json).take(channel),
+            Some(("hi @jo".to_owned(), picks))
+        );
+        assert!(Drafts::from_json("garbage").is_empty());
     }
 }

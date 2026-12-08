@@ -85,6 +85,7 @@ impl App {
             Some(id) => iced::window::close(id),
             None => Task::none(),
         };
+        self.persist_drafts();
         let flush = self.settings_flush_for_quit();
         let hang = self.cfg.mock_hang;
         let last_work = Task::perform(
