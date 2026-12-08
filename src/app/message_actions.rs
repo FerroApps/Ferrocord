@@ -4,7 +4,7 @@
 use iced::Task;
 
 use super::friends::{SwitchTarget, switcher_hits};
-use super::permissions::{SEND_MESSAGES, VIEW_CHANNEL};
+use super::permissions::{CREATE_PUBLIC_THREADS, SEND_MESSAGES, VIEW_CHANNEL};
 use super::state::ChatState;
 use super::{App, Done, Message, Ui, now_ms};
 use crate::i18n::{tr, trf};
@@ -19,6 +19,10 @@ pub enum MsgUi {
     ForwardQuery(String),
     ForwardNote(String),
     ForwardTo(ChannelId),
+    /// Opens "Create Thread" for a message of the open channel.
+    OpenThread(MessageId),
+    ThreadName(String),
+    CreateThread,
     CloseDialog,
 }
 
@@ -26,6 +30,7 @@ pub enum MsgUi {
 pub enum MsgDone {
     Pinned(Result<(), String>),
     Forwarded(ChannelId, Result<(), String>),
+    ThreadCreated(GuildId, Result<ChannelId, String>),
 }
 
 /// The open "Forward To" dialog.
@@ -39,16 +44,41 @@ pub struct Forward {
     pub sent: Vec<ChannelId>,
 }
 
+/// The open "Create Thread" dialog.
+#[derive(Debug, Clone)]
+pub struct ThreadDraft {
+    pub channel: ChannelId,
+    pub message: MessageId,
+    pub name: String,
+}
+
+/// Longest thread name Discord accepts, in characters.
+const THREAD_NAME_MAX: usize = 100;
+/// Suggested names are the start of the message.
+const THREAD_NAME_SUGGESTED: usize = 40;
+
+/// The first line of `content`, shortened.
+pub fn suggested_thread_name(content: &str) -> String {
+    let line = content.trim().lines().next().unwrap_or_default();
+    line.chars().take(THREAD_NAME_SUGGESTED).collect()
+}
+
+pub fn thread_name_id() -> iced::widget::Id {
+    iced::widget::Id::new("thread-name")
+}
+
 /// State of the message actions.
 #[derive(Debug, Clone, Default)]
 pub struct MsgState {
     pub forward: Option<Forward>,
+    pub thread: Option<ThreadDraft>,
 }
 
 impl MsgState {
     /// Closes the open dialog; `false` when there was none.
     pub fn close_dialog(&mut self) -> bool {
-        self.forward.take().is_some()
+        let forward = self.forward.take().is_some();
+        self.thread.take().is_some() || forward
     }
 }
 
@@ -123,6 +153,14 @@ impl App {
                 Task::none()
             }
             MsgUi::ForwardTo(target) => self.forward_to(target),
+            MsgUi::OpenThread(m) => self.open_thread_draft(m),
+            MsgUi::ThreadName(n) => {
+                if let Some(t) = self.msg.thread.as_mut() {
+                    t.name = n.chars().take(THREAD_NAME_MAX).collect();
+                }
+                Task::none()
+            }
+            MsgUi::CreateThread => self.create_thread(),
             MsgUi::CloseDialog => {
                 self.msg.close_dialog();
                 Task::none()
@@ -143,8 +181,26 @@ impl App {
                 }
                 self.toast = Some(trf(tr("Could not forward the message: {e}"), &[("e", &e)]));
             }
+            // Threads open in the browser, like the thread cards.
+            MsgDone::ThreadCreated(guild, Ok(thread)) => {
+                let url = format!("https://discord.com/channels/{guild}/{thread}");
+                return self.update_ui(Ui::OpenUrl(url));
+            }
+            MsgDone::ThreadCreated(_, Err(e)) => {
+                self.toast = Some(trf(tr("Could not create the thread: {e}"), &[("e", &e)]));
+            }
         }
         Task::none()
+    }
+
+    /// Whether a thread can be started from `m` in `c`.
+    pub fn can_start_thread(&self, c: ChannelId, m: &crate::net::model::Message) -> bool {
+        let kind = self.chat.channels.get(&c).map(|c| c.kind);
+        is_regular(m)
+            && matches!(m.kind, 0 | 19)
+            && matches!(kind, Some(ChannelKind::Text | ChannelKind::Announcement))
+            && m.extra.as_ref().is_none_or(|e| e.thread.is_none())
+            && self.chat.channel_permissions(c) & CREATE_PUBLIC_THREADS != 0
     }
 
     /// The open channel and its message `m`, when it can be acted on.
@@ -258,6 +314,48 @@ impl App {
             },
         )
     }
+
+    fn open_thread_draft(&mut self, m: MessageId) -> Task<Message> {
+        self.menu = None;
+        let Some((c, msg)) = self.acting_on(m) else {
+            return Task::none();
+        };
+        if !self.can_start_thread(c, msg) {
+            return Task::none();
+        }
+        let name = suggested_thread_name(&msg.content);
+        self.msg.thread = Some(ThreadDraft {
+            channel: c,
+            message: m,
+            name,
+        });
+        iced::widget::operation::focus(thread_name_id())
+    }
+
+    fn create_thread(&mut self) -> Task<Message> {
+        let Some(t) = self.msg.thread.clone() else {
+            return Task::none();
+        };
+        let name = t.name.trim().to_owned();
+        let guild = self.chat.channels.get(&t.channel).and_then(|c| c.guild_id);
+        let (false, Some(guild)) = (name.is_empty(), guild) else {
+            return Task::none();
+        };
+        self.msg.thread = None;
+        if self.cfg.mock {
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        Task::perform(
+            async move { rest.create_thread(t.channel, t.message, &name).await },
+            move |r| {
+                Message::Done(Done::Msg(MsgDone::ThreadCreated(
+                    guild,
+                    r.map_err(|e| e.user_message()),
+                )))
+            },
+        )
+    }
 }
 
 #[cfg(test)]
@@ -329,5 +427,19 @@ pub(super) mod tests {
         );
         let _ = a.update(Message::Ui(Ui::Escape));
         assert!(a.msg.forward.is_none());
+    }
+
+    #[test]
+    fn thread_names_come_from_the_first_line() {
+        assert_eq!(suggested_thread_name("  hello\nworld"), "hello");
+        assert_eq!(suggested_thread_name(&"é".repeat(60)).chars().count(), 40);
+        assert_eq!(suggested_thread_name(""), "");
+    }
+
+    #[test]
+    fn no_threads_in_direct_messages() {
+        let (mut a, m) = dm();
+        send(&mut a, MsgUi::OpenThread(m));
+        assert!(a.msg.thread.is_none());
     }
 }

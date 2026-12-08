@@ -584,6 +584,14 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
             danger: false,
         });
     }
+    if app.can_start_thread(c, msg) {
+        v.push(Item {
+            icon: Icon::MessageSquareText,
+            label: tr("Create Thread"),
+            action: MsgUi::OpenThread(m).into(),
+            danger: false,
+        });
+    }
     if regular && app.chat.can_pin(c) {
         v.push(Item {
             icon: Icon::Pin,

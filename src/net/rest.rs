@@ -466,6 +466,28 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `POST /channels/{c}/messages/{m}/threads` — a public thread on a
+    /// message, archived after three days without activity. Returns its id.
+    pub async fn create_thread(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        name: &str,
+    ) -> Result<ChannelId> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/messages/{message}/threads"),
+                Some(serde_json::json!({ "name": name, "auto_archive_duration": 4320 })),
+            )
+            .await?;
+        // A thread started from a message has the message's id.
+        Ok(v.get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse().ok())
+            .map_or(Snowflake(message.0), Snowflake))
+    }
+
     /// `PATCH /channels/{c}/messages/{m}` — edits the content of one of the
     /// user's own messages. Returns the updated message.
     pub async fn edit_message(

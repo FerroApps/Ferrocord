@@ -1,4 +1,4 @@
-//! Dialogs of the message actions: "Forward".
+//! Dialogs of the message actions: "Forward" and "Create Thread".
 
 use iced::widget::{
     Space, button, column, container, mouse_area, opaque, row, scrollable, text, text_input,
@@ -8,7 +8,7 @@ use iced::{Alignment, Length, Padding};
 use super::icons::{Icon, icon};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
-use crate::app::message_actions::{Forward, MsgUi, forward_targets};
+use crate::app::message_actions::{Forward, MsgUi, ThreadDraft, forward_targets};
 use crate::app::{App, Ui};
 use crate::i18n::tr;
 
@@ -114,7 +114,45 @@ fn forward<'a>(app: &'a App, f: &'a Forward) -> El<'a> {
     )
 }
 
+fn thread<'a>(app: &'a App, t: &'a ThreadDraft) -> El<'a> {
+    let p = app.theme.palette;
+    let create = (!t.name.trim().is_empty()).then(|| ui(MsgUi::CreateThread.into()));
+    let name = text_input(tr("Thread name"), &t.name)
+        .id(crate::app::message_actions::thread_name_id())
+        .on_input(|s| ui(MsgUi::ThreadName(s).into()))
+        .on_submit(ui(MsgUi::CreateThread.into()))
+        .size(14)
+        .font(INTER)
+        .padding(10)
+        .style(theme::input(p, p.bg_app));
+    let body = column![
+        name,
+        row![
+            Space::new().width(Length::Fill),
+            button(text(tr("Cancel")).size(14).color(p.text_normal))
+                .padding(Padding::from([8, 16]))
+                .on_press(ui(MsgUi::CloseDialog.into()))
+                .style(theme::icon_button(p)),
+            button(text(tr("Create")).size(14).color(p.text_normal))
+                .padding(Padding::from([8, 16]))
+                .on_press_maybe(create)
+                .style(theme::icon_button(p)),
+        ]
+        .spacing(8),
+    ]
+    .spacing(12);
+    modal(
+        app,
+        tr("Create Thread"),
+        body.into(),
+        MsgUi::CloseDialog.into(),
+    )
+}
+
 /// The open dialog, if any.
 pub fn dialog(app: &App) -> Option<El<'_>> {
-    app.msg.forward.as_ref().map(|f| forward(app, f))
+    if let Some(f) = app.msg.forward.as_ref() {
+        return Some(forward(app, f));
+    }
+    app.msg.thread.as_ref().map(|t| thread(app, t))
 }

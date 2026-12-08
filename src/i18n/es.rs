@@ -2088,4 +2088,10 @@ pub static ES: &[(&str, &str)] = &[
         "Could not forward the message: {e}",
         "No se pudo reenviar el mensaje: {e}",
     ),
+    ("Create Thread", "Crear hilo"),
+    ("Thread name", "Nombre del hilo"),
+    (
+        "Could not create the thread: {e}",
+        "No se pudo crear el hilo: {e}",
+    ),
 ];
