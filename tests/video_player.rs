@@ -435,6 +435,7 @@ const GIFV: FrameSpec = FrameSpec {
     max_h: 300,
     max_frames: 48,
     max_bytes: 6 * 1024 * 1024,
+    min_scale: 100,
 };
 
 #[test]
@@ -476,6 +477,7 @@ fn frames_mode_fits_the_box_and_keeps_the_budget() {
         max_h: 64,
         max_frames: 8,
         max_bytes: 1024 * 1024,
+        min_scale: 100,
     };
     let f = frames_of("high_aac.mp4", small);
     assert_eq!(f.len(), 8);
@@ -766,4 +768,24 @@ fn the_helper_is_found_in_its_directory() {
     let dir = Path::new(HELPER).parent().unwrap();
     assert_eq!(video::helper_in(dir).as_deref(), Some(Path::new(HELPER)));
     assert!(video::helper_in(Path::new("/nonexistent")).is_none());
+}
+
+#[test]
+fn frames_mode_shrinks_a_clip_that_would_lose_frames() {
+    let tight = FrameSpec {
+        max_frames: 1000,
+        max_bytes: 512 * 1024,
+        ..GIFV
+    };
+    let full = frames_of("high_aac.mp4", tight);
+    let shrunk = frames_of(
+        "high_aac.mp4",
+        FrameSpec {
+            min_scale: 50,
+            ..tight
+        },
+    );
+    // 30 pictures: 14 fit at 128x72, all of them at half the size.
+    assert!(shrunk.len() > full.len(), "{} {}", shrunk.len(), full.len());
+    assert!(shrunk.iter().all(|(w, h, _, _)| *w < 128 && *h < 72));
 }

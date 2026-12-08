@@ -875,6 +875,11 @@ pub fn duration_ms(path: &Path) -> Result<u64, TrackError> {
     Ok(open_movie(path)?.1.duration_ms)
 }
 
+/// Pictures in the video track (0 without one).
+pub fn frame_count(path: &Path) -> Result<u64, TrackError> {
+    Ok(Mp4Video::open(path)?.map_or(0, |v| v.samples.len() as u64))
+}
+
 impl Mp4Video {
     /// Opens the first video track. `Ok(None)`: the file has no video.
     pub fn open(path: &Path) -> Result<Option<Self>, TrackError> {

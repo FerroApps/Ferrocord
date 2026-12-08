@@ -13,7 +13,7 @@
 //! video and ends it when the video closes, so a decoder never outlives its
 //! video and the main process links no codec.
 //!
-//! `ferrocord-player --frames <w>x<h> <frames> <bytes> <file>` is the
+//! `ferrocord-player --frames <w>x<h>@<pct> <frames> <bytes> <file>` is the
 //! *frames mode* used for `gifv` embeds (`ferrocord::media::gifv`): picture
 //! only, decoded as fast as possible, scaled to fit `w` x `h`, evenly
 //! spaced frames within the budget written as timed pictures, then exit.
@@ -40,7 +40,7 @@ mod yuv;
 fn main() {
     ferrocord::cli::handle_info_flags(
         "ferrocord-player",
-        "ferrocord-player <file> | --frames <w>x<h> <frames> <bytes> <file> | --backends",
+        "ferrocord-player <file> | --frames <w>x<h>@<pct> <frames> <bytes> <file> | --backends",
     );
     player::run();
 }
@@ -145,7 +145,7 @@ mod player {
 
     fn usage() -> ! {
         eprintln!(
-            "usage: ferrocord-player [--frames <w>x<h> <frames> <bytes>] <file>\n       \
+            "usage: ferrocord-player [--frames <w>x<h>@<pct> <frames> <bytes>] <file>\n       \
              ferrocord-player --backends\n       \
              ferrocord-player --version | -V"
         );
@@ -172,6 +172,19 @@ mod player {
         } else {
             duration_ms
         };
+        // A clip with more pictures than fit at this size is decoded a bit
+        // smaller instead of dropping frames (MP4 only: its sample table
+        // says how many there are).
+        if container == Container::Mp4 {
+            let frames = mp4::frame_count(path).map_err(track_failure)?;
+            let fitted = (v.out_w as u32, v.out_h as u32);
+            let (w, h) = spec.frame_size(fitted.0, fitted.1, frames, duration_ms);
+            if (w, h) != fitted
+                && let Some(smaller) = open_picture(path, container, w as usize, h as usize)?
+            {
+                v = smaller;
+            }
+        }
         let (w, h) = (v.out_w as u32, v.out_h as u32);
         let Some(mut sampler) = Sampler::new(spec, duration_ms, u64::from(w) * u64::from(h) * 4)
         else {

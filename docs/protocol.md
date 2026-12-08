@@ -754,11 +754,13 @@ instead of downloading: no network, no disk, no helper. Screenshots:
 short silent MP4; like the official client it loops muted, with no controls,
 and several can play at once. It does not use the viewer above:
 `app::media_anim` treats the MP4 (`gifv_source`) as one more animated
-message asset (class `Gifv`) of the newest 30 messages, at most 6 clips. The
+message asset (class `Gifv`) of the newest 30 messages, at most 4 clips. The
 file is downloaded (16 MB cap, allowlisted hosts) to a scratch file, and the
-helper runs once in *frames mode* (`ferrocord-player --frames <w>x<h>
+helper runs once in *frames mode* (`ferrocord-player --frames <w>x<h>@<pct>
 <frames> <bytes> <file>`, `media::gifv`): picture track only, decoded as fast
-as possible, fitted to 400x300, evenly spaced frames within 48 frames / 6 MB
+as possible, fitted to 360x270 and shrunk further (down to `pct` %, MP4 only,
+`FrameSpec::frame_size`) when that keeps every frame, then evenly spaced
+frames within 150 frames / 16 MB
 (`gifv::Sampler`, at most ~30 fps and the first 30 s), each written as a `P`
 message (time + RGBA), then it exits and the file is deleted. Delays come
 from the frame times; the frames become an `Anim` drawn by
