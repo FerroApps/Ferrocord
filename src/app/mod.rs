@@ -46,6 +46,7 @@ pub mod settings;
 pub mod state;
 pub mod stickers;
 pub mod system_message;
+pub mod text_preview;
 pub mod text_select;
 mod updates;
 pub mod upload;
@@ -215,6 +216,8 @@ pub struct App {
     pub lightbox: Option<lightbox::Lightbox>,
     /// Zoom factor of the open viewer.
     pub lightbox_zoom: f32,
+    /// Text attachments whose preview is open.
+    pub previews: text_preview::Previews,
     /// The right-click menu of an image.
     pub image_menu: Option<media_menu::ImageMenu>,
     /// The message whose text is open for selection ("Select Text").
@@ -2360,6 +2363,10 @@ impl App {
             Done::Created(r) => self.on_created(r),
             Done::Admin(d) => self.on_admin_done(d),
             Done::Media(d) => self.on_media_done(d),
+            Done::Preview(id, bytes) => {
+                self.on_preview(id, bytes);
+                Task::none()
+            }
             Done::Channel(d) => self.on_channel_done(d),
             Done::Roles(d) => self.on_roles_done(d),
             Done::IconPicked(r) => self.on_icon_picked(r),

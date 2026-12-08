@@ -69,6 +69,8 @@ pub enum Ui {
     VideoSeek(u64),
     /// Dismisses the "new messages" bar and divider.
     DismissNew,
+    /// Opens or closes the preview of a text attachment.
+    TogglePreview(Box<crate::net::model::Attachment>),
     VideoVolume(u8),
     VideoMute,
     VideoFullscreen,
@@ -287,6 +289,8 @@ pub enum Ui {
 /// Completion of a `Task`.
 #[derive(Debug, Clone)]
 pub enum Done {
+    /// A text attachment arrived (`None`: it failed).
+    Preview(crate::net::model::Snowflake, Option<Vec<u8>>),
     /// Quit: the bounded shutdown work finished (or ran out of time).
     QuitReady,
     /// Autostart entry written or removed: the resulting state.

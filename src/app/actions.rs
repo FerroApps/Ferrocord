@@ -124,6 +124,7 @@ impl App {
             }
             Ui::JumpTo { channel, message } => self.jump_to(channel, message),
             Ui::JumpToPresent => self.jump_to_present(),
+            Ui::TogglePreview(a) => self.toggle_preview(*a),
             Ui::DismissNew => {
                 self.chat.new_marker = None;
                 Task::none()

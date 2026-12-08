@@ -20,8 +20,10 @@ use crate::app::actions::{composer_id, edit_id, search_id};
 use crate::app::composer;
 use crate::app::emoji::{self, PickerTarget};
 use crate::app::lightbox::Lightbox;
+use crate::app::media_menu::MediaUi;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
+use crate::app::text_preview::{self, Preview};
 use crate::app::{App, Message, Ui, View, emoji_url, jump, now_ms, preview_key};
 use crate::app::{new_messages, system_message};
 use crate::media::clip::Clip;
@@ -1309,35 +1311,79 @@ fn file_card<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
             .font(INTER)
             .link(Ui::OpenUrl(a.url.clone())),
     ];
-    container(
-        row![
-            icon(Icon::File, 30.0, p.accent),
-            column![
-                rich_text(link_spans).size(16).on_link_click(Message::Ui),
-                text(human_size(a.size)).size(12).color(p.text_muted),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-            button(icon(Icon::Download, 24.0, p.text_secondary))
-                .padding(0)
-                .on_press(ui(Ui::OpenUrl(a.url.clone())))
-                .style(theme::link_button(p)),
+    let preview = app.previews.get(&a.id);
+    let mut head = row![
+        icon(Icon::File, 30.0, p.accent),
+        column![
+            rich_text(link_spans).size(16).on_link_click(Message::Ui),
+            text(human_size(a.size)).size(12).color(p.text_muted),
         ]
-        .spacing(10)
-        .align_y(Alignment::Center),
-    )
-    .width(432)
-    .padding(16)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(p.embed_bg)),
-        border: Border {
-            radius: 8.0.into(),
-            width: 1.0,
-            color: p.border,
-        },
-        ..Default::default()
-    })
-    .into()
+        .spacing(2)
+        .width(Length::Fill),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+    if text_preview::previewable(a) {
+        let label = if preview.is_some() {
+            tr("Hide")
+        } else {
+            tr("Preview")
+        };
+        head = head.push(
+            button(text(label).size(13).color(p.link))
+                .padding(0)
+                .on_press(ui(Ui::TogglePreview(Box::new(a.clone()))))
+                .style(theme::link_button(p)),
+        );
+    }
+    head = head.push(
+        button(icon(Icon::Download, 24.0, p.text_secondary))
+            .padding(0)
+            .on_press(ui(Ui::Media(MediaUi::SaveFile(
+                a.url.clone(),
+                a.filename.clone(),
+            ))))
+            .style(theme::link_button(p)),
+    );
+    let mut card = column![head].spacing(8);
+    let note = |line: &'a str| text(line).size(12).color(p.text_muted);
+    match preview {
+        None => {}
+        Some(Preview::Loading) => card = card.push(note(tr("Loading…"))),
+        Some(Preview::Failed(why)) => card = card.push(note(why)),
+        Some(Preview::Ready {
+            text: body,
+            truncated,
+        }) => {
+            let code = text(body.clone())
+                .font(theme::MONO)
+                .size(13)
+                .color(p.text_normal);
+            card = card.push(
+                container(code)
+                    .width(Length::Fill)
+                    .padding(8)
+                    .clip(true)
+                    .style(theme::rounded_bg(p.code_bg, 4.0)),
+            );
+            if *truncated {
+                card = card.push(note(tr("Only the beginning is shown.")));
+            }
+        }
+    }
+    container(card)
+        .width(432)
+        .padding(16)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.embed_bg)),
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: p.border,
+            },
+            ..Default::default()
+        })
+        .into()
 }
 
 fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {

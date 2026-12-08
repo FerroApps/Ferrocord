@@ -2034,4 +2034,25 @@ pub static ES: &[(&str, &str)] = &[
         "Mensajes nuevos: {count}, desde {time}",
     ),
     ("Mark as read", "Marcar como leído"),
+    ("This file is not text.", "Este archivo no es de texto."),
+    (
+        "The preview could not be loaded.",
+        "No se pudo cargar la vista previa.",
+    ),
+    (
+        "The file could not be saved.",
+        "No se pudo guardar el archivo.",
+    ),
+    ("Save As", "Guardar como"),
+    ("Saved as {name}", "Guardado como {name}"),
+    (
+        "Could not save the file: {error}",
+        "No se pudo guardar el archivo: {error}",
+    ),
+    ("Hide", "Ocultar"),
+    ("Preview", "Vista previa"),
+    (
+        "Only the beginning is shown.",
+        "Solo se muestra el principio.",
+    ),
 ];
