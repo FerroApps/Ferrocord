@@ -867,6 +867,8 @@ pub struct WireMessage {
     pub call: Option<WireCallMessage>,
     #[serde(default)]
     pub message_snapshots: Vec<WireSnapshot>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub poll: Option<super::content::WirePoll>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1032,6 +1034,7 @@ impl WireMessage {
             extra.forwarded = Some(Box::new(s.message.into_domain(self.id, self.channel_id)));
             extra.forwarded_from = forwarded_from;
         }
+        extra.poll = self.poll.map(Into::into);
         Message {
             id: self.id,
             channel_id: self.channel_id,
@@ -1101,6 +1104,7 @@ impl WireMessage {
                 .attachments
                 .map(|v| v.into_iter().map(Into::into).collect()),
             flags: self.flags,
+            poll: self.poll.map(Into::into),
         }
     }
 }
@@ -1972,6 +1976,11 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
                     burst,
                 }
             })
+        }
+        "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
+            let mut v: super::content::PollVote = serde_json::from_value(d)?;
+            v.added = t == "MESSAGE_POLL_VOTE_ADD";
+            Event::PollVote(v)
         }
         "MESSAGE_REACTION_REMOVE_ALL" => {
             let r: WireReactionEvent = serde_json::from_value(d)?;

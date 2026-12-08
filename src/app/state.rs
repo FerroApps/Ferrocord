@@ -533,6 +533,16 @@ impl ChatState {
                     m.apply_patch(p);
                 }
             }
+            Event::PollVote(v) => {
+                let me = Some(v.user_id) == self.me_id();
+                if let Some(m) = self
+                    .messages
+                    .get_mut(&v.channel_id)
+                    .and_then(|w| w.get_mut(v.message_id))
+                {
+                    m.vote_poll(v.answer_id, v.added, me);
+                }
+            }
             Event::MessageDelete { channel_id, id } => {
                 if let Some(w) = self.messages.get_mut(channel_id) {
                     w.messages.retain(|m| m.id != *id);

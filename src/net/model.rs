@@ -795,6 +795,7 @@ pub struct MessageExtra {
     pub forwarded: Option<Box<Message>>,
     /// Where the forwarded original is.
     pub forwarded_from: Option<(ChannelId, MessageId)>,
+    pub poll: Option<crate::net::content::Poll>,
 }
 
 impl fmt::Debug for Message {
@@ -863,7 +864,31 @@ impl Message {
         if let Some(f) = p.flags {
             self.flags = f;
         }
+        if let Some(poll) = &p.poll {
+            let mut poll = poll.clone();
+            // An update without results keeps the counts we have.
+            if !poll.has_results
+                && let Some(old) = self.poll()
+            {
+                for a in &mut poll.answers {
+                    if let Some(o) = old.answers.iter().find(|o| o.id == a.id) {
+                        (a.count, a.me) = (o.count, o.me);
+                    }
+                }
+            }
+            self.extra.get_or_insert_default().poll = Some(poll);
+        }
         self.edited |= p.edited;
+    }
+
+    pub fn poll(&self) -> Option<&crate::net::content::Poll> {
+        self.extra.as_ref()?.poll.as_ref()
+    }
+
+    pub fn vote_poll(&mut self, answer: u32, added: bool, me: bool) {
+        if let Some(p) = self.extra.as_mut().and_then(|e| e.poll.as_mut()) {
+            p.vote(answer, added, me);
+        }
     }
 }
 
@@ -877,6 +902,7 @@ pub struct MessagePatch {
     pub attachments: Option<Vec<Attachment>>,
     pub flags: Option<u64>,
     pub edited: bool,
+    pub poll: Option<crate::net::content::Poll>,
 }
 
 /// Read state of one channel.

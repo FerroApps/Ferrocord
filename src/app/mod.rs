@@ -2568,6 +2568,10 @@ impl App {
                 for r in m.reactions.iter().filter_map(|r| r.emoji.id) {
                     urls.push(emoji_url(&self.cfg.cdn_url, r));
                 }
+                if let Some(poll) = m.poll() {
+                    let faces = poll.answers.iter().filter_map(|a| a.emoji.as_ref()?.id);
+                    urls.extend(faces.map(|id| emoji_url(&self.cfg.cdn_url, id)));
+                }
             }
         }
         // Recent custom emoji: the picker's section and the quick reactions

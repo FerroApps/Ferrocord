@@ -413,6 +413,9 @@ fn message<'a>(
     if let Some(f) = forwarded {
         body = body.push(f);
     }
+    if let Some(poll) = m.poll() {
+        body = body.push(super::poll::view(app, poll, now));
+    }
     for a in &m.attachments {
         body = body.push(attachment(app, a));
     }

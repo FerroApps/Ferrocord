@@ -2011,4 +2011,9 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Forwarded", "Reenviado"),
     ("Jump to original", "Ir al original"),
+    ("Votes: {count}", "Votos: {count}"),
+    ("Poll closed", "Encuesta cerrada"),
+    ("Multiple answers allowed", "Se admiten varias respuestas"),
+    ("One answer", "Una respuesta"),
+    ("{percent}% ({count})", "{percent} % ({count})"),
 ];

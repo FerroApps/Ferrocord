@@ -2,6 +2,7 @@
 //! login). Owns sockets; never touches UI types.
 
 pub mod captcha;
+pub mod content;
 pub mod cosmetics;
 pub mod extras;
 pub mod frecency;
@@ -124,6 +125,8 @@ pub enum Event {
     RelationshipUpsert(Box<Relationship>, Option<Box<User>>),
     /// RELATIONSHIP_REMOVE: no relationship with this user any more.
     RelationshipRemove(UserId),
+    /// MESSAGE_POLL_VOTE_ADD / _REMOVE.
+    PollVote(content::PollVote),
     /// The token was rejected (close code 4004). The session must be cleared.
     AuthFailed,
     /// Unrecoverable gateway error (bad intents, invalid API version, ...).

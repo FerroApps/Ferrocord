@@ -16,6 +16,7 @@ pub mod login;
 pub mod markdown;
 pub mod members;
 pub mod plugins;
+pub mod poll;
 pub mod popovers;
 pub mod popups;
 pub mod profile;
