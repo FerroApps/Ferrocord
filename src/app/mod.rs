@@ -5,9 +5,11 @@ pub mod actions;
 pub mod anim;
 mod background;
 pub mod channel_admin;
+pub mod clipboard;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
+pub mod dnd;
 pub mod embeds;
 pub mod emoji;
 pub mod features;
@@ -16,16 +18,20 @@ pub mod friends;
 pub mod gif_anim;
 pub mod gifs;
 pub mod guild_admin;
+pub mod highlight;
 pub mod images;
 pub mod input;
 pub mod jump;
 pub mod lightbox;
+pub mod link_cards;
 #[cfg(test)]
 mod list_flows;
 pub mod markdown;
 pub mod media_anim;
+pub mod media_menu;
 pub mod members;
 pub mod message;
+pub mod new_messages;
 pub mod nitro;
 pub mod notify;
 mod opener;
@@ -39,14 +45,19 @@ pub mod role_admin;
 pub mod search;
 pub mod servers;
 pub mod settings;
+pub mod sparkle;
 pub mod state;
 pub mod stickers;
+pub mod system_message;
+pub mod text_preview;
+pub mod text_select;
 mod updates;
 pub mod upload;
 pub mod video;
 pub mod voice;
 pub mod window;
 
+use crate::i18n::{tr, trf};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -206,6 +217,16 @@ pub struct App {
     pub pending_link: Option<String>,
     /// Image shown full-window (a click on a chat image or GIF).
     pub lightbox: Option<lightbox::Lightbox>,
+    /// Zoom factor of the open viewer.
+    pub lightbox_zoom: f32,
+    /// Text attachments whose preview is open.
+    pub previews: text_preview::Previews,
+    /// What the links in the open channel point at.
+    pub cards: link_cards::Cards,
+    /// The right-click menu of an image.
+    pub image_menu: Option<media_menu::ImageMenu>,
+    /// The message whose text is open for selection ("Select Text").
+    pub selecting: Option<text_select::Selecting>,
     boot_at: Instant,
     first_frame_logged: bool,
     fonts_ready: bool,
@@ -213,6 +234,9 @@ pub struct App {
     /// Main-window lifecycle (visible / hidden to the tray).
     pub win: WindowState,
     window_id: Option<iced::window::Id>,
+    /// Native Wayland file drops for the open window (`None` elsewhere:
+    /// X11 / XWayland, Windows and macOS get winit's `FileDropped`).
+    dnd: Option<dnd::WindowDnd>,
     /// Size and position remembered while the window is closed.
     geometry: Option<Geometry>,
     pub prefs: Prefs,
@@ -243,6 +267,30 @@ pub struct App {
 
 pub fn now_ms() -> u64 {
     mock::now_ms()
+}
+
+/// Downloads a picture and checks it decodes within the limits; failures
+/// are logged without the URL (signed / personal) and give `None`.
+async fn fetch_picture(rest: &crate::net::rest::RestClient, url: &str) -> Option<Vec<u8>> {
+    let b = match rest.fetch_bytes(url).await {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::debug!(error = %e, "picture download failed");
+            return None;
+        }
+    };
+    let checked = tokio::task::spawn_blocking(move || {
+        crate::net::rest::check_image_dimensions(&b).map(|_| b)
+    })
+    .await
+    .ok()?;
+    match checked {
+        Ok(b) => Some(b),
+        Err(e) => {
+            tracing::debug!(error = %e, "picture not decodable");
+            None
+        }
+    }
 }
 
 impl App {
@@ -279,6 +327,8 @@ impl App {
         let prefs = Prefs::load(&store);
         let recent_emoji = emoji::Recent::load(&store);
         let local_settings = settings::LocalSettings::load(&store);
+        // The UI language is known before the first view is built.
+        crate::i18n::apply(local_settings.language);
         let voice = voice::Voice::with_prefs(App::load_voice_prefs(&store));
         let updater = updates::new_updater(&cfg, &store);
         let start_hidden = cfg.minimized || prefs.start_minimized;
@@ -353,12 +403,18 @@ impl App {
             toast_generation: 0,
             pending_link: None,
             lightbox: None,
+            lightbox_zoom: 1.0,
+            previews: Default::default(),
+            cards: Default::default(),
+            image_menu: None,
+            selecting: None,
             boot_at,
             first_frame_logged: false,
             fonts_ready: false,
             window_opened: false,
             win,
             window_id: None,
+            dnd: None,
             geometry: None,
             prefs,
             autostart: false,
@@ -380,6 +436,8 @@ impl App {
             cfg,
         };
         app.window_focused = app.win.visible;
+        // Plugin secrets are read on the plugin thread through this store.
+        app.plugins.secrets = Some(app.secrets.clone());
         // "Play GIFs automatically" is synced; the local copy holds until
         // Discord's value arrives.
         app.settings.synced.seed(
@@ -649,6 +707,7 @@ impl App {
                     channel: Some(mock::CH_SHOWCASE),
                 };
                 self.chat.mark_read(mock::CH_SHOWCASE);
+                self.decode_placeholders();
             }
             Some(s @ (ScreenshotScreen::Video | ScreenshotScreen::VideoFullscreen)) => {
                 self.auth = AuthState::LoggedIn {
@@ -1193,6 +1252,7 @@ impl App {
             Message::Voice(ev) => self.on_voice_event(ev),
             Message::Plugin(m) => self.on_plugin(m),
             Message::Update(m) => self.on_update(m),
+            Message::Dnd(m) => self.on_dnd(m),
         };
         let task = match self.toast_timer(toast_before) {
             Some(t) => Task::batch([task, t]),
@@ -1373,8 +1433,14 @@ impl App {
                 self.pending_link = None;
                 Task::none()
             }
+            Ui::LightboxZoom(closer) => {
+                self.lightbox_zoom = lightbox::zoom_step(self.lightbox_zoom, closer);
+                Task::none()
+            }
+            Ui::LightboxStep(delta) => self.lightbox_step(delta),
             Ui::OpenLightbox(lb) => {
-                self.lightbox = Some(lb);
+                self.lightbox_zoom = 1.0;
+                self.lightbox = Some(*lb);
                 self.request_images()
             }
             Ui::CloseLightbox => {
@@ -1395,6 +1461,8 @@ impl App {
             Ui::Channel(c) => self.update_channel_admin(c),
             Ui::Roles(r) => self.update_roles(r),
             Ui::Friends(f) => self.update_friends(f),
+            Ui::Media(m) => self.update_media(m),
+            Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
                 if f && let Some(c) = self.open_channel() {
@@ -1435,6 +1503,21 @@ impl App {
             | Ui::ToggleAutoplayGifs => self.update_cosmetics(u),
             other => self.update_action(other),
         }
+    }
+
+    fn lightbox_step(&mut self, delta: i32) -> Task<Message> {
+        let found = self.lightbox.as_ref().and_then(|lb| {
+            let w = self.chat.messages.get(&self.open_channel()?)?;
+            lightbox::neighbour(&w.messages, &lb.key, delta)
+        });
+        let Some(a) = found else {
+            return Task::none();
+        };
+        let animated = self.media_anim(&preview_key(a)).is_some();
+        let next = lightbox::Lightbox::attachment(a, animated);
+        self.lightbox = Some(next);
+        self.lightbox_zoom = 1.0;
+        self.request_images()
     }
 
     /// Typing indicator after the composer text changed.
@@ -1507,6 +1590,7 @@ impl App {
         let Some(c) = c else {
             return Task::batch([persist, members]);
         };
+        self.chat.note_unread(c);
         Task::batch([
             persist,
             members,
@@ -1637,7 +1721,7 @@ impl App {
             return Task::none();
         };
         if content.chars().count() > 2000 {
-            self.toast = Some("Messages can be at most 2000 characters.".into());
+            self.toast = Some(tr("Messages can be at most 2000 characters.").into());
             return Task::none();
         }
         // Emoji written in the message count as used (also in a caption).
@@ -1763,7 +1847,7 @@ impl App {
                 return self.logout_revoked();
             }
             Event::Fatal(reason) => {
-                self.toast = Some(format!("Disconnected: {reason}"));
+                self.toast = Some(trf(tr("Disconnected: {reason}"), &[("reason", &reason)]));
             }
             Event::Ready(r) => {
                 self.session_id.clone_from(&r.session_id);
@@ -1852,6 +1936,7 @@ impl App {
             }
             _ => {}
         }
+        let plugin_before = self.plugin_update_before(&ev);
         let ctx = self.ctx();
         let effects = self.chat.apply_event(&ev, &ctx);
         match &ev {
@@ -1868,7 +1953,7 @@ impl App {
             }
             _ => {}
         }
-        self.plugin_observe(&ev);
+        self.plugin_observe(&ev, plugin_before);
         tasks.push(self.voice_on_gateway(&ev));
         if matches!(ev, Event::Ready(_) | Event::GuildFolders(_)) {
             self.cache_folders();
@@ -1891,6 +1976,9 @@ impl App {
             tasks.push(self.request_images());
             tasks.push(self.sync_members());
             tasks.push(self.load_user_settings());
+            if !self.cfg.mock && !self.gif_prefetched {
+                tasks.push(actions::delayed(Done::GifWarmup, gif_anim::WARMUP_DELAY_MS));
+            }
         }
         // Link previews arrive in a MESSAGE_UPDATE a few seconds after the
         // message itself (Discord unfurls the URL), so their thumbnails are
@@ -2051,7 +2139,7 @@ impl App {
             },
             Done::TokenSaved(r) => {
                 if let Err(e) = r {
-                    self.toast = Some(format!("Could not save your session: {e}"));
+                    self.toast = Some(trf(tr("Could not save your session: {e}"), &[("e", &e)]));
                 }
                 Task::none()
             }
@@ -2143,7 +2231,9 @@ impl App {
             } => {
                 match result {
                     Ok(m) => self.chat.set_content(channel, message, &m.content),
-                    Err(e) => self.toast = Some(format!("Could not edit the message: {e}")),
+                    Err(e) => {
+                        self.toast = Some(trf(tr("Could not edit the message: {e}"), &[("e", &e)]))
+                    }
                 }
                 Task::none()
             }
@@ -2155,7 +2245,10 @@ impl App {
                 error,
             } => {
                 self.chat.restore_embeds(channel, message, embeds, flags);
-                self.toast = Some(format!("Could not remove the embeds: {error}"));
+                self.toast = Some(trf(
+                    tr("Could not remove the embeds: {error}"),
+                    &[("error", &error)],
+                ));
                 Task::none()
             }
             Done::ActionFailed(e) => {
@@ -2170,7 +2263,10 @@ impl App {
                 error,
             } => {
                 self.chat.revert_reaction(channel, message, &emoji, change);
-                self.toast = Some(format!("Could not update the reaction: {error}"));
+                self.toast = Some(trf(
+                    tr("Could not update the reaction: {error}"),
+                    &[("error", &error)],
+                ));
                 Task::none()
             }
             Done::FilesReady(files) => self.on_files_ready(files),
@@ -2212,6 +2308,7 @@ impl App {
                 ])
             }
             Done::GifAnim { key, anim } => self.on_gif_anim(key, anim),
+            Done::GifWarmup => self.warm_gif_favorites(),
             Done::GifPrefetched(n) => {
                 tracing::debug!(files = n, "saved GIFs prefetched");
                 Task::none()
@@ -2232,8 +2329,16 @@ impl App {
                 result,
                 rollback,
             } => {
-                if let Some(e) = self.gif_favorites.finish(generation, result, rollback) {
-                    self.toast = Some(format!("Could not save your favorite GIFs: {e}"));
+                // A failed save always says so; a failed load only while
+                // the picker is open (not for the background warm-up).
+                let tell = rollback.is_some() || self.gif_picker.is_some();
+                if let Some(e) = self.gif_favorites.finish(generation, result, rollback)
+                    && tell
+                {
+                    self.toast = Some(trf(
+                        tr("Could not save your favorite GIFs: {e}"),
+                        &[("e", &e)],
+                    ));
                 }
                 Task::batch([
                     self.request_gif_thumbs(),
@@ -2264,6 +2369,16 @@ impl App {
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),
             Done::Admin(d) => self.on_admin_done(d),
+            Done::Media(d) => self.on_media_done(d),
+            Done::InviteCard(code, found) => self.on_invite_card(code, found),
+            Done::EventCard(event, found) => {
+                self.on_event_card(event, found);
+                Task::none()
+            }
+            Done::Preview(id, bytes) => {
+                self.on_preview(id, bytes);
+                Task::none()
+            }
             Done::Channel(d) => self.on_channel_done(d),
             Done::Roles(d) => self.on_roles_done(d),
             Done::IconPicked(r) => self.on_icon_picked(r),
@@ -2278,7 +2393,7 @@ impl App {
             Done::FoldersSaved { previous, result } => self.on_folders_saved(previous, result),
             Done::StatusSaved(r) => {
                 if let Err(e) = r {
-                    self.toast = Some(format!("Could not save your status: {e}"));
+                    self.toast = Some(trf(tr("Could not save your status: {e}"), &[("e", &e)]));
                 }
                 Task::none()
             }
@@ -2332,7 +2447,7 @@ impl App {
                 self.qr = Some(QrState::CaptchaRequired);
                 self.open_web_login(WebLoginReason::Captcha);
             }
-            RaEvent::Expired => self.qr = Some(QrState::Failed("The QR code expired.".into())),
+            RaEvent::Expired => self.qr = Some(QrState::Failed(tr("The QR code expired.").into())),
             RaEvent::Error(e) => self.qr = Some(QrState::Failed(e)),
         }
         Task::none()
@@ -2381,8 +2496,45 @@ impl App {
     }
 
     /// Fetches avatars / icons / attachment previews that are visible now.
+    /// Decodes the ThumbHash placeholders of the videos near the bottom of
+    /// the open channel (the same window `request_images` fetches) whose
+    /// poster has not arrived: tiny (<= 32 x 32), decoded once here, never
+    /// in `view`.
+    fn decode_placeholders(&mut self) {
+        let Some(w) = self.open_channel().and_then(|c| self.chat.messages.get(&c)) else {
+            return;
+        };
+        let mut fresh = Vec::new();
+        for m in w
+            .messages
+            .iter()
+            .rev()
+            .take(60)
+            .flat_map(crate::net::model::Message::parts)
+        {
+            for c in m.attachments.iter().filter_map(Clip::from_attachment) {
+                if let (Some(key), Some(hash)) = (c.placeholder_key(), &c.placeholder)
+                    && self.images.get(&key).is_none()
+                    && c.poster
+                        .as_deref()
+                        .is_none_or(|p| self.images.get(p).is_none())
+                    && let Some(img) = crate::media::thumbhash::decode_base64(hash)
+                {
+                    fresh.push((key, img));
+                }
+            }
+        }
+        for (key, (w, h, px)) in fresh {
+            let size = px.len();
+            self.images
+                .insert(key, iced::widget::image::Handle::from_rgba(w, h, px), size);
+        }
+    }
+
     fn request_images(&mut self) -> Task<Message> {
-        let profiles = self.request_profiles();
+        self.decode_placeholders();
+        let link_cards = self.request_link_cards();
+        let profiles = Task::batch([self.request_profiles(), link_cards]);
         if self.cfg.mock {
             return profiles;
         }
@@ -2414,6 +2566,13 @@ impl App {
         {
             urls.push(u);
         }
+        for found in self.cards.invites.values() {
+            if let link_cards::Lookup::Ready(p) = found
+                && let Some(u) = p.icon_url(&self.cfg.cdn_url)
+            {
+                urls.push(u);
+            }
+        }
         // Authors in the pins / inbox popovers.
         for m in self
             .panels
@@ -2433,33 +2592,47 @@ impl App {
                 if let Some(u) = self.rest.avatar_url(&m.author, 80) {
                     urls.push(u);
                 }
-                for a in m.attachments.iter().filter(|a| a.is_image()) {
-                    urls.push(attachment_preview_url(a));
+                for p in m.parts() {
+                    for a in p.attachments.iter().filter(|a| a.is_image()) {
+                        urls.push(attachment_preview_url(a));
+                    }
+                    urls.extend(
+                        p.stickers
+                            .iter()
+                            .filter_map(|s| s.image_url(&self.cfg.cdn_url)),
+                    );
+                    if p.content.contains("<:") || p.content.contains("<a:") {
+                        let blocks = self.parsed_markdown(p.id, &p.content);
+                        collect_emoji(&blocks, &self.cfg.cdn_url, &mut urls);
+                    }
+                    urls.extend(crate::ui::embeds::media_keys(p));
+                    urls.extend(crate::ui::components::media_keys(p));
+                    let custom = crate::ui::components::emoji_ids(p);
+                    urls.extend(custom.map(|id| emoji_url(&self.cfg.cdn_url, id)));
+                    urls.extend(
+                        p.attachments
+                            .iter()
+                            .filter_map(Clip::from_attachment)
+                            .filter_map(|c| c.poster),
+                    );
                 }
-                urls.extend(
-                    m.stickers
-                        .iter()
-                        .filter_map(|s| s.image_url(&self.cfg.cdn_url)),
-                );
                 if let Some(a) = m.referenced.as_ref().and_then(|r| r.author.as_ref())
                     && let Some(u) = self.rest.avatar_url(a, 80)
+                {
+                    urls.push(u);
+                }
+                if let Some(i) = m.interaction()
+                    && let Some(u) = self.rest.avatar_url(&i.user, 80)
                 {
                     urls.push(u);
                 }
                 for r in m.reactions.iter().filter_map(|r| r.emoji.id) {
                     urls.push(emoji_url(&self.cfg.cdn_url, r));
                 }
-                if m.content.contains("<:") || m.content.contains("<a:") {
-                    let blocks = self.parsed_markdown(m.id, &m.content);
-                    collect_emoji(&blocks, &self.cfg.cdn_url, &mut urls);
+                if let Some(poll) = m.poll() {
+                    let faces = poll.answers.iter().filter_map(|a| a.emoji.as_ref()?.id);
+                    urls.extend(faces.map(|id| emoji_url(&self.cfg.cdn_url, id)));
                 }
-                urls.extend(crate::ui::embeds::media_keys(m));
-                urls.extend(
-                    m.attachments
-                        .iter()
-                        .filter_map(Clip::from_attachment)
-                        .filter_map(|c| c.poster),
-                );
             }
         }
         // Recent custom emoji: the picker's section and the quick reactions
@@ -2535,15 +2708,14 @@ impl App {
                 let rest = self.rest.clone();
                 Task::perform(
                     async move {
-                        let bytes = match rest.fetch_bytes(&url).await {
-                            Ok(b) => tokio::task::spawn_blocking(move || {
-                                crate::net::rest::check_image_dimensions(&b).map(|_| b)
-                            })
-                            .await
-                            .ok()
-                            .and_then(|r| r.ok()),
-                            Err(_) => None,
-                        };
+                        let mut bytes = fetch_picture(&rest, &url).await;
+                        // A proxied picture we cannot decode (AVIF, HEIC...):
+                        // ask the proxy for the same picture as PNG.
+                        if bytes.is_none()
+                            && let Some(alt) = embeds::proxy_png_fallback(&url)
+                        {
+                            bytes = fetch_picture(&rest, &alt).await;
+                        }
                         (url, bytes)
                     },
                     |(key, bytes)| Message::Done(Done::Image { key, bytes }),
@@ -2577,11 +2749,18 @@ impl App {
 
     /// Whether `url` may be downloaded (Discord's CDN / media proxy only).
     pub fn is_allowed_media(&self, url: &str) -> bool {
-        self.rest.is_allowed_media_url(url)
+        // Mock media "plays" through the scripted mock player.
+        (self.cfg.mock && url.starts_with("mock://")) || self.rest.is_allowed_media_url(url)
     }
 
     pub fn image(&self, key: &str) -> Option<&iced::widget::image::Handle> {
         self.images.get(key)
+    }
+
+    /// Whether `key` failed to download or decode (a broken picture, not
+    /// "loading").
+    pub fn image_failed(&self, key: &str) -> bool {
+        self.images.is_failed(key)
     }
 
     /// The picker still of the GIF with this page URL.
@@ -2645,6 +2824,9 @@ impl App {
         if let Some(p) = self.plugin_subscription() {
             subs.push(p);
         }
+        if let Some(d) = self.dnd_subscription() {
+            subs.push(d);
+        }
         if self.cfg.mock {
             return Subscription::batch(subs);
         }
@@ -2659,6 +2841,7 @@ impl App {
                     zlib: self.cfg.zlib,
                     properties: ClientProperties::default(),
                     handle: self.gateway.clone(),
+                    timeouts: gateway::Timeouts::default(),
                 },
             };
             subs.push(
@@ -2756,6 +2939,14 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
         }) if modifiers.command() && c.as_str().eq_ignore_ascii_case("v") => {
             Some(Message::Ui(Ui::Paste))
         }
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowLeft),
+            ..
+        }) if status == iced::event::Status::Ignored => Some(Message::Ui(Ui::LightboxStep(-1))),
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowRight),
+            ..
+        }) if status == iced::event::Status::Ignored => Some(Message::Ui(Ui::LightboxStep(1))),
         // Ctrl+K: "Find or start a conversation".
         iced::Event::Keyboard(Key::KeyPressed {
             key: K::Character(c),
@@ -2928,6 +3119,52 @@ mod tests {
             ..Default::default()
         };
         assert!(update_brings_media(&unfurled));
+    }
+
+    /// Hiding to the tray closes the window but must not touch the gateway:
+    /// its subscription keeps the same identity (iced would otherwise drop
+    /// the socket and open a new one, losing events in between).
+    #[test]
+    fn hiding_the_window_keeps_the_gateway_subscription() {
+        use iced::advanced::subscription::{Hasher, into_recipes};
+        use std::hash::Hasher as _;
+        fn ids(a: &App) -> Vec<u64> {
+            let mut v: Vec<u64> = into_recipes(a.subscription())
+                .iter()
+                .map(|r| {
+                    let mut h = Hasher::default();
+                    r.hash(&mut h);
+                    h.finish()
+                })
+                .collect();
+            v.sort_unstable();
+            v
+        }
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let (tx, _rx) = tokio::sync::watch::channel(crate::tray::TrayModel::default());
+        let control = crate::tray::Control::new(std::sync::Arc::new(tx));
+        let _ = a.update(Message::Tray(crate::tray::Event::Ready(control)));
+        a.cfg.mock = false;
+        a.gateway_generation = 1;
+        let without = ids(&a);
+        a.token = Some(Secret::new("test-token-not-real"));
+        let with = ids(&a);
+        let gateway: Vec<u64> = with
+            .iter()
+            .filter(|h| !without.contains(h))
+            .copied()
+            .collect();
+        assert_eq!(gateway.len(), 1, "exactly one gateway subscription");
+
+        let _ = a.update(Message::Ui(Ui::CloseRequested));
+        assert!(!a.win.visible, "closing hides to the tray");
+        assert_eq!(ids(&a), with, "hidden: same subscriptions");
+        let _ = a.update(Message::Ui(Ui::ShowWindow));
+        assert!(a.win.visible);
+        assert_eq!(ids(&a), with, "shown again: same subscriptions");
+        // Only a new login / logout changes the gateway's identity.
+        a.gateway_generation += 1;
+        assert!(!ids(&a).contains(&gateway[0]));
     }
 
     #[test]

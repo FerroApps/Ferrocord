@@ -16,6 +16,7 @@ use crate::app::friends::{
     add_friend_input_id, incoming_count, rows, switcher_hits, switcher_input_id,
 };
 use crate::app::{App, Message, Ui};
+use crate::i18n::{tr, trf};
 use crate::net::cosmetics::ActivityKind;
 use crate::net::model::{Channel, ChannelKind, Presence, RelationshipKind, UserId};
 
@@ -95,7 +96,7 @@ fn friends(app: &App) -> El<'_> {
     let p = t.palette;
     let f = &app.friends;
     let pending = incoming_count(&app.chat);
-    let mut tabs = row![title(app, Icon::Users, "Friends"), dot(app)]
+    let mut tabs = row![title(app, Icon::Users, tr("Friends")), dot(app)]
         .spacing(t.metrics.space_s)
         .align_y(Alignment::Center);
     for k in FriendsTab::LIST {
@@ -104,10 +105,14 @@ fn friends(app: &App) -> El<'_> {
     }
     let add_selected = f.tab == FriendsTab::AddFriend;
     tabs = tabs.push(
-        button(text("Add Friend").size(t.metrics.font_m).font(INTER_MEDIUM))
-            .padding(Padding::from([4, 12]))
-            .on_press(fu(FriendsUi::Tab(FriendsTab::AddFriend)))
-            .style(theme::add_friend_tab(p, add_selected)),
+        button(
+            text(tr("Add Friend"))
+                .size(t.metrics.font_m)
+                .font(INTER_MEDIUM),
+        )
+        .padding(Padding::from([4, 12]))
+        .on_press(fu(FriendsUi::Tab(FriendsTab::AddFriend)))
+        .style(theme::add_friend_tab(p, add_selected)),
     );
     let header = header_bar(
         app,
@@ -131,7 +136,7 @@ fn search_box<'a>(app: &'a App) -> El<'a> {
     container(
         row![
             icon(Icon::Search, 18.0, p.text_muted),
-            text_input("Search", &app.friends.query)
+            text_input(tr("Search"), &app.friends.query)
                 .on_input(|s| fu(FriendsUi::Query(s)))
                 .size(t.metrics.font_m)
                 .font(INTER)
@@ -153,16 +158,16 @@ fn list(app: &App) -> El<'_> {
     let f = &app.friends;
     let people = rows(&app.chat, f.tab, &f.query);
     let label = match f.tab {
-        FriendsTab::Online => "Online",
-        FriendsTab::All => "All friends",
-        FriendsTab::Implicit => "Implicit",
-        FriendsTab::Pending => "Pending",
+        FriendsTab::Online => tr("Online"),
+        FriendsTab::All => tr("All friends"),
+        FriendsTab::Implicit => tr("Implicit"),
+        FriendsTab::Pending => tr("Pending"),
         FriendsTab::AddFriend => "",
     };
     let mut col = column![
         search_box(app),
         container(
-            text(format!("{label} \u{2014} {}", people.len()))
+            text(format!("{label} \u{2014} {count}", count = people.len()))
                 .size(t.metrics.font_s)
                 .font(INTER_MEDIUM)
                 .color(p.text_secondary),
@@ -175,15 +180,15 @@ fn list(app: &App) -> El<'_> {
     ];
     if people.is_empty() {
         let msg = if !f.query.trim().is_empty() {
-            "Nobody here matches that search."
+            tr("Nobody here matches that search.")
         } else {
             match f.tab {
-                FriendsTab::Online => "No one's around to play with your friends.",
-                FriendsTab::All => "No friends yet. Add someone with their username.",
+                FriendsTab::Online => tr("No one's around to play with your friends."),
+                FriendsTab::All => tr("No friends yet. Add someone with their username."),
                 FriendsTab::Implicit => {
-                    "No implicit friends. Discord lists people you talk to a lot here."
+                    tr("No implicit friends. Discord lists people you talk to a lot here.")
                 }
-                FriendsTab::Pending => "There are no pending friend requests.",
+                FriendsTab::Pending => tr("There are no pending friend requests."),
                 FriendsTab::AddFriend => "",
             }
         };
@@ -232,8 +237,8 @@ fn action<'a>(app: &'a App, i: Icon, tip: &'static str, msg: Option<FriendsUi>) 
 /// Second line of a friend row: custom status, else the presence.
 fn status_line(app: &App, r: &FriendRow) -> String {
     match r.kind {
-        RelationshipKind::Incoming => "Incoming Friend Request".into(),
-        RelationshipKind::Outgoing => "Outgoing Friend Request".into(),
+        RelationshipKind::Incoming => tr("Incoming Friend Request").into(),
+        RelationshipKind::Outgoing => tr("Outgoing Friend Request").into(),
         RelationshipKind::Implicit | RelationshipKind::Blocked => r.username.clone(),
         RelationshipKind::Friend => {
             let custom = app.chat.activities.get(&r.user).and_then(|v| {
@@ -242,7 +247,7 @@ fn status_line(app: &App, r: &FriendRow) -> String {
                     .and_then(|a| a.state.clone())
             });
             custom.unwrap_or_else(|| match app.chat.presence_of(r.user) {
-                Presence::Offline => "Offline".into(),
+                Presence::Offline => tr("Offline").into(),
                 s => s.label().into(),
             })
         }
@@ -301,12 +306,12 @@ fn friend_row<'a>(app: &'a App, r: &FriendRow) -> El<'a> {
     .clip(true);
     let actions: El<'a> = if f.confirm_remove == Some(r.user) {
         row![
-            button(text("Cancel").size(t.metrics.font_s).font(INTER_MEDIUM))
+            button(text(tr("Cancel")).size(t.metrics.font_s).font(INTER_MEDIUM))
                 .padding(Padding::from([6, 12]))
                 .on_press(fu(FriendsUi::CancelRemove))
                 .style(theme::secondary_button(p)),
             button(
-                text("Remove Friend")
+                text(tr("Remove Friend"))
                     .size(t.metrics.font_s)
                     .font(INTER_MEDIUM)
             )
@@ -325,36 +330,41 @@ fn friend_row<'a>(app: &'a App, r: &FriendRow) -> El<'a> {
                     .push(action(
                         app,
                         Icon::MessageCircle,
-                        "Message",
+                        tr("Message"),
                         Some(FriendsUi::Message(u)),
                     ))
                     .push(action(
                         app,
                         Icon::X,
-                        "Remove Friend",
+                        tr("Remove Friend"),
                         go(FriendsUi::AskRemove(u)),
                     ));
             }
             RelationshipKind::Incoming => {
                 a = a
-                    .push(action(app, Icon::Check, "Accept", go(FriendsUi::Add(u))))
-                    .push(action(app, Icon::X, "Ignore", go(FriendsUi::Remove(u))));
+                    .push(action(
+                        app,
+                        Icon::Check,
+                        tr("Accept"),
+                        go(FriendsUi::Add(u)),
+                    ))
+                    .push(action(app, Icon::X, tr("Ignore"), go(FriendsUi::Remove(u))));
             }
             RelationshipKind::Outgoing => {
-                a = a.push(action(app, Icon::X, "Cancel", go(FriendsUi::Remove(u))));
+                a = a.push(action(app, Icon::X, tr("Cancel"), go(FriendsUi::Remove(u))));
             }
             RelationshipKind::Implicit => {
                 a = a
                     .push(action(
                         app,
                         Icon::MessageCircle,
-                        "Message",
+                        tr("Message"),
                         Some(FriendsUi::Message(u)),
                     ))
                     .push(action(
                         app,
                         Icon::UserPlus,
-                        "Add Friend",
+                        tr("Add Friend"),
                         go(FriendsUi::Add(u)),
                     ));
             }
@@ -393,7 +403,7 @@ fn add_friend(app: &App) -> El<'_> {
     let input = container(
         row![
             text_input(
-                "You can add friends with their Discord username.",
+                tr("You can add friends with their Discord username."),
                 &f.add_input
             )
             .id(add_friend_input_id())
@@ -405,9 +415,9 @@ fn add_friend(app: &App) -> El<'_> {
             .style(theme::input(p, p.bg_app)),
             button(
                 text(if sending {
-                    "Sending..."
+                    tr("Sending...")
                 } else {
-                    "Send Friend Request"
+                    tr("Send Friend Request")
                 })
                 .size(t.metrics.font_s)
                 .font(INTER_MEDIUM)
@@ -430,12 +440,13 @@ fn add_friend(app: &App) -> El<'_> {
         ..Default::default()
     });
     let status: El<'_> = match &f.add_status {
-        Some(AddStatus::Sent(name)) => {
-            text(format!("Success! Your friend request to {name} was sent."))
-                .size(t.metrics.font_s)
-                .color(p.success)
-                .into()
-        }
+        Some(AddStatus::Sent(name)) => text(trf(
+            tr("Success! Your friend request to {name} was sent."),
+            &[("name", &name)],
+        ))
+        .size(t.metrics.font_s)
+        .color(p.success)
+        .into(),
         Some(AddStatus::Failed(e)) => text(e.clone())
             .size(t.metrics.font_s)
             .color(p.danger)
@@ -444,11 +455,11 @@ fn add_friend(app: &App) -> El<'_> {
     };
     container(
         column![
-            text("Add Friend")
+            text(tr("Add Friend"))
                 .size(t.metrics.font_l)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text),
-            text("You can add friends with their Discord username.")
+            text(tr("You can add friends with their Discord username."))
                 .size(t.metrics.font_s)
                 .color(p.text_secondary),
             Space::new().height(t.metrics.space_m),
@@ -472,10 +483,10 @@ fn requests(app: &App) -> El<'_> {
     let header = header_bar(
         app,
         row![
-            title(app, Icon::Mail, "Message Requests"),
+            title(app, Icon::Mail, tr("Message Requests")),
             dot(app),
-            tab(app, "Requests", !f.spam, 0, FriendsUi::SpamTab(false)),
-            tab(app, "Spam", f.spam, 0, FriendsUi::SpamTab(true)),
+            tab(app, tr("Requests"), !f.spam, 0, FriendsUi::SpamTab(false)),
+            tab(app, tr("Spam"), f.spam, 0, FriendsUi::SpamTab(true)),
         ]
         .spacing(t.metrics.space_s)
         .align_y(Alignment::Center)
@@ -485,9 +496,13 @@ fn requests(app: &App) -> El<'_> {
     let mut col = column![
         container(
             text(format!(
-                "{} \u{2014} {}",
-                if f.spam { "Spam" } else { "Message requests" },
-                items.len()
+                "{title} \u{2014} {count}",
+                title = if f.spam {
+                    tr("Spam")
+                } else {
+                    tr("Message requests")
+                },
+                count = items.len()
             ))
             .size(t.metrics.font_s)
             .font(INTER_MEDIUM)
@@ -497,9 +512,11 @@ fn requests(app: &App) -> El<'_> {
     ];
     if items.is_empty() {
         let msg = if f.spam {
-            "No spam. Discord files suspicious message requests here."
+            tr("No spam. Discord files suspicious message requests here.")
         } else if normal == 0 {
-            "No pending message requests. When someone who isn't your friend messages you, it shows up here."
+            tr(
+                "No pending message requests. When someone who isn't your friend messages you, it shows up here.",
+            )
         } else {
             ""
         };
@@ -551,9 +568,18 @@ fn request_row<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         .messages
         .get(&c.id)
         .and_then(|w| w.messages.back())
-        .map(|m| super::plain_text(app, &m.content))
+        .map(|m| {
+            super::plain_text(
+                app,
+                app.chat
+                    .channels
+                    .get(&m.channel_id)
+                    .and_then(|c| c.guild_id),
+                &m.content,
+            )
+        })
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Sent you a message".into());
+        .unwrap_or_else(|| tr("Sent you a message").into());
     let busy = app.friends.busy_requests.contains(&c.id);
     let info = column![
         row![
@@ -579,11 +605,11 @@ fn request_row<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     .clip(true);
     let id = c.id;
     let actions = row![
-        button(text("Ignore").size(t.metrics.font_s).font(INTER_MEDIUM))
+        button(text(tr("Ignore")).size(t.metrics.font_s).font(INTER_MEDIUM))
             .padding(Padding::from([6, 14]))
             .on_press_maybe((!busy).then(|| fu(FriendsUi::RejectRequest(id))))
             .style(theme::secondary_button(p)),
-        button(text("Accept").size(t.metrics.font_s).font(INTER_MEDIUM))
+        button(text(tr("Accept")).size(t.metrics.font_s).font(INTER_MEDIUM))
             .padding(Padding::from([6, 14]))
             .on_press_maybe((!busy).then(|| fu(FriendsUi::AcceptRequest(id))))
             .style(theme::primary_button(p)),
@@ -614,7 +640,7 @@ pub fn switcher(app: &App) -> Option<El<'_>> {
     let t = &app.theme;
     let p = t.palette;
     let hits = switcher_hits(&app.chat, &s.query, SWITCHER_LIMIT);
-    let input = text_input("Where would you like to go?", &s.query)
+    let input = text_input(tr("Where would you like to go?"), &s.query)
         .id(switcher_input_id())
         .on_input(|q| fu(FriendsUi::SwitcherQuery(q)))
         .on_submit(fu(FriendsUi::SwitcherSubmit))
@@ -626,7 +652,7 @@ pub fn switcher(app: &App) -> Option<El<'_>> {
     if hits.is_empty() {
         list = list.push(
             container(
-                text("Can't find what you're looking for?")
+                text(tr("Can't find what you're looking for?"))
                     .size(t.metrics.font_s)
                     .color(p.text_muted),
             )
@@ -636,9 +662,9 @@ pub fn switcher(app: &App) -> Option<El<'_>> {
         list = list.push(
             container(
                 text(if s.query.trim().is_empty() {
-                    "PREVIOUS CHANNELS"
+                    tr("PREVIOUS CHANNELS")
                 } else {
-                    "RESULTS"
+                    tr("RESULTS")
                 })
                 .size(t.metrics.font_xs)
                 .font(INTER_SEMIBOLD)
@@ -712,7 +738,7 @@ pub fn switcher(app: &App) -> Option<El<'_>> {
                     .height(Length::Shrink),
             )
             .max_height(400),
-            text("Tip: press Ctrl + K anywhere to open this.")
+            text(tr("Tip: press Ctrl + K anywhere to open this."))
                 .size(t.metrics.font_xs)
                 .color(p.text_muted),
         ]

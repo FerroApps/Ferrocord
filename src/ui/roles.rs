@@ -10,11 +10,12 @@ use super::servers::{card, close_button, error_line, label, modal, primary, seco
 use super::settings::{note, rule, title, toggle};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
-use crate::app::permissions::EDITABLE;
+use crate::app::permissions::editable;
 use crate::app::role_admin::{
     MemberDialog, ModForm, ModKind, ROLE_COLORS, RoleForm, RoleUi, sorted_roles,
 };
 use crate::app::{App, Message, Ui};
+use crate::i18n::{tr, trf};
 use crate::net::model::*;
 use crate::net::rest::guild::{BAN_HISTORY, TIMEOUTS};
 
@@ -92,14 +93,14 @@ pub fn page(app: &App, g: GuildId) -> El<'_> {
     };
     column![
         row![
-            title(app, "Roles"),
+            title(app, tr("Roles")),
             Space::new().width(Length::Fill),
             primary(
                 app,
                 if app.admin.roles.creating {
-                    "Creating\u{2026}"
+                    tr("Creating…")
                 } else {
-                    "Create Role"
+                    tr("Create Role")
                 },
                 (!app.admin.roles.creating).then_some(Ui::Roles(RoleUi::Create)),
             ),
@@ -128,8 +129,8 @@ fn editor<'a>(app: &'a App, g: GuildId, f: &'a RoleForm) -> El<'a> {
     if !f.everyone {
         col = col.push(
             column![
-                label(app, "Role Name"),
-                text_input("Role name", &f.name)
+                label(app, tr("Role Name")),
+                text_input(tr("Role name"), &f.name)
                     .on_input(|s| ru(RoleUi::Name(s)))
                     .on_submit(ru(RoleUi::Save))
                     .size(t.metrics.font_m)
@@ -161,35 +162,38 @@ fn editor<'a>(app: &'a App, g: GuildId, f: &'a RoleForm) -> El<'a> {
                 second = second.push(swatch(*c));
             }
         }
-        col = col.push(column![label(app, "Role Colour"), first, second].spacing(8));
+        col = col.push(column![label(app, tr("Role Colour")), first, second].spacing(8));
     } else {
         col = col.push(note(
             app,
-            "@everyone: the default permissions of every member of the server.",
+            tr("@everyone: the default permissions of every member of the server."),
         ));
     }
     let grantable = app.grantable(g);
-    for (section, perms) in EDITABLE {
+    for (section, perms) in editable() {
         col = col.push(label(app, section));
         for (bit, name, hint) in perms {
             let on = f.permissions & bit != 0;
-            if grantable & bit == *bit {
+            if grantable & bit == bit {
                 col = col.push(toggle(
                     app,
                     name,
                     hint,
                     on,
-                    ru(RoleUi::Permission(*bit, !on)),
+                    ru(RoleUi::Permission(bit, !on)),
                 ));
             } else {
                 col = col.push(
                     column![
                         row![
                             column![
-                                text(*name).size(t.metrics.font_m).color(p.text_muted),
-                                text(format!("{hint} You do not have this permission."))
-                                    .size(t.metrics.font_s)
-                                    .color(p.text_muted),
+                                text(name).size(t.metrics.font_m).color(p.text_muted),
+                                text(trf(
+                                    tr("{hint} You do not have this permission."),
+                                    &[("hint", &hint)]
+                                ))
+                                .size(t.metrics.font_s)
+                                .color(p.text_muted),
                             ]
                             .spacing(4)
                             .width(Length::Fill),
@@ -214,7 +218,7 @@ fn editor<'a>(app: &'a App, g: GuildId, f: &'a RoleForm) -> El<'a> {
             button(
                 row![
                     icon(Icon::Trash, 16.0, p.danger),
-                    text("Delete Role")
+                    text(tr("Delete Role"))
                         .size(t.metrics.font_s)
                         .font(INTER_MEDIUM)
                         .color(p.danger),
@@ -239,20 +243,24 @@ pub fn unsaved_bar(app: &App) -> Option<El<'_>> {
         container(
             container(
                 row![
-                    text("Careful \u{2014} you have unsaved changes!")
+                    text(tr("Careful — you have unsaved changes!"))
                         .size(t.metrics.font_m)
                         .color(p.text_normal)
                         .width(Length::Fill),
-                    button(text("Reset").size(t.metrics.font_s).color(p.text_normal))
-                        .padding(Padding::from([8, 12]))
-                        .on_press(ru(RoleUi::Reset))
-                        .style(theme::link_button(p)),
+                    button(
+                        text(tr("Reset"))
+                            .size(t.metrics.font_s)
+                            .color(p.text_normal)
+                    )
+                    .padding(Padding::from([8, 12]))
+                    .on_press(ru(RoleUi::Reset))
+                    .style(theme::link_button(p)),
                     primary(
                         app,
                         if f.busy {
-                            "Saving\u{2026}"
+                            tr("Saving…")
                         } else {
-                            "Save Changes"
+                            tr("Save Changes")
                         },
                         f.can_save().then_some(Ui::Roles(RoleUi::Save)),
                     ),
@@ -325,22 +333,22 @@ fn delete_role(app: &App) -> Option<El<'_>> {
     Some(card(
         app,
         column![
-            header(app, "Delete Role".into()),
-            text(format!(
-                "Are you sure you want to delete the role {}? This cannot be undone.",
-                f.name
+            header(app, tr("Delete Role").into()),
+            text(trf(
+                tr("Are you sure you want to delete the role {name}? This cannot be undone."),
+                &[("name", &f.name)],
             ))
             .size(app.theme.metrics.font_m)
             .color(app.theme.palette.text_normal),
             row![
                 Space::new().width(Length::Fill),
-                secondary(app, "Cancel", Ui::Roles(RoleUi::CloseDialog)),
+                secondary(app, tr("Cancel"), Ui::Roles(RoleUi::CloseDialog)),
                 danger(
                     app,
                     if busy {
-                        "Deleting\u{2026}".into()
+                        tr("Deleting…").into()
                     } else {
-                        "Delete Role".into()
+                        tr("Delete Role").into()
                     },
                     (!busy).then(|| ru(RoleUi::ConfirmDelete)),
                 ),
@@ -352,12 +360,11 @@ fn delete_role(app: &App) -> Option<El<'_>> {
     ))
 }
 
-fn user_name(app: &App, u: UserId) -> String {
+fn user_name(app: &App, g: GuildId, u: UserId) -> String {
     app.chat
-        .users
-        .get(&u)
-        .map(|u| u.display_name().to_owned())
-        .unwrap_or_else(|| "this member".into())
+        .name_in(Some(g), u)
+        .map(str::to_owned)
+        .unwrap_or_else(|| tr("this member").into())
 }
 
 fn member_roles<'a>(
@@ -416,10 +423,17 @@ fn member_roles<'a>(
     card(
         app,
         column![
-            header(app, format!("Roles \u{2014} {}", user_name(app, user))),
+            header(
+                app,
+                format!(
+                    "{title} \u{2014} {name}",
+                    title = tr("Roles"),
+                    name = user_name(app, g, user)
+                )
+            ),
             note(
                 app,
-                "Click a role to give it or take it away. Changes apply at once."
+                tr("Click a role to give it or take it away. Changes apply at once.")
             ),
             list,
             error_line(app, error),
@@ -431,22 +445,29 @@ fn member_roles<'a>(
 fn moderate<'a>(app: &'a App, f: &'a ModForm) -> El<'a> {
     let t = &app.theme;
     let p = t.palette;
-    let name = user_name(app, f.user);
+    let name = user_name(app, f.guild, f.user);
     let (title, what, verb) = match f.kind {
         ModKind::Timeout => (
-            format!("Timeout {name}"),
-            "Timed out members cannot chat, react, join voice or video until it ends.".to_owned(),
-            "Timeout",
+            trf(tr("Timeout {name}"), &[("name", &name)]),
+            tr("Timed out members cannot chat, react, join voice or video until it ends.")
+                .to_owned(),
+            tr("Timeout"),
         ),
         ModKind::Kick => (
-            format!("Kick {name} from the server"),
-            format!("{name} can rejoin with a new invite."),
-            "Kick",
+            trf(tr("Kick {name} from the server"), &[("name", &name)]),
+            trf(
+                tr("{name} can rejoin with a new invite."),
+                &[("name", &name)],
+            ),
+            tr("Kick"),
         ),
         ModKind::Ban => (
-            format!("Ban {name}"),
-            format!("{name} will be removed and cannot rejoin until unbanned."),
-            "Ban",
+            trf(tr("Ban {name}"), &[("name", &name)]),
+            trf(
+                tr("{name} will be removed and cannot rejoin until unbanned."),
+                &[("name", &name)],
+            ),
+            tr("Ban"),
         ),
     };
     let mut col = column![
@@ -471,7 +492,7 @@ fn moderate<'a>(app: &'a App, f: &'a ModForm) -> El<'a> {
     };
     match f.kind {
         ModKind::Timeout => {
-            let mut c = column![label(app, "Duration")].spacing(6);
+            let mut c = column![label(app, tr("Duration"))].spacing(6);
             for (secs, l) in TIMEOUTS {
                 c = c.push(choice(
                     f.timeout == secs,
@@ -482,7 +503,7 @@ fn moderate<'a>(app: &'a App, f: &'a ModForm) -> El<'a> {
             col = col.push(c);
         }
         ModKind::Ban => {
-            let mut c = column![label(app, "Delete message history")].spacing(6);
+            let mut c = column![label(app, tr("Delete message history"))].spacing(6);
             for (secs, l) in BAN_HISTORY {
                 c = c.push(choice(
                     f.ban_history == secs,
@@ -496,8 +517,8 @@ fn moderate<'a>(app: &'a App, f: &'a ModForm) -> El<'a> {
     }
     col = col.push(
         column![
-            label(app, "Reason (optional)"),
-            text_input("Shown in the audit log", &f.reason)
+            label(app, tr("Reason (optional)")),
+            text_input(tr("Shown in the audit log"), &f.reason)
                 .on_input(|s| ru(RoleUi::Reason(s)))
                 .size(t.metrics.font_m)
                 .font(INTER)
@@ -511,7 +532,7 @@ fn moderate<'a>(app: &'a App, f: &'a ModForm) -> El<'a> {
     if f.kind == ModKind::Timeout {
         buttons = buttons.push(
             button(
-                text("Remove Timeout")
+                text(tr("Remove Timeout"))
                     .size(t.metrics.font_s)
                     .color(p.text_secondary),
             )
@@ -521,11 +542,11 @@ fn moderate<'a>(app: &'a App, f: &'a ModForm) -> El<'a> {
         );
     }
     buttons = buttons.push(Space::new().width(Length::Fill));
-    buttons = buttons.push(secondary(app, "Cancel", Ui::Roles(RoleUi::CloseDialog)));
+    buttons = buttons.push(secondary(app, tr("Cancel"), Ui::Roles(RoleUi::CloseDialog)));
     buttons = buttons.push(danger(
         app,
         if f.busy {
-            "Working\u{2026}".into()
+            tr("Working…").into()
         } else {
             verb.into()
         },

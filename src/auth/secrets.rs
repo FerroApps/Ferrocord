@@ -152,6 +152,37 @@ pub async fn clear_token(store: Arc<dyn SecretStore>) -> Result<()> {
         .map_err(|_| Error::Cancelled)?
 }
 
+/// Keyring key of a plugin's `secret` setting. Plugin ids and setting keys
+/// are restricted to `a-z 0-9 . _ -`, so keys never collide with the
+/// token's or each other's.
+pub fn plugin_secret_key(plugin: &str, key: &str) -> String {
+    format!("plugin:{plugin}:{key}")
+}
+
+/// Stores (or with `None` / an empty value, removes) a plugin secret.
+/// Blocking: call it off the UI thread.
+pub fn set_plugin_secret(
+    store: &dyn SecretStore,
+    plugin: &str,
+    key: &str,
+    value: Option<&Secret>,
+) -> Result<()> {
+    let k = plugin_secret_key(plugin, key);
+    match value.filter(|v| !v.expose().is_empty()) {
+        Some(v) => store.set(&k, v),
+        None => store.delete(&k),
+    }
+}
+
+/// Removes every listed secret of a plugin (uninstall). Blocking.
+pub fn delete_plugin_secrets(store: &dyn SecretStore, plugin: &str, keys: &[String]) {
+    for key in keys {
+        if store.delete(&plugin_secret_key(plugin, key)).is_err() {
+            tracing::warn!("could not remove a plugin secret from the keyring");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +203,38 @@ mod tests {
         assert!(store.get(TOKEN_KEY).unwrap().is_none());
         // Deleting a missing entry is not an error.
         store.delete(TOKEN_KEY).unwrap();
+    }
+
+    #[test]
+    fn plugin_secrets_are_namespaced() {
+        let store = MemoryStore::new();
+        set_plugin_secret(&store, "p", "api_key", Some(&Secret::new("s3cret"))).unwrap();
+        assert_eq!(
+            store
+                .get(&plugin_secret_key("p", "api_key"))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "s3cret"
+        );
+        assert!(store.get(TOKEN_KEY).unwrap().is_none());
+        assert!(
+            store
+                .get(&plugin_secret_key("q", "api_key"))
+                .unwrap()
+                .is_none()
+        );
+        // An empty value removes it.
+        set_plugin_secret(&store, "p", "api_key", Some(&Secret::new(""))).unwrap();
+        assert!(
+            store
+                .get(&plugin_secret_key("p", "api_key"))
+                .unwrap()
+                .is_none()
+        );
+        set_plugin_secret(&store, "p", "k", Some(&Secret::new("x"))).unwrap();
+        delete_plugin_secrets(&store, "p", &["k".into()]);
+        assert!(store.get(&plugin_secret_key("p", "k")).unwrap().is_none());
     }
 
     #[tokio::test]

@@ -229,7 +229,7 @@ fn typing_ack_delete_supplemental_guild_channel() {
     else {
         panic!()
     };
-    assert_eq!(roles[0].1, sf("1000000000000000002"));
+    assert_eq!(roles[0].user, sf("1000000000000000002"));
 
     let Event::GuildUpsert {
         guild,
@@ -1102,5 +1102,13 @@ fn channel_overwrites_and_role_events() {
     .unwrap() else {
         panic!()
     };
-    assert_eq!(list, vec![(sf("10"), sf("1"), vec![sf("20")])]);
+    assert_eq!(
+        (
+            list[0].guild,
+            list[0].user,
+            list[0].roles.clone(),
+            list[0].nick.clone()
+        ),
+        (sf("10"), sf("1"), vec![sf("20")], None)
+    );
 }

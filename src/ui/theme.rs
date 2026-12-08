@@ -4,6 +4,7 @@
 //! Values reproduce the layout and colour scheme of the official dark theme
 //! (measured from public screenshots); see `docs/protocol.md` §UI reference.
 
+use crate::i18n::tr;
 use iced::gradient::Linear;
 use iced::widget::{button, container, scrollable, slider, text_editor, text_input, toggler};
 use iced::{Background, Border, Color, Font, Gradient, Radians, Shadow, Theme, font};
@@ -322,9 +323,9 @@ impl FerroTheme {
         let p = &self.palette;
         Theme::custom(
             if self.dark {
-                "Ferrocord Dark"
+                tr("Ferrocord Dark")
             } else {
-                "Ferrocord Light"
+                tr("Ferrocord Light")
             },
             iced::theme::Palette {
                 background: p.bg_panel,
@@ -360,6 +361,19 @@ pub const INTER_ITALIC: Font = Font {
     ..INTER
 };
 pub const MONO: Font = Font::MONOSPACE;
+
+/// Colour of a piece of a highlighted code block.
+pub fn syntax(p: Palette, kind: crate::app::highlight::Kind) -> Color {
+    use crate::app::highlight::Kind;
+    match kind {
+        Kind::Plain => p.text_normal,
+        Kind::Keyword => p.link,
+        Kind::Text | Kind::Added => p.success,
+        Kind::Number => p.mention_bar,
+        Kind::Comment => p.text_muted,
+        Kind::Removed => p.danger,
+    }
+}
 
 /// Twemoji (graphics CC-BY 4.0 by Twitter and jdecked/twemoji, COLRv0 build
 /// Apache-2.0 by Mozilla / Sable), renamed "Ferrocord Twemoji" so no system
@@ -850,6 +864,31 @@ pub fn reaction_pill(p: Palette, me: bool) -> impl Fn(&Theme, button::Status) ->
     }
 }
 
+/// A reaction pill with super reactions: ringed in the effect's colour.
+pub fn burst_pill(
+    p: Palette,
+    rgb: Option<u32>,
+    me: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let ring = rgb.map_or(p.accent, |c| {
+        Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    });
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let a = if hovered || me { 0.28 } else { 0.16 };
+        button::Style {
+            background: Some(Background::Color(Color { a, ..ring })),
+            text_color: p.text_normal,
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: ring,
+            },
+            ..Default::default()
+        }
+    }
+}
+
 /// Text-like button (links, spoiler reveal).
 /// Outlined button on a coloured notice bar (the update banner), like the
 /// official client's notice buttons.
@@ -1004,14 +1043,23 @@ pub fn video_play_button(p: Palette) -> impl Fn(&Theme, button::Status) -> butto
 }
 
 /// A button that is invisible until hovered: the click target over a picture.
+/// Rounded like the poster under it: a square hover layer showed as a
+/// dark rectangle around the rounded corners.
 pub fn video_surface() -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {
         background: matches!(status, button::Status::Hovered)
             .then_some(Background::Color(rgba(0x000000, 0.12))),
         text_color: video_fg(),
+        border: Border {
+            radius: VIDEO_RADIUS.into(),
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
+
+/// Corner radius of inline video posters and their overlays.
+pub const VIDEO_RADIUS: f32 = 8.0;
 
 /// Small icon buttons of the control bar.
 pub fn video_control(_p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {

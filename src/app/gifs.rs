@@ -245,13 +245,26 @@ pub fn tenor_variant(src: &str, code: &str, ext: &str) -> Option<String> {
     Some(u.into())
 }
 
-/// URLs to try, in order, for a GIF's picker still.
+/// URLs to try, in order, for a GIF's picker still: the media proxy's
+/// tile-sized copy of a GIF saved from a message (a fraction of the
+/// file), the still the API gave (Tenor's PNG), Giphy's 200 px still for a
+/// Giphy file, then the GIF itself (its first frame).
 pub fn thumb_sources(g: &Gif) -> Vec<String> {
-    let mut v = vec![g.preview.clone()];
-    if g.gif_src != g.preview {
-        v.push(g.gif_src.clone());
+    let (w, h) = super::gif_anim::tile_size(g);
+    let mut v: Vec<String> = [&g.preview, &g.gif_src]
+        .iter()
+        .filter_map(|u| super::gif_anim::discord_rendition(u, w, h))
+        .collect();
+    v.push(g.preview.clone());
+    if let Some(s) = [&g.preview, &g.gif_src, &g.src]
+        .iter()
+        .find_map(|u| super::gif_anim::giphy_variant(u, "200w_s.gif"))
+    {
+        v.push(s);
     }
-    v.retain(|u| !u.is_empty());
+    v.push(g.gif_src.clone());
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|u| !u.is_empty() && seen.insert(u.clone()));
     v
 }
 

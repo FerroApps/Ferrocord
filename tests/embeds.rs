@@ -331,6 +331,8 @@ fn only_web_links_reach_the_confirm_dialog() {
             width: None,
             height: None,
             poster: None,
+            placeholder: None,
+            sound: None,
         },
     ))));
     assert!(a.pending_link.is_none());

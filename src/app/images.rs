@@ -97,6 +97,14 @@ impl ImageCache {
         self.insert(key, Handle::from_bytes(bytes), size);
     }
 
+    /// Whether the last download of `key` failed (and is not being retried
+    /// yet): the view shows a broken picture instead of "loading".
+    pub fn is_failed(&self, key: &str) -> bool {
+        !self.entries.contains_key(key)
+            && !self.pending.contains(key)
+            && self.failed.contains_key(key)
+    }
+
     pub fn mark_failed(&mut self, key: &str) {
         self.mark_failed_at(key, Instant::now());
     }

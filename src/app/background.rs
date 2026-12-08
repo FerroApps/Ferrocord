@@ -26,7 +26,8 @@ impl App {
                     // A re-opened window: the Focused event follows.
                     self.window_focused = false;
                 }
-                open.map(|_| Message::Done(Done::Ignored))
+                // Once it exists: file drops on native Wayland (no-op elsewhere).
+                open.then(super::dnd::attach_task)
             }
             Action::Close => {
                 let Some(id) = self.window_id.take() else {
@@ -44,6 +45,8 @@ impl App {
                 self.gif_picker = None;
                 self.sticker_picker = None;
                 self.release_view_caches();
+                // Stops the drop target while its surface still exists.
+                self.dnd = None;
                 iced::window::close(id)
             }
             Action::Raise => match self.window_id {
@@ -77,6 +80,7 @@ impl App {
         // microphone test's devices.
         self.video = None;
         self.settings.mic_test = None;
+        self.dnd = None;
         let close = match self.window_id.take() {
             Some(id) => iced::window::close(id),
             None => Task::none(),

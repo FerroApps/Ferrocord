@@ -9,7 +9,7 @@ use super::manifest::{MAX_MANIFEST_BYTES, Manifest};
 /// Largest `plugin.wasm` we load.
 pub const MAX_WASM_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest `.ferroplug` file we open.
-const MAX_PACKAGE_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_PACKAGE_BYTES: u64 = 16 * 1024 * 1024;
 /// Most entries a plugins directory scan looks at.
 const MAX_ENTRIES: usize = 256;
 /// Extension of zipped plugins.
@@ -55,6 +55,11 @@ pub fn scan(dir: &Path) -> Scan {
     };
     let mut paths: Vec<PathBuf> = rd
         .filter_map(|e| e.ok().map(|e| e.path()))
+        // Dot entries are ours (install staging, catalog cache) or hidden.
+        .filter(|p| {
+            !p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
         .filter(|p| p.is_dir() || is_package(p))
         .take(MAX_ENTRIES)
         .collect();
@@ -181,8 +186,9 @@ mod tests {
         let dup = dir.path().join("dup");
         std::fs::create_dir(&dup).unwrap();
         std::fs::write(dup.join("plugin.toml"), TOML).unwrap();
-        // Ignored: plain files.
+        // Ignored: plain files and dot entries (install staging).
         std::fs::write(dir.path().join("state.json"), "{}").unwrap();
+        std::fs::create_dir(dir.path().join(".install-x")).unwrap();
 
         let s = scan(dir.path());
         let ids: Vec<_> = s.found.iter().map(|f| f.manifest.id.as_str()).collect();

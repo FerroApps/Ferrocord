@@ -403,6 +403,13 @@ pub fn ready() -> ReadyData {
         read_states,
         guild_order: vec![GUILD_RUST, GUILD_ICED, GUILD_LINUX, GUILD_GAMES, GUILD_CAFE],
         my_roles: vec![(GUILD_RUST, vec![ROLE_MEMBER])],
+        // Carol has a server nickname in the Rust server only.
+        members: vec![MemberInfo {
+            guild: GUILD_RUST,
+            user: Snowflake(4),
+            roles: vec![ROLE_MEMBER],
+            nick: rust_nick(4).map(str::to_owned),
+        }],
         muted_guilds: vec![],
         muted_channels: vec![],
         suppress_everyone: vec![],
@@ -500,12 +507,17 @@ pub fn relationships() -> Vec<Relationship> {
     .collect()
 }
 
+/// Server nicknames in the mock Rust server.
+pub fn rust_nick(n: u64) -> Option<&'static str> {
+    (n == 4).then_some("Crab Carol")
+}
+
 /// Member list of the mock Rust server, as the server would send it.
 pub fn member_list() -> MemberListUpdate {
     let member = |n: u64, roles: &[RoleId], presence: Presence| {
         MemberItem::Member(Box::new(MemberEntry {
             user: user(n),
-            nick: None,
+            nick: rust_nick(n).map(str::to_owned),
             roles: roles.to_vec(),
             presence,
             activities: cosmetics::activities(n),
@@ -564,6 +576,8 @@ pub fn text_message(channel: ChannelId, id: MessageId, author: User, content: &s
         mention_roles: vec![],
         mention_everyone: false,
         author_roles: vec![],
+        author_nick: None,
+        has_member: false,
         reply_to: None,
         referenced: None,
         reactions: vec![],
@@ -572,6 +586,7 @@ pub fn text_message(channel: ChannelId, id: MessageId, author: User, content: &s
         pending: false,
         failed: false,
         call: None,
+        extra: None,
     }
 }
 
@@ -691,6 +706,7 @@ pub fn history(channel: ChannelId) -> Vec<Message> {
                         count,
                         me,
                         burst_count: 0,
+                        burst_colors: Vec::new(),
                     })
                     .collect();
                 m
@@ -769,6 +785,9 @@ and an answer below it with `inline code` and a [link](https://example.com)",
                 content_type: Some("image/png".into()),
                 width: Some(400),
                 height: Some(225),
+                placeholder: None,
+                duration_ms: None,
+                waveform: None,
             }];
         }
         out.push(m);
@@ -850,6 +869,7 @@ fn general(channel: ChannelId) -> Vec<Message> {
         count,
         me,
         burst_count: 0,
+        burst_colors: Vec::new(),
     };
     v[3].reactions = vec![
         react(Emoji::unicode("👍"), 3, true),
@@ -940,6 +960,9 @@ fn showcase() -> Vec<Message> {
         content_type: Some("image/png".into()),
         width: Some(400),
         height: Some(225),
+        placeholder: None,
+        duration_ms: None,
+        waveform: None,
     }];
     let mut c = gm(
         CH_SHOWCASE,
@@ -958,6 +981,9 @@ fn showcase() -> Vec<Message> {
         content_type: Some("application/pdf".into()),
         width: None,
         height: None,
+        placeholder: None,
+        duration_ms: None,
+        waveform: None,
     }];
     let mut d = gm(CH_SHOWCASE, 95, 0, 5, &[ROLE_BOT], "");
     d.embeds = vec![Embed {
@@ -1038,6 +1064,25 @@ fn showcase() -> Vec<Message> {
         content_type: Some("video/mp4".into()),
         width: Some(1280),
         height: Some(720),
+        placeholder: None,
+        duration_ms: None,
+        waveform: None,
+    }];
+    // A video whose poster is not loaded (the mock has no media proxy):
+    // its ThumbHash placeholder is drawn blurred instead.
+    let mut v2 = gm(CH_SHOWCASE, 0, 0, 4, &[], "");
+    v2.attachments = vec![Attachment {
+        id: Snowflake(5004),
+        filename: "crash-repro.mp4".into(),
+        size: 6_595_215,
+        url: "mock://video/2".into(),
+        proxy_url: None,
+        content_type: Some("video/mp4".into()),
+        width: Some(1280),
+        height: Some(720),
+        placeholder: Some(MOCK_THUMBHASH.into()),
+        duration_ms: None,
+        waveform: None,
     }];
     // An animated GIF attachment (plays by itself, see `app::media_anim`).
     let mut i = gm(CH_SHOWCASE, 0, 1, 5, &[], "");
@@ -1050,9 +1095,79 @@ fn showcase() -> Vec<Message> {
         content_type: Some("image/gif".into()),
         width: Some(MOCK_ANIM_SIZE.0),
         height: Some(MOCK_ANIM_SIZE.1),
+        placeholder: None,
+        duration_ms: None,
+        waveform: None,
     }];
-    vec![d, b, c, a, e, f, g, h, v, i]
+    vec![
+        d,
+        b,
+        c,
+        a,
+        e,
+        f,
+        g,
+        h,
+        v,
+        v2,
+        i,
+        x_video_post(),
+        x_photos_post(),
+    ]
 }
+
+/// An x.com-style post with a video: author, text, footer, the video on
+/// the media proxy (plays inline) and its thumbnail as the poster.
+fn x_video_post() -> Message {
+    let url = "https://x.example.com/ferris/status/2";
+    let mut m = gm(CH_SHOWCASE, 0, 2, 3, &[], url);
+    m.embeds = vec![Embed {
+        kind: Some("rich".into()),
+        url: Some(url.into()),
+        description: Some("New crab walk just dropped".into()),
+        color: Some(0x000000),
+        author_name: Some("Ferris (@ferris)".into()),
+        author_url: Some("https://x.example.com/ferris".into()),
+        footer: Some("X".into()),
+        thumbnail: Some(proxied("mock://embed/tw2", 400, 267)),
+        video: Some(EmbedVideo {
+            url: "https://video.example.com/crab.mp4?tag=12".into(),
+            proxy_url: Some("mock://video/crab.mp4".into()),
+            width: Some(1280),
+            height: Some(720),
+        }),
+        ..Default::default()
+    }];
+    m
+}
+
+/// An x.com-style post with two photos: two embeds sharing one `url`,
+/// grouped into one card with a 2-image grid.
+fn x_photos_post() -> Message {
+    let url = "https://x.example.com/ferris/status/3";
+    let mut m = gm(CH_SHOWCASE, 0, 3, 2, &[], url);
+    m.embeds = vec![
+        Embed {
+            kind: Some("rich".into()),
+            url: Some(url.into()),
+            description: Some("Two photos from RustConf".into()),
+            author_name: Some("Alice (@alice)".into()),
+            footer: Some("X".into()),
+            image: Some(proxied("mock://embed/tw3", 400, 267)),
+            ..Default::default()
+        },
+        Embed {
+            kind: Some("rich".into()),
+            url: Some(url.into()),
+            image: Some(proxied("mock://embed/tw4", 400, 267)),
+            ..Default::default()
+        },
+    ];
+    m
+}
+
+/// ThumbHash of a gradient (see `media::thumbhash` tests).
+pub const MOCK_THUMBHASH: &str = "4AcKPZxwd3dweHiIiHiIiHCACPd4";
 
 /// The MP4 of the mock `gifv` embed (its frames come from
 /// [`mock_gifv_frames`]; the still is `mock://gif/1`).

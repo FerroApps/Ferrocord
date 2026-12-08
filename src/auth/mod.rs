@@ -4,6 +4,7 @@
 pub mod secrets;
 pub mod web_login;
 
+use crate::i18n::{tr, trf};
 use crate::net::model::User;
 
 /// Authentication state machine.
@@ -48,8 +49,11 @@ impl AuthState {
             (S::Restoring, E::Restored { found: true }) => S::Validating,
             (S::Restoring, E::Restored { found: false }) => S::LoggedOut { error: None },
             (_, E::KeyringUnavailable(reason)) => S::LoggedOut {
-                error: Some(format!(
-                    "Secure storage is unavailable ({reason}). Ferrocord never stores tokens in plain text, so login is disabled until a Secret Service (KWallet, GNOME Keyring) is running."
+                error: Some(trf(
+                    tr(
+                        "Secure storage is unavailable ({reason}). Ferrocord never stores tokens in plain text, so login is disabled until a Secret Service (KWallet, GNOME Keyring) is running.",
+                    ),
+                    &[("reason", &reason)],
                 )),
             },
             (S::LoggedOut { .. } | S::Restoring, E::Submitted) => S::Validating,
@@ -61,7 +65,9 @@ impl AuthState {
                 error: Some(reason),
             },
             (_, E::Revoked) => S::LoggedOut {
-                error: Some("Your session has expired or was revoked. Please log in again.".into()),
+                error: Some(
+                    tr("Your session has expired or was revoked. Please log in again.").into(),
+                ),
             },
             (_, E::LoggedOut) => S::LoggedOut { error: None },
             (s, _) => s.clone(),
@@ -78,19 +84,21 @@ impl AuthState {
 pub fn normalize_token(input: &str) -> Result<String, &'static str> {
     let t = input.trim().trim_matches('"').trim_matches('\'').trim();
     if t.is_empty() {
-        return Err("Please enter a token.");
+        return Err(tr("Please enter a token."));
     }
     if t.len() > 512 {
-        return Err("That does not look like a Discord token.");
+        return Err(tr("That does not look like a Discord token."));
     }
     if t.starts_with("Bot ") || t.starts_with("Bearer ") {
-        return Err("Bot and OAuth tokens are not supported; use your account token.");
+        return Err(tr(
+            "Bot and OAuth tokens are not supported; use your account token.",
+        ));
     }
     if t.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("Tokens cannot contain spaces.");
+        return Err(tr("Tokens cannot contain spaces."));
     }
     if !t.contains('.') {
-        return Err("That does not look like a Discord token.");
+        return Err(tr("That does not look like a Discord token."));
     }
     Ok(t.to_owned())
 }

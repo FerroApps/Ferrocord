@@ -110,6 +110,8 @@ pub enum ScreenshotScreen {
     Plugins,
     /// The permission prompt shown before a plugin is enabled.
     PluginPrompt,
+    /// Settings → Plugins → Browse: the community catalog (built-in mock index).
+    PluginsStore,
     /// Plugin decorations (badges, a note line, a highlight) on messages.
     PluginDecorations,
     /// Emoji picker on another server's emoji, with the Nitro lock footer.
@@ -229,6 +231,7 @@ impl ScreenshotScreen {
             "gif-favorites" => Some(Self::GifFavorites),
             "plugins" => Some(Self::Plugins),
             "plugin-prompt" => Some(Self::PluginPrompt),
+            "plugins-store" => Some(Self::PluginsStore),
             "plugin-decorations" => Some(Self::PluginDecorations),
             "emoji-locked" => Some(Self::EmojiLocked),
             "emoji-recent" => Some(Self::EmojiRecent),

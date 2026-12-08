@@ -30,6 +30,8 @@ pub enum Message {
     Plugin(super::plugins::PluginMsg),
     /// In-app updater (`crate::update`).
     Update(crate::update::UpdateMsg),
+    /// Native Wayland drag and drop (`app::dnd`).
+    Dnd(super::dnd::DndMsg),
 }
 
 /// User input.
@@ -63,6 +65,12 @@ pub enum Ui {
     /// The seek slider moved to this position (ms).
     VideoSeekDrag(u64),
     VideoSeekRelease,
+    /// A click on the waveform: go there at once (ms).
+    VideoSeek(u64),
+    /// Dismisses the "new messages" bar and divider.
+    DismissNew,
+    /// Opens or closes the preview of a text attachment.
+    TogglePreview(Box<crate::net::model::Attachment>),
     VideoVolume(u8),
     VideoMute,
     VideoFullscreen,
@@ -70,8 +78,12 @@ pub enum Ui {
     ConfirmLink(String),
     CancelLink,
     /// Shows an image or GIF full-window.
-    OpenLightbox(super::lightbox::Lightbox),
+    OpenLightbox(Box<super::lightbox::Lightbox>),
     CloseLightbox,
+    /// Zoom the viewer in (`true`) or out.
+    LightboxZoom(bool),
+    /// Show the previous (-1) or next (1) image.
+    LightboxStep(i32),
     /// The "X" on a message's embeds: sets `SUPPRESS_EMBEDS` on the message.
     SuppressEmbeds(MessageId),
     Logout,
@@ -208,6 +220,10 @@ pub enum Ui {
     InboxGuildOnly(bool),
     /// Server administration (dropdown, Server Settings).
     Admin(super::guild_admin::AdminUi),
+    /// Image menu / viewer actions (copy, save, link).
+    Media(super::media_menu::MediaUi),
+    /// "Select Text" on a message.
+    Select(super::text_select::SelectUi),
     /// Channel administration (create, edit, delete, move).
     Channel(super::channel_admin::ChannelUi),
     /// Roles page and member moderation.
@@ -225,6 +241,8 @@ pub enum Ui {
     JoinInputChanged(String),
     SubmitJoin,
     ConfirmJoin,
+    /// "Join" on an invite card: the join dialog, on that invite.
+    JoinFromCard(String),
     // -- discover
     OpenDiscover,
     CloseDiscover,
@@ -273,6 +291,15 @@ pub enum Ui {
 /// Completion of a `Task`.
 #[derive(Debug, Clone)]
 pub enum Done {
+    /// The event behind a card (`None`: gone or not visible).
+    EventCard(
+        crate::net::model::Snowflake,
+        Option<Box<crate::net::content::ScheduledEvent>>,
+    ),
+    /// The invite behind a card (`None`: invalid).
+    InviteCard(String, Option<Box<crate::net::extras::InvitePreview>>),
+    /// A text attachment arrived (`None`: it failed).
+    Preview(crate::net::model::Snowflake, Option<Vec<u8>>),
     /// Quit: the bounded shutdown work finished (or ran out of time).
     QuitReady,
     /// Autostart entry written or removed: the resulting state.
@@ -395,6 +422,8 @@ pub enum Done {
     },
     /// The saved GIFs were prefetched into the disk cache (files fetched).
     GifPrefetched(usize),
+    /// Time for the background warm-up of the saved GIFs after login.
+    GifWarmup,
     /// A GIF picker still, decoded and downscaled (`None`: every source
     /// failed).
     GifThumb {
@@ -441,6 +470,7 @@ pub enum Done {
     },
     Created(Result<(GuildId, String), String>),
     Admin(super::guild_admin::AdminDone),
+    Media(super::media_menu::MediaDone),
     Channel(super::channel_admin::ChannelDone),
     Roles(super::role_admin::RoleDone),
     /// Server icon chosen: `(path, data URI)` or the reason it was refused;

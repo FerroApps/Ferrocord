@@ -3,6 +3,7 @@
 //! folder logic lives in `folders.rs`; this module wires it to messages,
 //! persistence and the cache.
 
+use crate::i18n::{tr, trf};
 use std::collections::HashSet;
 
 use iced::{Point, Task};
@@ -260,7 +261,10 @@ impl App {
             self.chat.folders = previous;
             self.chat.resort_guilds();
             self.cache_folders();
-            self.toast = Some(format!("Could not save your server folders: {e}"));
+            self.toast = Some(trf(
+                tr("Could not save your server folders: {e}"),
+                &[("e", &e)],
+            ));
         }
         Task::none()
     }

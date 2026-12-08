@@ -1,5 +1,6 @@
 //! The update banner and Settings → Updates.
 
+use crate::i18n::{tr, trf};
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length, Padding};
 
@@ -25,16 +26,24 @@ pub fn progress_text(phase: &Phase) -> String {
         Phase::Downloading {
             received,
             total: Some(t),
-        } if *t > 0 => format!(
-            "Downloading… {}% ({} of {})",
-            (received.saturating_mul(100) / t).min(100),
-            mb(*received),
-            mb(*t)
-        ),
-        Phase::Downloading { received, .. } => format!("Downloading… {}", mb(*received)),
-        Phase::Verifying => "Verifying the checksum…".to_owned(),
-        Phase::Installing => "Installing…".to_owned(),
-        Phase::Checking { .. } => "Checking for updates…".to_owned(),
+        } if *t > 0 => {
+            let percent = (received.saturating_mul(100) / t).min(100).to_string();
+            let (received, total) = (mb(*received), mb(*t));
+            trf(
+                tr("Downloading… {percent}% ({received} of {total})"),
+                &[
+                    ("percent", &percent),
+                    ("received", &received),
+                    ("total", &total),
+                ],
+            )
+        }
+        Phase::Downloading { received, .. } => {
+            trf(tr("Downloading… {size}"), &[("size", &mb(*received))])
+        }
+        Phase::Verifying => tr("Verifying the checksum…").to_owned(),
+        Phase::Installing => tr("Installing…").to_owned(),
+        Phase::Checking { .. } => tr("Checking for updates…").to_owned(),
         _ => String::new(),
     }
 }
@@ -71,27 +80,30 @@ pub fn banner(app: &App) -> Option<El<'_>> {
             self_update,
             cargo,
         } => {
-            r = r.push(label(format!("{APP_NAME} {version} is available")));
+            r = r.push(label(trf(
+                tr("{app} {version} is available"),
+                &[("app", &APP_NAME), ("version", &version)],
+            )));
             if *self_update {
-                r = r.push(btn("Update", UpdateMsg::Start));
+                r = r.push(btn(tr("Update"), UpdateMsg::Start));
             } else if *cargo {
-                r = r.push(label("Installed with cargo: run".to_owned()));
+                r = r.push(label(tr("Installed with cargo: run").to_owned()));
                 r = r.push(
                     text(super::method::cargo_command())
                         .size(t.metrics.font_s)
                         .font(iced::Font::MONOSPACE)
                         .color(p.accent_text),
                 );
-                r = r.push(btn("Copy", UpdateMsg::CopyCommand));
+                r = r.push(btn(tr("Copy"), UpdateMsg::CopyCommand));
             }
-            r = r.push(btn("Release notes", UpdateMsg::OpenReleasePage));
+            r = r.push(btn(tr("Release notes"), UpdateMsg::OpenReleasePage));
             r = r.push(close());
             p.accent
         }
         Banner::Progress(phase) => {
             r = r.push(label(progress_text(phase)));
             if matches!(phase, Phase::Downloading { .. }) {
-                r = r.push(btn("Cancel", UpdateMsg::Cancel));
+                r = r.push(btn(tr("Cancel"), UpdateMsg::Cancel));
             }
             p.accent
         }
@@ -99,13 +111,13 @@ pub fn banner(app: &App) -> Option<El<'_>> {
             r = r.push(label(format!(
                 "{APP_NAME} {v} is installed. Restart to finish."
             )));
-            r = r.push(btn("Restart now", UpdateMsg::Restart));
-            r = r.push(btn("Later", UpdateMsg::Later));
+            r = r.push(btn(tr("Restart now"), UpdateMsg::Restart));
+            r = r.push(btn(tr("Later"), UpdateMsg::Later));
             p.success
         }
         Banner::Failed(e) => {
-            r = r.push(label(format!("Update failed: {e}")));
-            r = r.push(btn("Open release page", UpdateMsg::OpenReleasePage));
+            r = r.push(label(trf(tr("Update failed: {error}"), &[("error", &e)])));
+            r = r.push(btn(tr("Open release page"), UpdateMsg::OpenReleasePage));
             r = r.push(close());
             p.danger
         }
@@ -153,16 +165,16 @@ pub fn page(app: &App) -> El<'_> {
         .into()
     };
 
-    let mut col = page_col().push(title(app, "Updates")).push(value(
-        "CURRENT VERSION",
+    let mut col = page_col().push(title(app, tr("Updates"))).push(value(
+        tr("CURRENT VERSION"),
         format!("{APP_NAME} {}", u.current),
     ));
     let method_text = match (&u.method, u.allowed) {
         (Some(m), _) => m.label(),
-        (None, false) => "Not checked in this mode".to_owned(),
-        (None, true) => "Detecting…".to_owned(),
+        (None, false) => tr("Not checked in this mode").to_owned(),
+        (None, true) => tr("Detecting…").to_owned(),
     };
-    col = col.push(value("INSTALLED WITH", method_text));
+    col = col.push(value(tr("INSTALLED WITH"), method_text));
     if let Some(m) = &u.method {
         col = col.push(note(app, m.explanation()));
     }
@@ -176,8 +188,8 @@ pub fn page(app: &App) -> El<'_> {
             CheckStatus::Never => String::new(),
             CheckStatus::UpToDate => format!("{APP_NAME} is up to date."),
             CheckStatus::Available(v) => format!("{APP_NAME} {v} is available."),
-            CheckStatus::Off => "Update checks are off in mock and screenshot mode.".to_owned(),
-            CheckStatus::Error(e) => format!("Could not check: {e}"),
+            CheckStatus::Off => tr("Update checks are off in mock and screenshot mode.").to_owned(),
+            CheckStatus::Error(e) => trf(tr("Could not check: {error}"), &[("error", &e)]),
         }
     };
     let status_color = match u.status {
@@ -185,7 +197,7 @@ pub fn page(app: &App) -> El<'_> {
         _ => p.text_secondary,
     };
     let check_btn = primary(
-        "Check for updates",
+        tr("Check for updates"),
         (!u.phase.busy()).then_some(UpdateMsg::CheckNow),
     );
     col = col.push(
@@ -208,7 +220,7 @@ pub fn page(app: &App) -> El<'_> {
                         .color(p.text_normal),
                 );
                 if matches!(ph, Phase::Downloading { .. }) {
-                    actions = actions.push(secondary("Cancel", UpdateMsg::Cancel));
+                    actions = actions.push(secondary(tr("Cancel"), UpdateMsg::Cancel));
                 }
             }
             (Phase::Ready { version }, _) => {
@@ -220,10 +232,10 @@ pub fn page(app: &App) -> El<'_> {
                         .size(t.metrics.font_m)
                         .color(p.text_normal),
                     )
-                    .push(primary("Restart now", Some(UpdateMsg::Restart)));
+                    .push(primary(tr("Restart now"), Some(UpdateMsg::Restart)));
             }
             (_, Some(m)) if m.can_self_update() => {
-                actions = actions.push(primary("Update now", Some(UpdateMsg::Start)));
+                actions = actions.push(primary(tr("Update now"), Some(UpdateMsg::Start)));
             }
             (_, Some(InstallMethod::Cargo)) => {
                 actions = actions
@@ -237,25 +249,28 @@ pub fn page(app: &App) -> El<'_> {
                         .padding(8)
                         .style(theme::rounded_bg(p.code_bg, t.metrics.radius)),
                     )
-                    .push(secondary("Copy", UpdateMsg::CopyCommand));
+                    .push(secondary(tr("Copy"), UpdateMsg::CopyCommand));
             }
             _ => {
-                actions = actions.push(secondary("Open release page", UpdateMsg::OpenReleasePage));
+                actions = actions.push(secondary(
+                    tr("Open release page"),
+                    UpdateMsg::OpenReleasePage,
+                ));
             }
         }
         col = col
-            .push(heading(app, "NEW VERSION"))
-            .push(value("AVAILABLE", format!("{APP_NAME} {}", r.version)))
+            .push(heading(app, tr("NEW VERSION")))
+            .push(value(tr("AVAILABLE"), format!("{APP_NAME} {}", r.version)))
             .push(actions);
     }
     if let Phase::Failed(e) = &u.phase {
         col = col.push(
             row![
-                text(format!("Update failed: {e}"))
+                text(trf(tr("Update failed: {error}"), &[("error", &e)]))
                     .size(t.metrics.font_s)
                     .color(p.danger)
                     .width(Length::Fill),
-                secondary("Open release page", UpdateMsg::OpenReleasePage),
+                secondary(tr("Open release page"), UpdateMsg::OpenReleasePage),
             ]
             .spacing(12)
             .align_y(Alignment::Center),
@@ -263,17 +278,17 @@ pub fn page(app: &App) -> El<'_> {
     }
 
     col = col
-        .push(heading(app, "AUTOMATIC CHECKS"))
+        .push(heading(app, tr("AUTOMATIC CHECKS")))
         .push(toggle(
             app,
-            "Check for updates automatically",
-            "Asks GitHub shortly after start and every 6 hours, also while in the tray. Manual checks always work.",
+            tr("Check for updates automatically"),
+            tr("Asks GitHub shortly after start and every 6 hours, also while in the tray. Manual checks always work."),
             u.auto,
             msg(UpdateMsg::ToggleAuto),
         ))
         .push(
             row![
-                button(text("Release notes").size(t.metrics.font_s).color(p.link))
+                button(text(tr("Release notes")).size(t.metrics.font_s).color(p.link))
                     .padding(0)
                     .on_press(msg(UpdateMsg::OpenReleasePage))
                     .style(theme::link_button(p)),

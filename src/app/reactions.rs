@@ -7,6 +7,7 @@
 //! for every message on screen. Results are cached in a small LRU
 //! ([`MAX_ENTRIES`]) and patched or marked stale by MESSAGE_REACTION_* events.
 
+use crate::i18n::{tr, trf};
 use std::collections::HashMap;
 
 use iced::Task;
@@ -256,6 +257,8 @@ pub struct ReactionsUi {
     pub hovered: Option<ReactionKey>,
     /// Bumped on every hover change so stale delayed fetches do nothing.
     pub(super) hover_generation: u64,
+    /// The effect over the hovered super reaction, drawn on hover only.
+    pub sparkle: Option<std::sync::Arc<crate::app::anim::Anim>>,
     pub dialog: Option<ReactorsDialog>,
 }
 
@@ -310,7 +313,7 @@ pub fn tooltip_text(names: &[&str], total: u32, emoji: &str) -> String {
     let shown = &names[..names.len().min(TOOLTIP_NAMES)];
     let others = (total as usize).saturating_sub(shown.len());
     let who = match (shown, others) {
-        ([], _) => return format!("Reacted with {emoji}"),
+        ([], _) => return trf(tr("Reacted with {emoji}"), &[("emoji", &emoji)]),
         ([a], 0) => (*a).to_owned(),
         ([a, b], 0) => format!("{a} and {b}"),
         (list, 0) => {
@@ -334,13 +337,19 @@ impl App {
                 if r.hovered.as_ref() == Some(&key) {
                     return Some(Task::none());
                 }
-                r.hovered = Some(key);
+                r.hovered = Some(key.clone());
                 r.hover_generation += 1;
-                delayed(Done::ReactionHoverDue(r.hover_generation), HOVER_DELAY_MS)
+                let generation = r.hover_generation;
+                self.reactions.sparkle = self
+                    .burst_colors(&key)
+                    .filter(|_| !self.prefs.reduce_motion)
+                    .map(|colors| std::sync::Arc::new(super::sparkle::sparkle(&colors)));
+                delayed(Done::ReactionHoverDue(generation), HOVER_DELAY_MS)
             }
             Ui::ReactionUnhover(key) => {
                 if self.reactions.hovered.as_ref() == Some(&key) {
                     self.reactions.hovered = None;
+                    self.reactions.sparkle = None;
                     self.reactions.hover_generation += 1;
                 }
                 Task::none()
@@ -383,6 +392,19 @@ impl App {
             }
             _ => return None,
         })
+    }
+
+    /// The effect colours of the pill `key` is on, when it has super
+    /// reactions.
+    fn burst_colors(&self, key: &ReactionKey) -> Option<Vec<u32>> {
+        self.chat
+            .messages
+            .get(&key.channel)?
+            .get(key.message)?
+            .reactions
+            .iter()
+            .find(|r| emoji_identity(&r.emoji) == key.emoji && r.burst_count > 0)
+            .map(|r| r.burst_colors.clone())
     }
 
     /// The hover delay passed: fetch the hovered pill's reactors if the
@@ -684,12 +706,14 @@ mod tests {
                 count: 5,
                 me: false,
                 burst_count: 2,
+                burst_colors: Vec::new(),
             },
             Reaction {
                 emoji: emoji("b"),
                 count: 1,
                 me: true,
                 burst_count: 1,
+                burst_colors: Vec::new(),
             },
         ];
         assert_eq!(

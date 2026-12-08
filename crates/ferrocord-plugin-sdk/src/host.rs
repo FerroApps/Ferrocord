@@ -7,8 +7,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::abi::{
-    self, DecorateReq, Decoration, HttpRequest, KeyReq, KvSetReq, LogReq, SetSettingReq,
-    SettingValue, TextReq, err, op,
+    self, DecorateReq, Decoration, HttpRequest, KeyReq, KvSetReq, LogReq, SelfUser, SetSettingReq,
+    SettingValue, TextReq, UserLookupReq, err, op,
 };
 
 /// Why a host call failed (the negative `host_call` result).
@@ -204,9 +204,50 @@ pub fn decorate(message_id: u64, decorations: Vec<Decoration>) -> Result<(), Hos
         &DecorateReq {
             message_id,
             decorations,
+            persist: false,
         },
     )
     .map(drop)
+}
+
+/// Like [`decorate`], and the host keeps the decorations across restarts
+/// (shown again when the message loads, without calling the plugin).
+pub fn decorate_persistent(message_id: u64, decorations: Vec<Decoration>) -> Result<(), HostError> {
+    call(
+        op::DECORATE,
+        &DecorateReq {
+            message_id,
+            decorations,
+            persist: true,
+        },
+    )
+    .map(drop)
+}
+
+/// Removes every decoration this plugin made, shown or persisted
+/// (`decorations`).
+pub fn clear_decorations() -> Result<(), HostError> {
+    call(op::CLEAR_DECORATIONS, &()).map(drop)
+}
+
+/// The logged-in user (`read_messages`); `None` before the account is
+/// ready, in mock mode or without the permission.
+pub fn self_user() -> Option<SelfUser> {
+    call_decode(op::SELF_USER, &()).ok().flatten()
+}
+
+/// Asks for the names of up to 100 users (`read_messages`), resolved from
+/// what the app already has in memory (server nickname in `guild_id`, else
+/// global name, else username). The answer arrives later in
+/// [`crate::guest::Plugin::users`] with the returned id.
+pub fn lookup_users(user_ids: &[u64], guild_id: Option<u64>) -> Result<u64, HostError> {
+    call_decode(
+        op::LOOKUP_USERS,
+        &UserLookupReq {
+            user_ids: user_ids.to_vec(),
+            guild_id,
+        },
+    )
 }
 
 /// Copies text to the clipboard (`clipboard`, user action only).
@@ -244,5 +285,27 @@ mod tests {
         assert_eq!(calls[0].0, op::TOAST);
         let t: TextReq = abi::decode(&calls[0].1).unwrap();
         assert_eq!(t.text, "hi");
+    }
+
+    #[test]
+    fn new_calls_encode_their_requests() {
+        testing::reply(Ok(abi::encode(&7u64).unwrap()));
+        assert_eq!(lookup_users(&[1, 2], Some(3)), Ok(7));
+        testing::reply(Ok(abi::encode(&Some(SelfUser {
+            id: 42,
+            name: "me".into(),
+        }))
+        .unwrap()));
+        assert_eq!(self_user().map(|u| u.id), Some(42));
+        decorate_persistent(5, vec![]).unwrap();
+        clear_decorations().unwrap();
+        let calls = testing::take_calls();
+        assert_eq!(calls[0].0, op::LOOKUP_USERS);
+        let r: UserLookupReq = abi::decode(&calls[0].1).unwrap();
+        assert_eq!((r.user_ids, r.guild_id), (vec![1, 2], Some(3)));
+        assert_eq!(calls[1].0, op::SELF_USER);
+        let d: DecorateReq = abi::decode(&calls[2].1).unwrap();
+        assert!(d.persist);
+        assert_eq!(calls[3].0, op::CLEAR_DECORATIONS);
     }
 }

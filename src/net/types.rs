@@ -5,6 +5,7 @@
 //! the user-account API adds and removes fields often, and an unknown or
 //! missing field must never drop an event.
 
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -410,6 +411,29 @@ pub struct WireMemberUpdate {
     pub roles: Vec<Snowflake>,
     #[serde(default)]
     pub user: Option<WireUser>,
+    /// `null` / absent: no server nickname (the payload is complete).
+    #[serde(default)]
+    pub nick: Option<String>,
+}
+
+/// GUILD_MEMBERS_CHUNK payload (only the parts we keep).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireMembersChunk {
+    pub guild_id: Snowflake,
+    #[serde(default)]
+    pub members: Vec<WireMember>,
+}
+
+impl WireMember {
+    /// The domain member of guild `g`; `None` without a user id.
+    pub fn info(&self, g: Snowflake) -> Option<MemberInfo> {
+        Some(MemberInfo {
+            guild: g,
+            user: self.user_id.or(self.user.as_ref().map(|u| u.id))?,
+            roles: self.roles.clone(),
+            nick: self.nick.clone().filter(|n| !n.is_empty()),
+        })
+    }
 }
 
 /// Permission bits arrive as a decimal string (older payloads: a number).
@@ -545,6 +569,12 @@ pub struct WireAttachment {
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub waveform: Option<String>,
 }
 
 impl From<WireAttachment> for Attachment {
@@ -558,6 +588,12 @@ impl From<WireAttachment> for Attachment {
             content_type: w.content_type,
             width: w.width,
             height: w.height,
+            placeholder: w.placeholder.filter(|p| !p.is_empty() && p.len() <= 64),
+            duration_ms: w
+                .duration_secs
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .map(|s| (s * 1000.0) as u64),
+            waveform: w.waveform.filter(|s| !s.is_empty() && s.len() <= 1024),
         }
     }
 }
@@ -710,6 +746,36 @@ pub struct WireMember {
 pub struct WireMessageRef {
     #[serde(default)]
     pub message_id: Option<Snowflake>,
+    #[serde(default)]
+    pub channel_id: Option<Snowflake>,
+    /// 0 (or absent) = reply, 1 = forward.
+    #[serde(rename = "type", default)]
+    pub kind: Option<u8>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireSnapshot {
+    #[serde(default)]
+    pub message: WireSnapshotMessage,
+}
+
+/// The copy of a forwarded message: like a message without ids or author.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireSnapshotMessage {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<WireAttachment>,
+    #[serde(default)]
+    pub embeds: Vec<WireEmbed>,
+    #[serde(default)]
+    pub sticker_items: Vec<WireSticker>,
+    #[serde(default)]
+    pub timestamp: Option<String>,
+    #[serde(default)]
+    pub edited_timestamp: Option<String>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub components: Option<Vec<Value>>,
 }
 
 fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -752,7 +818,24 @@ pub struct WireReaction {
     /// `{ burst, normal }` (burst = super reactions).
     #[serde(default, deserialize_with = "super::cosmetics::lenient")]
     pub count_details: Option<WireCountDetails>,
+    /// `"#rrggbb"` strings.
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub burst_colors: Option<Vec<String>>,
 }
+
+/// At most [`MAX_BURST_COLORS`] readable `#rrggbb` colours.
+fn burst_colors(raw: Option<Vec<String>>) -> Vec<u32> {
+    raw.unwrap_or_default()
+        .iter()
+        .filter_map(|c| {
+            let hex = c.strip_prefix('#')?;
+            (hex.len() == 6).then(|| u32::from_str_radix(hex, 16).ok())?
+        })
+        .take(MAX_BURST_COLORS)
+        .collect()
+}
+
+const MAX_BURST_COLORS: usize = 4;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WireCountDetails {
@@ -810,6 +893,18 @@ pub struct WireMessage {
     pub kind: u8,
     #[serde(default)]
     pub call: Option<WireCallMessage>,
+    #[serde(default)]
+    pub message_snapshots: Vec<WireSnapshot>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub poll: Option<super::content::WirePoll>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub interaction: Option<super::content::WireInteraction>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub interaction_metadata: Option<super::content::WireInteraction>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub thread: Option<super::content::WireThread>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub components: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -818,6 +913,29 @@ pub struct WireCallMessage {
     pub participants: Vec<Snowflake>,
     #[serde(default)]
     pub ended_timestamp: Option<String>,
+}
+
+impl WireSnapshotMessage {
+    /// A [`Message`] the chat can draw like any other. It takes the
+    /// forwarding message's ids (media and spoiler state are keyed by them)
+    /// and counts as pending so no action applies to it.
+    fn into_domain(self, id: Snowflake, channel_id: Snowflake) -> Message {
+        let wire = WireMessage {
+            id,
+            channel_id,
+            content: Some(self.content),
+            attachments: Some(self.attachments),
+            embeds: Some(self.embeds),
+            sticker_items: Some(self.sticker_items),
+            edited_timestamp: self.edited_timestamp,
+            components: self.components,
+            ..Default::default()
+        };
+        Message {
+            pending: true,
+            ..wire.into_domain()
+        }
+    }
 }
 
 /// RFC 3339 timestamp to Unix milliseconds.
@@ -900,7 +1018,21 @@ pub struct WireCall {
 
 impl WireMessage {
     pub fn into_domain(self) -> Message {
-        let reply_to = self.message_reference.as_ref().and_then(|r| r.message_id);
+        let forward = self
+            .message_reference
+            .as_ref()
+            .is_some_and(|r| r.kind == Some(1));
+        let reply_to = self
+            .message_reference
+            .as_ref()
+            .filter(|_| !forward)
+            .and_then(|r| r.message_id);
+        let forwarded_from = self
+            .message_reference
+            .as_ref()
+            .filter(|_| forward)
+            .and_then(|r| r.channel_id.zip(r.message_id));
+        let snapshot = self.message_snapshots.into_iter().next();
         // Only real replies (type 19) get a header; other types can carry a
         // reference too (crossposts, pins).
         let referenced = if self.kind == 19 {
@@ -923,15 +1055,35 @@ impl WireMessage {
                 count: r.count,
                 me: r.me,
                 burst_count: r.count_details.map_or(0, |d| d.burst),
+                burst_colors: burst_colors(r.burst_colors),
             })
             .collect();
+        let mut extra = MessageExtra::default();
+        if crate::app::system_message::is_system(self.kind) {
+            extra.mentioned = self
+                .mentions
+                .iter()
+                .take(4)
+                .cloned()
+                .map(User::from)
+                .collect();
+        }
+        if let Some(s) = snapshot {
+            extra.forwarded = Some(Box::new(s.message.into_domain(self.id, self.channel_id)));
+            extra.forwarded_from = forwarded_from;
+        }
+        extra.poll = self.poll.map(Into::into);
+        extra.thread = self.thread.map(Into::into);
+        extra.interaction =
+            super::content::interaction(self.interaction, self.interaction_metadata);
+        extra.components = super::content::components(self.components.unwrap_or_default());
         Message {
             id: self.id,
             channel_id: self.channel_id,
             guild_id: self.guild_id,
             author: self.author.map(User::from).unwrap_or(User {
                 id: Snowflake(0),
-                username: "Unknown".into(),
+                username: tr("Unknown").into(),
                 global_name: None,
                 avatar: None,
                 bot: false,
@@ -961,6 +1113,12 @@ impl WireMessage {
             mentions: self.mentions.iter().map(|u| u.id).collect(),
             mention_roles: self.mention_roles,
             mention_everyone: self.mention_everyone,
+            has_member: self.member.is_some(),
+            author_nick: self
+                .member
+                .as_ref()
+                .and_then(|m| m.nick.clone())
+                .filter(|n| !n.is_empty()),
             author_roles: self.member.map(|m| m.roles).unwrap_or_default(),
             reply_to,
             referenced,
@@ -973,6 +1131,7 @@ impl WireMessage {
                 participants: c.participants.into_iter().take(100).collect(),
                 ended_ms: c.ended_timestamp.as_deref().and_then(parse_iso_ms),
             }),
+            extra: (extra != MessageExtra::default()).then(|| Box::new(extra)),
         }
     }
 
@@ -987,6 +1146,9 @@ impl WireMessage {
                 .attachments
                 .map(|v| v.into_iter().map(Into::into).collect()),
             flags: self.flags,
+            poll: self.poll.map(Into::into),
+            components: self.components.map(super::content::components),
+            thread: self.thread.map(Into::into),
         }
     }
 }
@@ -1195,27 +1357,27 @@ pub struct WireReady {
     pub session_id: String,
     #[serde(default)]
     pub resume_gateway_url: Option<String>,
-    #[serde(default)]
-    pub guilds: Vec<WireGuild>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_slots")]
+    pub guilds: Vec<Option<WireGuild>>,
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub private_channels: Vec<WireChannel>,
     /// Present when the server deduplicates users.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub users: Vec<WireUser>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub read_state: WireReadStates,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub user_guild_settings: WireGuildSettings,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub user_settings: Option<WireUserSettings>,
     /// Friends' presences (user accounts).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub presences: Vec<WirePresence>,
     /// One array per guild (same order as `guilds`) with the current user's
     /// member object.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_slots")]
     pub merged_members: Vec<Vec<WireMember>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_vec")]
     pub relationships: Vec<WireRelationship>,
 }
 
@@ -1245,9 +1407,15 @@ impl WireReady {
         let mut channels = Vec::new();
         let mut guilds = Vec::new();
         let mut my_roles = Vec::new();
+        let mut own_members = Vec::new();
 
         let mut voice_states = Vec::new();
-        for (idx, mut g) in self.guilds.into_iter().enumerate() {
+        for (idx, g) in self.guilds.into_iter().enumerate() {
+            // An unreadable guild keeps its slot so `merged_members` (one
+            // entry per guild, same order) stays aligned.
+            let Some(mut g) = g else {
+                continue;
+            };
             if g.unavailable && g.name.is_none() && g.properties.is_none() {
                 continue;
             }
@@ -1259,6 +1427,7 @@ impl WireReady {
                 })
             {
                 my_roles.push((guild.id, m.roles.clone()));
+                own_members.extend(m.info(guild.id));
             }
             channels.extend(chans);
             guilds.push(guild);
@@ -1359,6 +1528,7 @@ impl WireReady {
             read_states,
             guild_order,
             my_roles,
+            members: own_members,
             muted_guilds,
             muted_channels,
             suppress_everyone,
@@ -1422,10 +1592,10 @@ pub struct WireIdOnly {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WireReadySupplemental {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_slots")]
     pub merged_members: Vec<Vec<WireMember>>,
-    #[serde(default)]
-    pub guilds: Vec<WireIdOnly>,
+    #[serde(default, deserialize_with = "lenient_slots")]
+    pub guilds: Vec<Option<WireIdOnly>>,
 }
 
 /// CHANNEL_RECIPIENT_ADD / _REMOVE (`nick` is ignored).
@@ -1551,6 +1721,75 @@ pub struct WireListOp {
     pub item: Option<WireListItem>,
 }
 
+/// A list in which an element we cannot read is skipped (logged without its
+/// content) instead of failing the whole event: one odd channel or user
+/// used to cost the entire READY.
+fn lenient_vec<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let v = Option::<Vec<Value>>::deserialize(d)?.unwrap_or_default();
+    let total = v.len();
+    let out: Vec<T> = v
+        .into_iter()
+        .filter_map(|i| serde_json::from_value(i).ok())
+        .collect();
+    if out.len() != total {
+        tracing::warn!(
+            skipped = total - out.len(),
+            kind = std::any::type_name::<T>(),
+            "unreadable list items skipped"
+        );
+    }
+    Ok(out)
+}
+
+/// Like [`lenient_vec`] but an unreadable element becomes `T::default()`,
+/// keeping the positions of parallel lists (READY `guilds` and
+/// `merged_members`) aligned.
+fn lenient_slots<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let v = Option::<Vec<Value>>::deserialize(d)?.unwrap_or_default();
+    let mut skipped = 0usize;
+    let out = v
+        .into_iter()
+        .map(|i| {
+            serde_json::from_value(i).unwrap_or_else(|_| {
+                skipped += 1;
+                T::default()
+            })
+        })
+        .collect();
+    if skipped > 0 {
+        tracing::warn!(
+            skipped,
+            kind = std::any::type_name::<T>(),
+            "unreadable list items skipped"
+        );
+    }
+    Ok(out)
+}
+
+/// A field that falls back to its default when it cannot be read.
+fn lenient_or_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let v = Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).unwrap_or_else(|_| {
+        tracing::warn!(
+            kind = std::any::type_name::<T>(),
+            "unreadable field ignored"
+        );
+        T::default()
+    }))
+}
+
 fn lenient_items<'de, D>(d: D) -> Result<Vec<WireListItem>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -1648,17 +1887,15 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
         }
         "READY_SUPPLEMENTAL" => {
             let r: WireReadySupplemental = serde_json::from_value(d)?;
-            let mut roles = Vec::new();
+            let mut members = Vec::new();
             for (idx, g) in r.guilds.iter().enumerate() {
-                if let Some(ms) = r.merged_members.get(idx) {
-                    for m in ms {
-                        if let Some(uid) = m.user_id.or(m.user.as_ref().map(|u| u.id)) {
-                            roles.push((g.id, uid, m.roles.clone()));
-                        }
-                    }
+                if let Some(g) = g
+                    && let Some(ms) = r.merged_members.get(idx)
+                {
+                    members.extend(ms.iter().filter_map(|m| m.info(g.id)));
                 }
             }
-            Event::MemberRoles(roles)
+            Event::MemberRoles(members)
         }
         "USER_SETTINGS_UPDATE" => {
             // Legacy settings: only the server folders matter here (the
@@ -1784,6 +2021,11 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
                 }
             })
         }
+        "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
+            let mut v: super::content::PollVote = serde_json::from_value(d)?;
+            v.added = t == "MESSAGE_POLL_VOTE_ADD";
+            Event::PollVote(v)
+        }
         "MESSAGE_REACTION_REMOVE_ALL" => {
             let r: WireReactionEvent = serde_json::from_value(d)?;
             Event::Reaction(ReactionEvent::RemoveAll {
@@ -1824,12 +2066,26 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
                 role_id: r.role_id,
             }
         }
-        "GUILD_MEMBER_UPDATE" => {
+        "GUILD_MEMBER_UPDATE" | "GUILD_MEMBER_ADD" => {
             let m: WireMemberUpdate = serde_json::from_value(d)?;
             let Some(u) = m.user else {
                 return Ok(None);
             };
-            Event::MemberRoles(vec![(m.guild_id, u.id, m.roles)])
+            Event::MemberRoles(vec![MemberInfo {
+                guild: m.guild_id,
+                user: u.id,
+                roles: m.roles,
+                nick: m.nick.filter(|n| !n.is_empty()),
+            }])
+        }
+        "GUILD_MEMBERS_CHUNK" => {
+            let c: WireMembersChunk = serde_json::from_value(d)?;
+            Event::MemberRoles(
+                c.members
+                    .iter()
+                    .filter_map(|m| m.info(c.guild_id))
+                    .collect(),
+            )
         }
         "GUILD_MEMBER_LIST_UPDATE" => {
             let u: WireMemberListUpdate = serde_json::from_value(d)?;
@@ -1947,6 +2203,37 @@ pub struct RateLimitBody {
 mod tests {
     use super::*;
 
+    fn wire_message(json: serde_json::Value) -> Message {
+        serde_json::from_value::<WireMessage>(json)
+            .unwrap()
+            .into_domain()
+    }
+
+    #[test]
+    fn a_forwarded_message_keeps_its_copy_and_is_not_a_reply() {
+        let m = wire_message(serde_json::json!({
+            "id": "5", "channel_id": "1", "content": "",
+            "message_reference": {"type": 1, "channel_id": "2", "message_id": "3"},
+            "message_snapshots": [{"message": {
+                "content": "original words",
+                "attachments": [{"id": "7", "filename": "a.txt", "size": 1, "url": "u"}]
+            }}]
+        }));
+        assert_eq!(m.reply_to, None);
+        let f = m.forwarded().expect("copy");
+        assert_eq!(f.content, "original words");
+        assert_eq!(f.attachments.len(), 1);
+        assert_eq!(f.id, Snowflake(5));
+        assert_eq!(
+            m.extra.as_ref().and_then(|e| e.forwarded_from),
+            Some((Snowflake(2), Snowflake(3)))
+        );
+        assert_eq!(m.parts().count(), 2);
+        // The cache keeps it.
+        let back: Message = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert!(back.forwarded().is_some());
+    }
+
     #[test]
     fn opcode_roundtrip() {
         for v in [0u8, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11] {
@@ -1974,11 +2261,83 @@ mod tests {
     }
 
     #[test]
+    fn member_events_carry_nicknames() {
+        let ev = parse_dispatch(
+            "GUILD_MEMBER_UPDATE",
+            serde_json::json!({"guild_id": "1", "roles": ["5"], "nick": "Nick",
+                "user": {"id": "2", "username": "u"}}),
+        )
+        .unwrap();
+        let Some(Event::MemberRoles(m)) = ev else {
+            panic!("not a member event");
+        };
+        assert_eq!(m[0].nick.as_deref(), Some("Nick"));
+        assert_eq!(m[0].roles, vec![Snowflake(5)]);
+        let ev = parse_dispatch(
+            "GUILD_MEMBER_UPDATE",
+            serde_json::json!({"guild_id": "1", "roles": [], "nick": null,
+                "user": {"id": "2", "username": "u"}}),
+        )
+        .unwrap();
+        let Some(Event::MemberRoles(m)) = ev else {
+            panic!("not a member event");
+        };
+        assert_eq!(m[0].nick, None);
+        let ev = parse_dispatch(
+            "GUILD_MEMBERS_CHUNK",
+            serde_json::json!({"guild_id": "1", "members": [
+                {"user": {"id": "3", "username": "a"}, "nick": "A", "roles": []},
+                {"user": {"id": "4", "username": "b"}, "roles": []}]}),
+        )
+        .unwrap();
+        let Some(Event::MemberRoles(m)) = ev else {
+            panic!("not a member event");
+        };
+        assert_eq!(m.len(), 2);
+        assert_eq!(
+            (m[0].user, m[0].nick.as_deref(), m[1].nick.as_deref()),
+            (Snowflake(3), Some("A"), None)
+        );
+    }
+
+    #[test]
+    fn message_member_nick_is_kept() {
+        let ev = parse_dispatch(
+            "MESSAGE_CREATE",
+            serde_json::json!({"id": "10", "channel_id": "11", "guild_id": "1",
+                "author": {"id": "2", "username": "u"}, "content": "x",
+                "timestamp": "2024-01-01T00:00:00+00:00", "type": 0,
+                "member": {"nick": "Nick", "roles": []}}),
+        )
+        .unwrap();
+        let Some(Event::MessageCreate(m)) = ev else {
+            panic!("not a message");
+        };
+        assert!(m.has_member);
+        assert_eq!(m.author_nick.as_deref(), Some("Nick"));
+    }
+
+    #[test]
     fn unknown_dispatch_is_ignored() {
         assert!(
             parse_dispatch("TOTALLY_UNKNOWN", serde_json::json!({}))
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::burst_colors;
+
+    #[test]
+    fn only_readable_burst_colours_are_kept() {
+        let raw = ["#ff0080", "red", "#12345", "#zzzzzz", "#000001"];
+        assert_eq!(
+            burst_colors(Some(raw.map(String::from).to_vec())),
+            [0xff0080, 1]
+        );
+        assert!(burst_colors(None).is_empty());
     }
 }

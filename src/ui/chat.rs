@@ -1,6 +1,7 @@
 //! Main pane: channel header, grouped message list with embeds and
 //! attachments, composer and typing indicator.
 
+use crate::i18n::{tr, trf};
 use iced::widget::{
     Space, button, column, container, hover, mouse_area, progress_bar, rich_text, row, rule,
     scrollable, span, text, text_editor, text_input, tooltip,
@@ -18,10 +19,13 @@ use super::{
 use crate::app::actions::{composer_id, edit_id, search_id};
 use crate::app::composer;
 use crate::app::emoji::{self, PickerTarget};
-use crate::app::lightbox::{Lightbox, proxy_resized};
+use crate::app::lightbox::Lightbox;
+use crate::app::media_menu::MediaUi;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
+use crate::app::text_preview::{self, Preview};
 use crate::app::{App, Message, Ui, View, emoji_url, jump, now_ms, preview_key};
+use crate::app::{new_messages, system_message};
 use crate::media::clip::Clip;
 use crate::net::model::{self as model, Attachment, Channel, ChannelKind};
 use crate::ui::anim_image::message_anim;
@@ -34,6 +38,7 @@ pub fn view(app: &App) -> El<'_> {
         Some(c) => column![
             header(app, c),
             super::voice::dm_call_area(app, c).unwrap_or_else(super::empty),
+            new_bar(app, c),
             messages(app, c),
             detached_bar(app, c),
             composer(app, c)
@@ -52,8 +57,8 @@ pub fn view(app: &App) -> El<'_> {
 fn empty(app: &App) -> El<'_> {
     let p = app.theme.palette;
     let msg = match app.view {
-        View::Home(_) => "Pick a conversation on the left to start chatting.",
-        View::Guild { .. } => "This server has no text channels you can see.",
+        View::Home(_) => tr("Pick a conversation on the left to start chatting."),
+        View::Guild { .. } => tr("This server has no text channels you can see."),
     };
     container(
         column![
@@ -156,10 +161,10 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let members: El<'a> = tool(
         Icon::Users,
         match (in_guild, app.members_open) {
-            (true, true) => "Hide Member List",
-            (true, false) => "Show Member List",
-            (false, true) => "Hide User Profile",
-            (false, false) => "Show User Profile",
+            (true, true) => tr("Hide Member List"),
+            (true, false) => tr("Show Member List"),
+            (false, true) => tr("Hide User Profile"),
+            (false, false) => tr("Show User Profile"),
         },
         Ui::ToggleMembers,
         app.members_open,
@@ -167,7 +172,7 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let open = app.panels.open;
     let muted = app.chat.is_channel_muted(c.id);
     let searching = app.search.open || app.search.panel_visible();
-    let search_input = text_input("Search", &app.search.input)
+    let search_input = text_input(tr("Search"), &app.search.input)
         .id(search_id())
         .on_input(|s| Message::Ui(Ui::SearchChanged(s)))
         .on_submit(Message::Ui(Ui::SubmitSearch))
@@ -197,13 +202,13 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let tools = row![
         tool(
             if muted { Icon::BellOff } else { Icon::Bell },
-            "Notification Settings",
+            tr("Notification Settings"),
             Ui::TogglePopover(Popover::Bell),
             open == Some(Popover::Bell),
         ),
         tool(
             Icon::Pin,
-            "Pinned Messages",
+            tr("Pinned Messages"),
             Ui::TogglePopover(Popover::Pins),
             open == Some(Popover::Pins),
         ),
@@ -211,7 +216,7 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         search,
         tool(
             Icon::Inbox,
-            "Inbox",
+            tr("Inbox"),
             Ui::TogglePopover(Popover::Inbox),
             open == Some(Popover::Inbox),
         ),
@@ -226,9 +231,9 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
             tool(
                 Icon::Phone,
                 if in_call {
-                    "In Call"
+                    tr("In Call")
                 } else {
-                    "Start Voice Call"
+                    tr("Start Voice Call")
                 },
                 Ui::Voice(crate::app::voice::VoiceUi::StartCall(c.id)),
                 in_call,
@@ -259,16 +264,19 @@ fn welcome<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let (title, sub) = match c.kind {
         ChannelKind::Dm | ChannelKind::GroupDm => (
             channel_title(app, c),
-            format!(
-                "This is the beginning of your direct message history with {}.",
-                channel_title(app, c)
+            trf(
+                tr("This is the beginning of your direct message history with {user}."),
+                &[("user", &channel_title(app, c))],
             ),
         ),
         _ => (
-            format!("Welcome to #{}!", c.name.as_deref().unwrap_or("")),
-            format!(
-                "This is the start of the #{} channel.",
-                c.name.as_deref().unwrap_or("")
+            trf(
+                tr("Welcome to #{channel}!"),
+                &[("channel", &c.name.as_deref().unwrap_or(""))],
+            ),
+            trf(
+                tr("This is the start of the #{channel} channel."),
+                &[("channel", &c.name.as_deref().unwrap_or(""))],
             ),
         ),
     };
@@ -325,7 +333,7 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         Some(w) if w.reached_start => col = col.push(welcome(app, c)),
         Some(w) if w.loading => {
             col = col.push(
-                container(text("Loading messages…").size(14).color(p.text_muted))
+                container(text(tr("Loading messages…")).size(14).color(p.text_muted))
                     .padding(16)
                     .center_x(Length::Fill),
             );
@@ -334,15 +342,23 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     }
     if let Some(w) = window {
         let mut prev: Option<&model::Message> = None;
+        let first_new = unread_in(app, c).map(|u| u.first);
         for m in &w.messages {
             let new_day = prev.is_none_or(|pm| !same_day(pm.timestamp_ms(), m.timestamp_ms()));
             if new_day && prev.is_some() {
                 col = col.push(day_divider(app, m.timestamp_ms()));
             }
-            let grouped = !new_day && prev.is_some_and(|pm| continues_group(pm, m));
+            let is_first_new = first_new == Some(m.id);
+            if is_first_new {
+                col = col.push(new_divider(app));
+            }
+            let grouped =
+                !new_day && !is_first_new && prev.is_some_and(|pm| continues_group(pm, m));
             if m.kind == 3 {
                 // Call service message.
                 col = col.push(super::voice::call_message(app, m, now));
+            } else if let Some(line) = system_line(app, c, m) {
+                col = col.push(system_row(app, c, m, line, now));
             } else {
                 col = col.push(message(app, c, m, grouped, now));
             }
@@ -385,19 +401,28 @@ fn message<'a>(
         p.text_normal
     };
     let editing = app.editing.as_ref().filter(|e| e.message == m.id);
+    let forwarded = m.forwarded().map(|f| forwarded_block(app, m, f));
     let mut body = column![].spacing(4).width(Length::Fill);
     if let Some(e) = editing {
         body = body.push(edit_box(app, e));
+    } else if let Some(s) = app.selecting(m.id) {
+        body = body.push(select_box(app, s));
     } else if !m.content.is_empty() && (!m.content_is_gif_link() || !app.show_embeds()) {
         let content = markdown::render(app, m.id, &m.content, base, app.chat_font());
         if m.edited {
             body = body.push(column![
                 content,
-                text("(edited)").size(10).color(p.text_muted)
+                text(tr("(edited)")).size(10).color(p.text_muted)
             ]);
         } else {
             body = body.push(content);
         }
+    }
+    if let Some(f) = forwarded {
+        body = body.push(f);
+    }
+    if let Some(poll) = m.poll() {
+        body = body.push(super::poll::view(app, poll, now));
     }
     for a in &m.attachments {
         body = body.push(attachment(app, a));
@@ -411,6 +436,21 @@ fn message<'a>(
             body = body.push(card);
         }
     }
+    if app.show_embeds() {
+        for card in super::link_cards::cards(app, &m.content) {
+            body = body.push(card);
+        }
+    }
+    if let Some(t) = m.thread() {
+        body = body.push(super::link_cards::thread_card(
+            app,
+            m.guild_id.or(c.guild_id),
+            t,
+        ));
+    }
+    if !m.components().is_empty() {
+        body = body.push(super::components::view(app, m));
+    }
     if let Some(d) = super::plugins::decorations(app, m.id) {
         body = body.push(d);
     }
@@ -420,7 +460,7 @@ fn message<'a>(
     }
     if m.failed {
         body = body.push(
-            text("Message could not be delivered.")
+            text(tr("Message could not be delivered."))
                 .size(12)
                 .color(p.danger),
         );
@@ -458,7 +498,7 @@ fn message<'a>(
             cosmetics::name(
                 app,
                 &m.author,
-                m.author.display_name(),
+                app.chat.author_name(m.guild_id.or(c.guild_id), m),
                 app.chat_font(),
                 INTER_MEDIUM,
                 name_color
@@ -474,7 +514,7 @@ fn message<'a>(
         if m.author.bot {
             name_row = name_row.push(
                 container(
-                    text("BOT")
+                    text(tr("BOT"))
                         .size(10)
                         .font(INTER_SEMIBOLD)
                         .color(p.accent_text),
@@ -504,12 +544,10 @@ fn message<'a>(
             column![name_row, body].spacing(2).width(Length::Fill)
         ]
         .padding(Padding::from([2, 0]).right(48));
-        match preview {
-            Some(pv) => column![
-                container(reply_header(app, c, m, &pv)).padding(Padding::ZERO.top(16)),
-                main
-            ]
-            .into(),
+        let preview = preview.map(|pv| reply_header(app, c, m, &pv));
+        let header = preview.or_else(|| command_header(app, c, m));
+        match header {
+            Some(header) => column![container(header).padding(Padding::ZERO.top(16)), main].into(),
             None => container(main).padding(Padding::ZERO.top(16)).into(),
         }
     };
@@ -549,7 +587,8 @@ fn message<'a>(
             .into(),
         None => container(bar).width(Length::Fill).into(),
     };
-    let interactive = !m.pending && !m.failed && matches!(m.kind, 0 | 19) && editing.is_none();
+    let interactive =
+        !m.pending && !m.failed && matches!(m.kind, 0 | 19 | 20 | 23) && editing.is_none();
     let el: El<'a> = if interactive {
         let overlay = container(action_bar(app, c, m))
             .width(Length::Fill)
@@ -577,6 +616,218 @@ fn message<'a>(
     }
 }
 
+/// "↪ Forwarded" and the copy of the original behind a quote bar.
+fn forwarded_block<'a>(app: &'a App, outer: &model::Message, f: &'a model::Message) -> El<'a> {
+    let p = app.theme.palette;
+    let mut col = column![
+        row![
+            icon(Icon::Reply, 14.0, p.text_muted),
+            text(tr("Forwarded"))
+                .size(13)
+                .font(theme::INTER_ITALIC)
+                .color(p.text_muted),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center)
+    ]
+    .spacing(4);
+    if !f.content.is_empty() && (!f.content_is_gif_link() || !app.show_embeds()) {
+        col = col.push(markdown::render(
+            app,
+            f.id,
+            &f.content,
+            p.text_normal,
+            app.chat_font(),
+        ));
+    }
+    for a in &f.attachments {
+        col = col.push(attachment(app, a));
+    }
+    if !f.components().is_empty() {
+        col = col.push(super::components::view(app, f));
+    }
+    for s in &f.stickers {
+        col = col.push(message_sticker(app, s, STICKER_SIZE, Some(f.id)));
+    }
+    if app.show_embeds() {
+        for card in super::embeds::message_embeds(app, f) {
+            col = col.push(card);
+        }
+    }
+    // The way back to the original, when we can see it.
+    let source = outer
+        .extra
+        .as_ref()
+        .and_then(|e| e.forwarded_from)
+        .filter(|(c, _)| app.chat.channels.contains_key(c));
+    if let Some((channel, message)) = source {
+        col = col.push(
+            button(
+                text(tr("Jump to original"))
+                    .size(12)
+                    .color(p.text_secondary),
+            )
+            .padding(0)
+            .on_press(ui(Ui::JumpTo { channel, message }))
+            .style(theme::link_button(p)),
+        );
+    }
+    row![
+        container(Space::new())
+            .width(3)
+            .height(Length::Fill)
+            .style(theme::rounded_bg(p.border, 2.0)),
+        col.width(Length::Fill),
+    ]
+    .spacing(10)
+    .height(Length::Shrink)
+    .into()
+}
+
+fn unread_in(app: &App, c: &Channel) -> Option<new_messages::Unread> {
+    let marker = app.chat.new_marker.filter(|n| n.channel == c.id)?;
+    let w = app.chat.messages.get(&c.id)?;
+    new_messages::unread(marker, &w.messages, app.chat.me_id(), w.reached_start)
+}
+
+/// The red "NEW" line above the first unread message.
+fn new_divider(app: &App) -> El<'_> {
+    let p = app.theme.palette;
+    let line = row![
+        container(Space::new())
+            .width(Length::Fill)
+            .height(1)
+            .style(theme::bg(p.danger)),
+        container(
+            text(tr("NEW"))
+                .size(10)
+                .font(INTER_BOLD)
+                .color(p.accent_text)
+        )
+        .padding(Padding::from([1, 4]))
+        .style(theme::rounded_bg(p.danger, 3.0)),
+    ]
+    .align_y(Alignment::Center);
+    container(line).padding(Padding::from([4, 16])).into()
+}
+
+/// "N new messages" with "Jump" and "Mark as read".
+fn new_bar<'a>(app: &'a App, c: &Channel) -> El<'a> {
+    let p = app.theme.palette;
+    let Some(u) = unread_in(app, c) else {
+        return Space::new().into();
+    };
+    let count = if u.more {
+        format!("{}+", u.count)
+    } else {
+        u.count.to_string()
+    };
+    let since = format_timestamp(u.first.timestamp_ms(), now_ms());
+    let label = trf(
+        tr("New messages: {count}, since {time}"),
+        &[("count", &count), ("time", &since)],
+    );
+    container(
+        row![
+            button(text(label).size(13).font(INTER_MEDIUM).color(p.accent_text))
+                .padding(0)
+                .on_press(ui(Ui::JumpTo {
+                    channel: c.id,
+                    message: u.first,
+                }))
+                .style(theme::link_button(p)),
+            Space::new().width(Length::Fill),
+            button(
+                text(tr("Mark as read"))
+                    .size(13)
+                    .font(INTER_SEMIBOLD)
+                    .color(p.accent_text)
+            )
+            .padding(0)
+            .on_press(ui(Ui::DismissNew))
+            .style(theme::link_button(p)),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([4, 16]))
+    .width(Length::Fill)
+    .style(theme::bg(p.accent))
+    .into()
+}
+
+fn system_line(app: &App, c: &Channel, m: &model::Message) -> Option<system_message::Line> {
+    let guild = m.guild_id.or(c.guild_id);
+    let target = m.mentioned().first();
+    system_message::describe(
+        m,
+        &system_message::Names {
+            author: app.chat.author_name(guild, m),
+            target: target.map(|u| app.chat.display_name(guild, u)),
+        },
+    )
+}
+
+/// A service message: glyph, one line and the time, no avatar.
+fn system_row<'a>(
+    app: &'a App,
+    c: &'a Channel,
+    m: &'a model::Message,
+    line: system_message::Line,
+    now: u64,
+) -> El<'a> {
+    use system_message::Glyph as G;
+    let p = app.theme.palette;
+    let (glyph, color) = match line.glyph {
+        G::Join => (Icon::UserPlus, p.success),
+        G::Leave => (Icon::LogOut, p.danger),
+        G::Edit => (Icon::Pencil, p.text_muted),
+        G::Pin => (Icon::Pin, p.text_muted),
+        G::Boost => (Icon::Star, p.accent),
+        G::Thread => (Icon::MessageSquareText, p.text_muted),
+        G::Announce => (Icon::Megaphone, p.text_muted),
+        G::Warning => (Icon::TriangleAlert, p.danger),
+    };
+    let label = emoji_text(line.text, 15.0, p.text_secondary, INTER, true);
+    // "X pinned a message": a click goes to that message.
+    let label: El<'a> = match m.reply_to.filter(|_| m.kind == 6) {
+        Some(target) => button(label)
+            .padding(0)
+            .on_press(ui(Ui::JumpTo {
+                channel: m.channel_id,
+                message: target,
+            }))
+            .style(theme::link_button(p))
+            .into(),
+        None => label,
+    };
+    let head = row![
+        container(icon(glyph, 16.0, color))
+            .width(56)
+            .align_x(Alignment::Center),
+        label,
+        text(format_timestamp(m.timestamp_ms(), now))
+            .size(12)
+            .color(p.text_muted),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let mut body = column![head].spacing(4);
+    if app.show_reactions() && !m.reactions.is_empty() {
+        body = body.push(container(reactions_row(app, c, m)).padding(Padding::ZERO.left(64)));
+    }
+    let el = container(body)
+        .padding(Padding::from([8, 0]).left(16))
+        .width(Length::Fill);
+    let el: El<'a> = mouse_area(el)
+        .on_right_press(ui(Ui::ContextMenu(m.id)))
+        .into();
+    if app.highlight == Some(m.id) {
+        container(el).id(jump::row_id(m.id)).into()
+    } else {
+        el
+    }
+}
+
 /// "╭─ (avatar) @name snippet": click jumps to the original message.
 fn reply_header<'a>(
     app: &'a App,
@@ -591,7 +842,7 @@ fn reply_header<'a>(
     let mut r = row![spine].spacing(4).align_y(Alignment::Center);
     let target = pv.message_id.or(m.reply_to);
     let content: El<'a> = if pv.deleted {
-        text("Original message was deleted")
+        text(tr("Original message was deleted"))
             .size(14)
             .font(theme::INTER_ITALIC)
             .color(p.text_muted)
@@ -606,13 +857,15 @@ fn reply_header<'a>(
                     &model::Message {
                         author: a.clone(),
                         author_roles: vec![],
+                        author_nick: None,
+                        has_member: false,
                         ..m.clone()
                     },
                 )
                 .map(theme::from_int)
                 .unwrap_or(p.text_secondary);
             inner = inner.push(avatar(app, a, 16.0)).push(emoji_text(
-                format!("@{}", a.display_name()),
+                format!("@{}", app.chat.display_name(m.guild_id.or(c.guild_id), a)),
                 14.0,
                 color,
                 INTER_MEDIUM,
@@ -621,7 +874,7 @@ fn reply_header<'a>(
         }
         let snippet = pv.content.replace('\n', " ");
         let snippet = if snippet.is_empty() && pv.has_attachment {
-            "Click to see attachment".to_owned()
+            tr("Click to see attachment").to_owned()
         } else {
             snippet
         };
@@ -649,6 +902,33 @@ fn reply_header<'a>(
         _ => El::from(pressable),
     });
     r.into()
+}
+
+/// "╭─ (avatar) name used /command" above a bot's answer.
+fn command_header<'a>(app: &'a App, c: &'a Channel, m: &'a model::Message) -> Option<El<'a>> {
+    let p = app.theme.palette;
+    let i = m.interaction()?;
+    let guild = m.guild_id.or(c.guild_id);
+    let name = app.chat.display_name(guild, &i.user);
+    let line = if i.name.is_empty() {
+        trf(tr("{name} used a command"), &[("name", &name)])
+    } else {
+        trf(
+            tr("{name} used /{command}"),
+            &[("name", &name), ("command", &i.name)],
+        )
+    };
+    Some(
+        row![
+            container(icon(Icon::ReplySpine, 24.0, p.text_muted))
+                .padding(Padding::ZERO.left(36).top(6)),
+            avatar(app, &i.user, 16.0),
+            emoji_text(line, 14.0, p.text_secondary, INTER, false),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center)
+        .into(),
+    )
 }
 
 fn reactions_row<'a>(app: &'a App, c: &'a Channel, m: &'a model::Message) -> El<'a> {
@@ -783,11 +1063,41 @@ fn edit_box<'a>(app: &'a App, e: &'a crate::app::actions::Editing) -> El<'a> {
     column![
         input,
         row![
-            text("escape to ").size(12).color(p.text_muted),
-            link("cancel", Ui::CancelEdit),
-            text(" \u{2022} enter to ").size(12).color(p.text_muted),
-            link("save", Ui::SubmitEdit),
+            text(tr("escape to ")).size(12).color(p.text_muted),
+            link(tr("cancel"), Ui::CancelEdit),
+            text(tr(" • enter to ")).size(12).color(p.text_muted),
+            link(tr("save"), Ui::SubmitEdit),
         ]
+    ]
+    .spacing(4)
+    .into()
+}
+
+/// "Select Text": the message text in a read-only editor (no border, the
+/// chat's own size and colour) with a line saying how to copy and leave.
+fn select_box<'a>(app: &'a App, s: &'a crate::app::text_select::Selecting) -> El<'a> {
+    use crate::app::text_select::{SELECT_ID, SelectUi};
+    let p = app.theme.palette;
+    let input = text_editor(&s.content)
+        .id(iced::widget::Id::new(SELECT_ID))
+        .on_action(|a| ui(Ui::Select(SelectUi::Action(a))))
+        .size(app.chat_font())
+        .font(INTER)
+        .padding(0)
+        .style(theme::editor(p, Color::TRANSPARENT));
+    let done = button(text(tr("Done")).size(12).color(p.link))
+        .padding(0)
+        .on_press(ui(Ui::Select(SelectUi::Close)))
+        .style(theme::link_button(p));
+    column![
+        input,
+        row![
+            text(tr("Ctrl+C copies the selection. Escape to finish."))
+                .size(12)
+                .color(p.text_muted),
+            done,
+        ]
+        .spacing(8)
     ]
     .spacing(4)
     .into()
@@ -801,14 +1111,14 @@ fn detached_bar<'a>(app: &'a App, c: &Channel) -> El<'a> {
     }
     container(
         row![
-            text("You're viewing older messages")
+            text(tr("You're viewing older messages"))
                 .size(14)
                 .font(INTER_MEDIUM)
                 .color(p.accent_text)
                 .width(Length::Fill),
             button(
                 row![
-                    text("Jump To Present")
+                    text(tr("Jump To Present"))
                         .size(14)
                         .font(INTER_SEMIBOLD)
                         .color(p.accent_text),
@@ -958,7 +1268,7 @@ fn compact_line<'a>(
             cosmetics::name(
                 app,
                 &m.author,
-                m.author.display_name(),
+                app.chat.author_name(m.guild_id.or(c.guild_id), m),
                 app.chat_font(),
                 INTER_MEDIUM,
                 name_color,
@@ -969,12 +1279,12 @@ fn compact_line<'a>(
         row![time, container(name).padding(Padding::ZERO.right(6)), body].into()
     };
     let row = container(row).padding(Padding::from([1, 0]).right(48));
-    match preview {
-        Some(pv) if !grouped => column![
-            container(reply_header(app, c, m, pv)).padding(Padding::ZERO.top(6)),
-            row
-        ]
-        .into(),
+    let header = preview
+        .filter(|_| !grouped)
+        .map(|pv| reply_header(app, c, m, pv))
+        .or_else(|| command_header(app, c, m));
+    match header {
+        Some(header) => column![container(header).padding(Padding::ZERO.top(6)), row].into(),
         _ => container(row)
             .padding(Padding::ZERO.top(if grouped { 0 } else { 4 }))
             .into(),
@@ -992,19 +1302,12 @@ fn attachment<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
     }
     if a.is_image() {
         let key = preview_key(a);
-        let (nw, nh) = (a.width.unwrap_or(400), a.height.unwrap_or(300));
-        let base = a.proxy_url.as_deref().unwrap_or(&a.url);
         // GIFs keep their chat-size animation; still images get a sharper copy.
-        let full = (app.media_anim(&key).is_none() && !base.starts_with("mock://"))
-            .then(|| proxy_resized(base, nw, nh, 1920, 1080));
-        let zoom = Lightbox {
-            key: key.clone(),
-            full,
-            width: nw,
-            height: nh,
-            url: Some(a.url.clone()),
-        };
+        let zoom = Lightbox::attachment(a, app.media_anim(&key).is_some());
         return image_box(app, &key, a.width, a.height, zoom);
+    }
+    if let Some(clip) = Clip::from_sound(a) {
+        return super::audio::inline(app, a, &clip);
     }
     if let Some(clip) = Clip::from_attachment(a) {
         return video::inline(app, &clip);
@@ -1020,35 +1323,77 @@ fn file_card<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
             .font(INTER)
             .link(Ui::OpenUrl(a.url.clone())),
     ];
-    container(
-        row![
-            icon(Icon::File, 30.0, p.accent),
-            column![
-                rich_text(link_spans).size(16).on_link_click(Message::Ui),
-                text(human_size(a.size)).size(12).color(p.text_muted),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-            button(icon(Icon::Download, 24.0, p.text_secondary))
-                .padding(0)
-                .on_press(ui(Ui::OpenUrl(a.url.clone())))
-                .style(theme::link_button(p)),
+    let preview = app.previews.get(&a.id);
+    let mut head = row![
+        icon(Icon::File, 30.0, p.accent),
+        column![
+            rich_text(link_spans).size(16).on_link_click(Message::Ui),
+            text(human_size(a.size)).size(12).color(p.text_muted),
         ]
-        .spacing(10)
-        .align_y(Alignment::Center),
-    )
-    .width(432)
-    .padding(16)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(p.embed_bg)),
-        border: Border {
-            radius: 8.0.into(),
-            width: 1.0,
-            color: p.border,
-        },
-        ..Default::default()
-    })
-    .into()
+        .spacing(2)
+        .width(Length::Fill),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+    if text_preview::previewable(a) {
+        let label = if preview.is_some() {
+            tr("Hide")
+        } else {
+            tr("Preview")
+        };
+        head = head.push(
+            button(text(label).size(13).color(p.link))
+                .padding(0)
+                .on_press(ui(Ui::TogglePreview(Box::new(a.clone()))))
+                .style(theme::link_button(p)),
+        );
+    }
+    head = head.push(
+        button(icon(Icon::Download, 24.0, p.text_secondary))
+            .padding(0)
+            .on_press(ui(Ui::Media(MediaUi::SaveFile(
+                a.url.clone(),
+                a.filename.clone(),
+            ))))
+            .style(theme::link_button(p)),
+    );
+    let mut card = column![head].spacing(8);
+    let note = |line: &'a str| text(line).size(12).color(p.text_muted);
+    match preview {
+        None => {}
+        Some(Preview::Loading) => card = card.push(note(tr("Loading…"))),
+        Some(Preview::Failed(why)) => card = card.push(note(why)),
+        Some(Preview::Ready {
+            text: body,
+            truncated,
+        }) => {
+            let lang = text_preview::extension(&a.filename);
+            let code = markdown::code_text(p, body, Some(&lang), 13.0);
+            card = card.push(
+                container(code)
+                    .width(Length::Fill)
+                    .padding(8)
+                    .clip(true)
+                    .style(theme::rounded_bg(p.code_bg, 4.0)),
+            );
+            if *truncated {
+                card = card.push(note(tr("Only the beginning is shown.")));
+            }
+        }
+    }
+    container(card)
+        .width(432)
+        .padding(16)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.embed_bg)),
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: p.border,
+            },
+            ..Default::default()
+        })
+        .into()
 }
 
 fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
@@ -1070,8 +1415,13 @@ fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
 fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let p = app.theme.palette;
     let placeholder = match c.kind {
-        ChannelKind::Dm | ChannelKind::GroupDm => format!("Message @{}", channel_title(app, c)),
-        _ => format!("Message #{}", c.name.as_deref().unwrap_or("")),
+        ChannelKind::Dm | ChannelKind::GroupDm => {
+            trf(tr("Message @{name}"), &[("name", &channel_title(app, c))])
+        }
+        _ => trf(
+            tr("Message #{name}"),
+            &[("name", &c.name.as_deref().unwrap_or(""))],
+        ),
     };
     let tool = |i: Icon, msg: Option<Ui>| -> El<'a> {
         match msg {
@@ -1137,9 +1487,9 @@ fn reply_bar<'a>(app: &'a App, c: &Channel) -> Option<El<'a>> {
     let r = app.reply.as_ref().filter(|r| r.channel == c.id)?;
     let mine = Some(r.author.id) == app.chat.me_id();
     let mut row_ = row![
-        text("Replying to ").size(14).color(p.text_secondary),
+        text(tr("Replying to ")).size(14).color(p.text_secondary),
         container(emoji_text(
-            r.author.display_name(),
+            app.chat.display_name(c.guild_id, &r.author),
             14.0,
             p.text_primary,
             INTER_SEMIBOLD,
@@ -1151,7 +1501,7 @@ fn reply_bar<'a>(app: &'a App, c: &Channel) -> Option<El<'a>> {
     .spacing(0);
     if !mine {
         // "@ ON" / "@ OFF": whether the reply pings the author.
-        let label = if r.mention { "ON" } else { "OFF" };
+        let label = if r.mention { tr("ON") } else { tr("OFF") };
         let toggle = button(
             row![
                 text("@").size(14).font(INTER_BOLD).color(if r.mention {
@@ -1263,7 +1613,7 @@ fn upload_strip<'a>(app: &'a App, u: &'a crate::app::upload::ActiveUpload) -> El
         row![
             icon(Icon::File, 20.0, p.accent),
             column![
-                text(format!("Uploading {}", u.label))
+                text(trf(tr("Uploading {name}"), &[("name", &u.label)]))
                     .size(13)
                     .color(p.text_normal)
                     .wrapping(text::Wrapping::None),
@@ -1303,27 +1653,36 @@ fn typing<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let mut spans: Vec<iced::widget::text::Span<'a, Ui, Font>> = Vec::new();
     let bold = |s: String| span(s).font(INTER_BOLD).color(p.text_normal).size(12);
     let reg = |s: &str| span(s.to_owned()).font(INTER).color(p.text_normal).size(12);
-    match names.len() {
-        0 => {}
-        1 => {
-            spans.push(bold(names[0].clone()));
-            spans.push(reg(" is typing…"));
+    // Whole sentences with `{a}`, `{b}`, `{c}` name slots (translators may
+    // reorder them); the slots become bold spans.
+    let template = match names.len() {
+        1 => Some(tr("{a} is typing…")),
+        2 => Some(tr("{a} and {b} are typing…")),
+        3 => Some(tr("{a}, {b} and {c} are typing…")),
+        _ => None,
+    };
+    match template {
+        Some(template) => {
+            let mut rest = template;
+            while let Some(open) = rest.find('{') {
+                let Some(len) = rest[open..].find('}') else {
+                    break;
+                };
+                spans.push(reg(&rest[..open]));
+                let slot = match &rest[open + 1..open + len] {
+                    "a" => 0,
+                    "b" => 1,
+                    _ => 2,
+                };
+                if let Some(name) = names.get(slot) {
+                    spans.push(bold(name.clone()));
+                }
+                rest = &rest[open + len + 1..];
+            }
+            spans.push(reg(rest));
         }
-        2 => {
-            spans.push(bold(names[0].clone()));
-            spans.push(reg(" and "));
-            spans.push(bold(names[1].clone()));
-            spans.push(reg(" are typing…"));
-        }
-        3 => {
-            spans.push(bold(names[0].clone()));
-            spans.push(reg(", "));
-            spans.push(bold(names[1].clone()));
-            spans.push(reg(" and "));
-            spans.push(bold(names[2].clone()));
-            spans.push(reg(" are typing…"));
-        }
-        _ => spans.push(reg("Several people are typing…")),
+        None if names.len() > 3 => spans.push(reg(tr("Several people are typing…"))),
+        None => {}
     }
     let content: El<'a> = if spans.is_empty() {
         Space::new().into()

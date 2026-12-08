@@ -1,6 +1,7 @@
 //! Platform-independent tray model: state shown by the tray and the
 //! commands it can send back.
 
+use crate::i18n::tr;
 use std::sync::Arc;
 
 use tokio::sync::watch;
@@ -75,10 +76,10 @@ impl TrayModel {
 
     pub fn tooltip_description(&self) -> String {
         if !self.logged_in {
-            return "Not signed in".to_owned();
+            return tr("Not signed in").to_owned();
         }
         let mentions = match self.mentions {
-            0 => "No unread mentions".to_owned(),
+            0 => tr("No unread mentions").to_owned(),
             n => mentions_label(n),
         };
         format!("{mentions}\n{}", self.status.label())
@@ -86,9 +87,9 @@ impl TrayModel {
 
     pub fn toggle_label(&self) -> &'static str {
         if self.visible {
-            "Hide Ferrocord"
+            tr("Hide Ferrocord")
         } else {
-            "Show Ferrocord"
+            tr("Show Ferrocord")
         }
     }
 }

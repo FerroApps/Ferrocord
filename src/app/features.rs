@@ -1,6 +1,7 @@
 //! Channel-header popovers (notification settings, pins, inbox), the
 //! "Add a Server" dialogs and the Discover page.
 
+use crate::i18n::{tr, trf};
 use iced::Task;
 
 use super::panels::{InboxState, PinsState, Popover};
@@ -113,6 +114,13 @@ impl App {
             }
             Ui::SubmitJoin => self.submit_join_lookup(),
             Ui::ConfirmJoin => self.confirm_join(),
+            Ui::JoinFromCard(code) => {
+                self.close_overlays();
+                let mut form = JoinForm::default();
+                form.set_input(format!("discord.gg/{code}"));
+                self.server_dialog = Some(ServerDialog::Join(form));
+                self.submit_join_lookup()
+            }
             // -- discover
             Ui::OpenDiscover => self.open_discover(),
             Ui::CloseDiscover => {
@@ -160,6 +168,7 @@ impl App {
         self.panels.open = None;
         self.rail.menu = None;
         self.ctx_menu = None;
+        self.image_menu = None;
     }
 
     // -- popovers ------------------------------------------------------------------
@@ -336,7 +345,10 @@ impl App {
     ) -> Task<Message> {
         if let Err(e) = result {
             self.chat.set_channel_notify(channel, previous);
-            self.toast = Some(format!("Could not save notification settings: {e}"));
+            self.toast = Some(trf(
+                tr("Could not save notification settings: {e}"),
+                &[("e", &e)],
+            ));
         }
         Task::none()
     }
@@ -367,7 +379,7 @@ impl App {
                 self.panels.pins.remove(message);
             }
             Ok(()) => {}
-            Err(e) => self.toast = Some(format!("Could not unpin the message: {e}")),
+            Err(e) => self.toast = Some(trf(tr("Could not unpin the message: {e}"), &[("e", &e)])),
         }
         Task::none()
     }
@@ -516,7 +528,7 @@ impl App {
             let preview = crate::mock::invite_preview(&code);
             return Task::done(Message::Done(Done::Invite {
                 generation,
-                result: preview.ok_or_else(|| "This invite is invalid or has expired.".into()),
+                result: preview.ok_or_else(|| tr("This invite is invalid or has expired.").into()),
             }));
         }
         let rest = self.rest.clone();
@@ -719,7 +731,14 @@ impl App {
             self.chat
                 .users
                 .values()
-                .find(|u| u.username.to_lowercase() == n || u.display_name().to_lowercase() == n)
+                .find(|u| {
+                    u.username.to_lowercase() == n
+                        || u.display_name().to_lowercase() == n
+                        || self
+                            .chat
+                            .nick(guild, u.id)
+                            .is_some_and(|k| k.to_lowercase() == n)
+                })
                 .map(|u| u.id)
         };
         let channel = |name: &str| {
@@ -740,8 +759,8 @@ impl App {
 /// refused, or `None` when cancelled.
 pub(super) async fn pick_icon_file() -> Option<Result<(std::path::PathBuf, String), String>> {
     let picked = rfd::AsyncFileDialog::new()
-        .set_title("Choose a server icon")
-        .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
+        .set_title(tr("Choose a server icon"))
+        .add_filter(tr("Images"), &["png", "jpg", "jpeg", "gif", "webp"])
         .pick_file()
         .await?;
     let path = picked.path().to_path_buf();
@@ -750,12 +769,12 @@ pub(super) async fn pick_icon_file() -> Option<Result<(std::path::PathBuf, Strin
         .map(|m| m.len() > extras::MAX_ICON_BYTES as u64)
         .unwrap_or(false);
     if too_big {
-        return Some(Err("That image is too large (4 MB at most).".to_owned()));
+        return Some(Err(tr("That image is too large (4 MB at most).").to_owned()));
     }
     Some(match tokio::fs::read(&path).await {
         Ok(bytes) => icon_data_uri(&bytes)
             .map(|uri| (path, uri))
             .map_err(str::to_owned),
-        Err(_) => Err("That file could not be read.".to_owned()),
+        Err(_) => Err(tr("That file could not be read.").to_owned()),
     })
 }

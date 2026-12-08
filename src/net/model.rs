@@ -4,6 +4,7 @@
 //! parsed, optional fields are flattened and user-account quirks (READY
 //! deduplication, `properties` objects) are resolved.
 
+use crate::i18n::tr;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -229,7 +230,7 @@ impl Channel {
             .filter_map(|id| user_name(*id))
             .collect();
         if names.is_empty() {
-            "Unknown".into()
+            tr("Unknown").into()
         } else {
             names.join(", ")
         }
@@ -426,6 +427,9 @@ pub struct Reaction {
     /// How many of `count` are burst ("super") reactions.
     #[serde(default)]
     pub burst_count: u32,
+    /// Colours of the burst effect, `0xRRGGBB`.
+    #[serde(default)]
+    pub burst_colors: Vec<u32>,
 }
 
 /// The message a reply points at, as shown in the reply header.
@@ -511,10 +515,10 @@ impl Presence {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Online => "Online",
-            Self::Idle => "Idle",
-            Self::Dnd => "Do Not Disturb",
-            Self::Offline => "Invisible",
+            Self::Online => tr("Online"),
+            Self::Idle => tr("Idle"),
+            Self::Dnd => tr("Do Not Disturb"),
+            Self::Offline => tr("Invisible"),
         }
     }
 
@@ -533,6 +537,15 @@ pub struct Attachment {
     pub content_type: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// ThumbHash (base64) of the picture / first video frame, drawn
+    /// blurred while the real one loads.
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    /// Voice messages: length and loudness samples (base64 bytes).
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub waveform: Option<String>,
 }
 
 impl fmt::Debug for Attachment {
@@ -746,6 +759,15 @@ pub struct Message {
     pub mention_everyone: bool,
     /// Role ids of the author in this guild (from `member`), for colour.
     pub author_roles: Vec<RoleId>,
+    /// The author's server nickname when the message carried a `member`
+    /// (gateway messages); a fallback for names, see
+    /// `ChatState::author_name`.
+    #[serde(default)]
+    pub author_nick: Option<String>,
+    /// Whether the payload carried a `member` object (then `author_nick`
+    /// is authoritative: `None` = no nickname). Not cached.
+    #[serde(skip)]
+    pub has_member: bool,
     pub reply_to: Option<MessageId>,
     /// Snapshot of the replied-to message for the reply header.
     #[serde(default)]
@@ -764,6 +786,27 @@ pub struct Message {
     /// Call service message (type 3).
     #[serde(default)]
     pub call: Option<CallMessage>,
+    /// Rich content only a few messages carry, boxed to keep `Message`
+    /// small.
+    #[serde(default)]
+    pub extra: Option<Box<MessageExtra>>,
+}
+
+/// See [`Message::extra`].
+#[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageExtra {
+    /// Mentioned users of a service message ("X added Y").
+    pub mentioned: Vec<User>,
+    /// A forwarded message's content: a copy of the original, carrying the
+    /// id of the forwarding message and no author.
+    pub forwarded: Option<Box<Message>>,
+    /// Where the forwarded original is.
+    pub forwarded_from: Option<(ChannelId, MessageId)>,
+    pub poll: Option<crate::net::content::Poll>,
+    pub components: Vec<crate::net::content::Component>,
+    pub interaction: Option<crate::net::content::Interaction>,
+    pub thread: Option<crate::net::content::ThreadInfo>,
 }
 
 impl fmt::Debug for Message {
@@ -794,6 +837,25 @@ impl Message {
                 .any(|e| e.kind.as_deref() == Some("gifv") && e.url.as_deref() == Some(c))
     }
 
+    /// This message and, when it forwards one, the copy inside it: what to
+    /// look at when collecting media.
+    pub fn parts(&self) -> impl Iterator<Item = &Message> {
+        std::iter::once(self).chain(self.forwarded())
+    }
+
+    pub fn forwarded(&self) -> Option<&Message> {
+        self.extra.as_ref()?.forwarded.as_deref()
+    }
+
+    /// Users a service message is about (see [`MessageExtra::mentioned`]).
+    pub fn mentioned(&self) -> &[User] {
+        self.extra.as_ref().map_or(&[], |e| &e.mentioned)
+    }
+
+    pub fn set_mentioned(&mut self, users: Vec<User>) {
+        self.extra.get_or_insert_default().mentioned = users;
+    }
+
     /// The message's embeds are hidden (its author or a moderator chose so).
     pub fn embeds_suppressed(&self) -> bool {
         self.flags & FLAG_SUPPRESS_EMBEDS != 0
@@ -813,7 +875,55 @@ impl Message {
         if let Some(f) = p.flags {
             self.flags = f;
         }
+        if let Some(poll) = &p.poll {
+            let mut poll = poll.clone();
+            // An update without results keeps the counts we have.
+            if !poll.has_results
+                && let Some(old) = self.poll()
+            {
+                for a in &mut poll.answers {
+                    if let Some(o) = old.answers.iter().find(|o| o.id == a.id) {
+                        (a.count, a.me) = (o.count, o.me);
+                    }
+                }
+            }
+            self.extra.get_or_insert_default().poll = Some(poll);
+        }
+        if let Some(c) = &p.components
+            && (self.extra.is_some() || !c.is_empty())
+        {
+            self.extra.get_or_insert_default().components.clone_from(c);
+        }
+        if let Some(t) = &p.thread {
+            self.set_thread(t.clone());
+        }
         self.edited |= p.edited;
+    }
+
+    pub fn components(&self) -> &[crate::net::content::Component] {
+        self.extra.as_ref().map_or(&[], |e| &e.components)
+    }
+
+    pub fn interaction(&self) -> Option<&crate::net::content::Interaction> {
+        self.extra.as_ref()?.interaction.as_ref()
+    }
+
+    pub fn thread(&self) -> Option<&crate::net::content::ThreadInfo> {
+        self.extra.as_ref()?.thread.as_ref()
+    }
+
+    pub fn set_thread(&mut self, thread: crate::net::content::ThreadInfo) {
+        self.extra.get_or_insert_default().thread = Some(thread);
+    }
+
+    pub fn poll(&self) -> Option<&crate::net::content::Poll> {
+        self.extra.as_ref()?.poll.as_ref()
+    }
+
+    pub fn vote_poll(&mut self, answer: u32, added: bool, me: bool) {
+        if let Some(p) = self.extra.as_mut().and_then(|e| e.poll.as_mut()) {
+            p.vote(answer, added, me);
+        }
     }
 }
 
@@ -827,6 +937,9 @@ pub struct MessagePatch {
     pub attachments: Option<Vec<Attachment>>,
     pub flags: Option<u64>,
     pub edited: bool,
+    pub poll: Option<crate::net::content::Poll>,
+    pub components: Option<Vec<crate::net::content::Component>>,
+    pub thread: Option<crate::net::content::ThreadInfo>,
 }
 
 /// Read state of one channel.
@@ -914,6 +1027,8 @@ pub struct ReadyData {
     pub guild_order: Vec<GuildId>,
     /// Role ids of the current user per guild.
     pub my_roles: Vec<(GuildId, Vec<RoleId>)>,
+    /// Member objects READY carried (the current user's, per guild).
+    pub members: Vec<MemberInfo>,
     /// Muted guilds / channels from user guild settings.
     pub muted_guilds: Vec<GuildId>,
     pub muted_channels: Vec<ChannelId>,
@@ -937,6 +1052,24 @@ pub struct ReadyData {
     pub voice_states: Vec<VoiceState>,
     /// Friends, friend requests, blocks and implicit relationships.
     pub relationships: Vec<Relationship>,
+}
+
+/// A guild member object as the gateway sends it (READY_SUPPLEMENTAL,
+/// GUILD_MEMBER_ADD / _UPDATE, GUILD_MEMBERS_CHUNK): the complete state,
+/// so `nick: None` means "no server nickname".
+#[derive(Clone, PartialEq)]
+pub struct MemberInfo {
+    pub guild: GuildId,
+    pub user: UserId,
+    pub roles: Vec<RoleId>,
+    pub nick: Option<String>,
+}
+
+impl fmt::Debug for MemberInfo {
+    /// Nicknames are personal data: never printed.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "MemberInfo({}, {})", self.guild, self.user)
+    }
 }
 
 /// A member shown in the member list.
@@ -1181,6 +1314,8 @@ mod tests {
             mention_roles: vec![],
             mention_everyone: false,
             author_roles: vec![],
+            author_nick: None,
+            has_member: false,
             reply_to: None,
             referenced: None,
             reactions: vec![],
@@ -1189,6 +1324,7 @@ mod tests {
             pending: false,
             failed: false,
             call: None,
+            extra: None,
         };
         let d = format!("{m:?}");
         assert!(!d.contains("private"));

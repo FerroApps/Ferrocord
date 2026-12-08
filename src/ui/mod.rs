@@ -1,9 +1,11 @@
 //! Views: pure functions `&App -> Element<Message>`.
 
 pub mod anim_image;
+pub mod audio;
 pub mod channel_admin;
 pub mod chat;
 pub mod clock;
+pub mod components;
 pub mod context_menu;
 pub mod cosmetics;
 pub mod embeds;
@@ -12,10 +14,12 @@ pub mod frame_stats;
 pub mod friends;
 pub mod icons;
 pub mod lightbox;
+pub mod link_cards;
 pub mod login;
 pub mod markdown;
 pub mod members;
 pub mod plugins;
+pub mod poll;
 pub mod popovers;
 pub mod popups;
 pub mod profile;
@@ -32,6 +36,7 @@ pub mod theme;
 pub mod video;
 pub mod voice;
 
+use crate::i18n::{tr, trf};
 use chrono::{DateTime, Datelike, Local, TimeZone};
 use iced::widget::{column, container, row, stack, text};
 use iced::{Alignment, Element, Length, Padding};
@@ -122,6 +127,7 @@ pub fn view(app: &App) -> El<'_> {
         None => empty(),
     });
     layers.push(lightbox::view(app).unwrap_or_else(empty));
+    layers.push(lightbox::menu(app).unwrap_or_else(empty));
     layers.push(video::fullscreen(app).unwrap_or_else(empty));
     container(stack(layers))
         .width(Length::Fill)
@@ -134,8 +140,8 @@ pub fn view(app: &App) -> El<'_> {
 /// call + add-server dialog + folder dialog + reactions dialog +
 /// conversation switcher + settings + server settings + admin dialog +
 /// channel dialog + role/member dialog + link dialog + image viewer +
-/// full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1;
+/// image menu + full-screen video.
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1 + 1;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {
@@ -174,9 +180,10 @@ pub fn ellipsize(s: &str, max_px: f32, size: f32, semibold: bool) -> String {
     format!("{out}\u{2026}")
 }
 
-/// Message text for one-line previews (popovers, search results): mention
-/// and emoji tokens become readable names.
-pub fn plain_text(app: &App, content: &str) -> String {
+/// Message text for previews (popovers, search results) and text
+/// selection: mention and emoji tokens become readable names. User
+/// mentions use the server nickname in `guild` (the message's server).
+pub fn plain_text(app: &App, guild: Option<crate::net::model::GuildId>, content: &str) -> String {
     let mut out = String::with_capacity(content.len());
     let mut rest = content;
     while let Some(i) = rest.find('<') {
@@ -198,7 +205,12 @@ pub fn plain_text(app: &App, content: &str) -> String {
                     .map(|ro| format!("@{}", ro.name))
             })
         } else if let Some(r) = tok.strip_prefix("@!").or_else(|| tok.strip_prefix('@')) {
-            id(r).map(|id| format!("@{}", app.chat.user_name(id).unwrap_or("unknown-user")))
+            id(r).map(|id| {
+                format!(
+                    "@{}",
+                    app.chat.name_in(guild, id).unwrap_or(tr("unknown-user"))
+                )
+            })
         } else if let Some(r) = tok.strip_prefix('#') {
             id(r).map(|id| {
                 format!(
@@ -207,7 +219,7 @@ pub fn plain_text(app: &App, content: &str) -> String {
                         .channels
                         .get(&id)
                         .and_then(|c| c.name.as_deref())
-                        .unwrap_or("deleted-channel")
+                        .unwrap_or(tr("deleted-channel"))
                 )
             })
         } else {
@@ -241,11 +253,11 @@ fn leave_dialog<'a>(t: &FerroTheme, url: &str) -> El<'a> {
     let p = t.palette;
     let card = container(
         column![
-            text("Leaving Ferrocord")
+            text(tr("Leaving Ferrocord"))
                 .size(t.metrics.font_l)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text),
-            text("This link is taking you to the following website")
+            text(tr("This link is taking you to the following website"))
                 .size(t.metrics.font_s)
                 .color(p.text_secondary),
             container(
@@ -258,11 +270,11 @@ fn leave_dialog<'a>(t: &FerroTheme, url: &str) -> El<'a> {
             .style(theme::rounded_bg(p.bg_app, 4.0)),
             row![
                 iced::widget::Space::new().width(Length::Fill),
-                iced::widget::button(text("Go Back").size(14).color(p.text_normal))
+                iced::widget::button(text(tr("Go Back")).size(14).color(p.text_normal))
                     .padding(Padding::from([8, 16]))
                     .on_press(ui(Ui::CancelLink))
                     .style(theme::icon_button(p)),
-                iced::widget::button(text("Visit Site").size(14).color(p.accent_text))
+                iced::widget::button(text(tr("Visit Site")).size(14).color(p.accent_text))
                     .padding(Padding::from([8, 16]))
                     .on_press(ui(Ui::OpenUrl(url.to_owned())))
                     .style(theme::primary_button(p)),
@@ -296,7 +308,7 @@ fn splash(t: &FerroTheme) -> El<'static> {
                 .size(t.metrics.font_xl)
                 .font(INTER_SEMIBOLD)
                 .color(p.header_text),
-            text("Connecting…")
+            text(tr("Connecting…"))
                 .size(t.metrics.font_s)
                 .color(p.text_muted),
         ]
@@ -314,21 +326,25 @@ fn banner(app: &App) -> Option<El<'_>> {
         return None;
     }
     let (msg, color) = match (&app.toast, app.connection) {
-        (_, ConnectionState::Connecting) => ("Connecting to Discord…".to_string(), p.accent),
+        (_, ConnectionState::Connecting) => (tr("Connecting to Discord…").to_string(), p.accent),
         (_, ConnectionState::Reconnecting { attempt, delay_ms }) => (
-            format!(
-                "Connection lost. Reconnecting{}… (attempt {attempt})",
-                if delay_ms > 0 {
-                    format!(" in {}s", delay_ms.div_ceil(1000))
+            {
+                let wait = if delay_ms > 0 {
+                    let seconds = delay_ms.div_ceil(1000).to_string();
+                    trf(tr(" in {seconds} s"), &[("seconds", &seconds)])
                 } else {
                     String::new()
-                }
-            ),
+                };
+                trf(
+                    tr("Connection lost. Reconnecting{wait}… (attempt {attempt})"),
+                    &[("wait", &wait), ("attempt", &attempt)],
+                )
+            },
             p.mention_bar,
         ),
         (Some(t), _) => (t.clone(), p.danger),
         (None, ConnectionState::Disconnected) if !app.cfg.mock => (
-            "Offline — showing cached messages.".to_string(),
+            tr("Offline — showing cached messages.").to_string(),
             p.badge_muted,
         ),
         _ => return None,
@@ -539,8 +555,8 @@ pub fn format_timestamp(ms: u64, now_ms: u64) -> String {
     let time = t.format(clock::hm());
     let days = now.date_naive().num_days_from_ce() - t.date_naive().num_days_from_ce();
     match days {
-        0 => format!("Today at {time}"),
-        1 => format!("Yesterday at {time}"),
+        0 => trf(tr("Today at {time}"), &[("time", &time)]),
+        1 => trf(tr("Yesterday at {time}"), &[("time", &time)]),
         _ => format!("{} {time}", t.format("%m/%d/%Y")),
     }
 }
@@ -585,19 +601,44 @@ pub fn format_discord_timestamp(unix: i64, style: char, now_ms: u64) -> String {
 fn relative(delta_ms: i64) -> String {
     let s = delta_ms.abs() / 1000;
     let (n, unit) = match s {
-        0..=59 => (s, "second"),
-        60..=3599 => (s / 60, "minute"),
-        3600..=86_399 => (s / 3600, "hour"),
-        86_400..=2_591_999 => (s / 86_400, "day"),
-        2_592_000..=31_535_999 => (s / 2_592_000, "month"),
-        _ => (s / 31_536_000, "year"),
+        0..=59 => (s, 0),
+        60..=3599 => (s / 60, 1),
+        3600..=86_399 => (s / 3600, 2),
+        86_400..=2_591_999 => (s / 86_400, 3),
+        2_592_000..=31_535_999 => (s / 2_592_000, 4),
+        _ => (s / 31_536_000, 5),
     };
-    let plural = if n == 1 { "" } else { "s" };
-    if delta_ms >= 0 {
-        format!("in {n} {unit}{plural}")
+    let plural = usize::from(n != 1);
+    let template = if delta_ms >= 0 {
+        relative_future()[unit][plural]
     } else {
-        format!("{n} {unit}{plural} ago")
-    }
+        relative_past()[unit][plural]
+    };
+    trf(template, &[("n", &n)])
+}
+
+/// Relative-time sentences per unit (second, minute, hour, day, month, year)
+/// and per plural form (singular, plural): `in {n} …` / `{n} … ago`.
+fn relative_future() -> [[&'static str; 2]; 6] {
+    [
+        [tr("in {n} second"), tr("in {n} seconds")],
+        [tr("in {n} minute"), tr("in {n} minutes")],
+        [tr("in {n} hour"), tr("in {n} hours")],
+        [tr("in {n} day"), tr("in {n} days")],
+        [tr("in {n} month"), tr("in {n} months")],
+        [tr("in {n} year"), tr("in {n} years")],
+    ]
+}
+
+fn relative_past() -> [[&'static str; 2]; 6] {
+    [
+        [tr("{n} second ago"), tr("{n} seconds ago")],
+        [tr("{n} minute ago"), tr("{n} minutes ago")],
+        [tr("{n} hour ago"), tr("{n} hours ago")],
+        [tr("{n} day ago"), tr("{n} days ago")],
+        [tr("{n} month ago"), tr("{n} months ago")],
+        [tr("{n} year ago"), tr("{n} years ago")],
+    ]
 }
 
 fn local(ms: u64) -> Option<DateTime<Local>> {
@@ -613,7 +654,7 @@ pub fn human_size(bytes: u64) -> String {
         i += 1;
     }
     if i == 0 {
-        format!("{bytes} bytes")
+        trf(tr("{bytes} bytes"), &[("bytes", &bytes)])
     } else {
         format!("{v:.2} {}", UNITS[i])
     }
@@ -660,14 +701,15 @@ mod tests {
         let a = crate::app::App::boot(crate::config::Config::for_tests()).0;
         let s = plain_text(
             &a,
+            None,
             "hi <@2> in <#132> <:ferris:1001> <a:x:5> <not a token> a < b",
         );
         assert!(s.starts_with("hi @"), "{s}");
         assert!(!s.contains("<@2>") && !s.contains("<#132>"), "{s}");
         assert!(s.contains(":ferris:") && s.contains(":x:"), "{s}");
         assert!(s.contains("<not a token>") && s.ends_with("a < b"), "{s}");
-        assert_eq!(plain_text(&a, "no tokens"), "no tokens");
-        assert_eq!(plain_text(&a, "unterminated <@2"), "unterminated <@2");
+        assert_eq!(plain_text(&a, None, "no tokens"), "no tokens");
+        assert_eq!(plain_text(&a, None, "unterminated <@2"), "unterminated <@2");
     }
 
     #[test]

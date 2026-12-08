@@ -8,6 +8,7 @@
 //! app quits, and dropping a runtime waits for every blocking task, so one
 //! open notification froze the window on "Quit" (the v0.17.0 hang).
 
+use crate::i18n::tr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::sync::oneshot;
@@ -97,7 +98,7 @@ fn show_blocking(title: &str, body: &str, sound: bool, watch: bool) -> bool {
         // "default" is the action a click on the notification body invokes
         // (freedesktop notification spec).
         if watch {
-            note.action("default", "Open");
+            note.action("default", tr("Open"));
         }
     }
     match note.show() {
