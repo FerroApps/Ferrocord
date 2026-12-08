@@ -1581,6 +1581,7 @@ impl ChatState {
             pending: true,
             failed: false,
             call: None,
+            extra: None,
         };
         self.messages.entry(c).or_default().upsert(m.clone());
         Some(m)

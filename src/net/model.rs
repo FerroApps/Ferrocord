@@ -778,6 +778,18 @@ pub struct Message {
     /// Call service message (type 3).
     #[serde(default)]
     pub call: Option<CallMessage>,
+    /// Rich content only a few messages carry, boxed to keep `Message`
+    /// small.
+    #[serde(default)]
+    pub extra: Option<Box<MessageExtra>>,
+}
+
+/// See [`Message::extra`].
+#[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageExtra {
+    /// Mentioned users of a service message ("X added Y").
+    pub mentioned: Vec<User>,
 }
 
 impl fmt::Debug for Message {
@@ -806,6 +818,15 @@ impl Message {
                 .embeds
                 .iter()
                 .any(|e| e.kind.as_deref() == Some("gifv") && e.url.as_deref() == Some(c))
+    }
+
+    /// Users a service message is about (see [`MessageExtra::mentioned`]).
+    pub fn mentioned(&self) -> &[User] {
+        self.extra.as_ref().map_or(&[], |e| &e.mentioned)
+    }
+
+    pub fn set_mentioned(&mut self, users: Vec<User>) {
+        self.extra.get_or_insert_default().mentioned = users;
     }
 
     /// The message's embeds are hidden (its author or a moderator chose so).
@@ -1225,6 +1246,7 @@ mod tests {
             pending: false,
             failed: false,
             call: None,
+            extra: None,
         };
         let d = format!("{m:?}");
         assert!(!d.contains("private"));

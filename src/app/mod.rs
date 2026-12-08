@@ -44,6 +44,7 @@ pub mod servers;
 pub mod settings;
 pub mod state;
 pub mod stickers;
+pub mod system_message;
 pub mod text_select;
 mod updates;
 pub mod upload;

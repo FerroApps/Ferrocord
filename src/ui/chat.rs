@@ -23,6 +23,7 @@ use crate::app::lightbox::{Lightbox, proxy_resized};
 use crate::app::media_menu::ImageRef;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
+use crate::app::system_message;
 use crate::app::{App, Message, Ui, View, emoji_url, jump, now_ms, preview_key};
 use crate::media::clip::Clip;
 use crate::net::model::{self as model, Attachment, Channel, ChannelKind};
@@ -348,6 +349,8 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
             if m.kind == 3 {
                 // Call service message.
                 col = col.push(super::voice::call_message(app, m, now));
+            } else if let Some(line) = system_line(app, c, m) {
+                col = col.push(system_row(app, c, m, line, now));
             } else {
                 col = col.push(message(app, c, m, grouped, now));
             }
@@ -578,6 +581,79 @@ fn message<'a>(
         base_el
     };
     if jump_target {
+        container(el).id(jump::row_id(m.id)).into()
+    } else {
+        el
+    }
+}
+
+fn system_line(app: &App, c: &Channel, m: &model::Message) -> Option<system_message::Line> {
+    let guild = m.guild_id.or(c.guild_id);
+    let target = m.mentioned().first();
+    system_message::describe(
+        m,
+        &system_message::Names {
+            author: app.chat.author_name(guild, m),
+            target: target.map(|u| app.chat.display_name(guild, u)),
+        },
+    )
+}
+
+/// A service message: glyph, one line and the time, no avatar.
+fn system_row<'a>(
+    app: &'a App,
+    c: &'a Channel,
+    m: &'a model::Message,
+    line: system_message::Line,
+    now: u64,
+) -> El<'a> {
+    use system_message::Glyph as G;
+    let p = app.theme.palette;
+    let (glyph, color) = match line.glyph {
+        G::Join => (Icon::UserPlus, p.success),
+        G::Leave => (Icon::LogOut, p.danger),
+        G::Edit => (Icon::Pencil, p.text_muted),
+        G::Pin => (Icon::Pin, p.text_muted),
+        G::Boost => (Icon::Star, p.accent),
+        G::Thread => (Icon::MessageSquareText, p.text_muted),
+        G::Announce => (Icon::Megaphone, p.text_muted),
+        G::Warning => (Icon::TriangleAlert, p.danger),
+    };
+    let label = emoji_text(line.text, 15.0, p.text_secondary, INTER, true);
+    // "X pinned a message": a click goes to that message.
+    let label: El<'a> = match m.reply_to.filter(|_| m.kind == 6) {
+        Some(target) => button(label)
+            .padding(0)
+            .on_press(ui(Ui::JumpTo {
+                channel: m.channel_id,
+                message: target,
+            }))
+            .style(theme::link_button(p))
+            .into(),
+        None => label,
+    };
+    let head = row![
+        container(icon(glyph, 16.0, color))
+            .width(56)
+            .align_x(Alignment::Center),
+        label,
+        text(format_timestamp(m.timestamp_ms(), now))
+            .size(12)
+            .color(p.text_muted),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let mut body = column![head].spacing(4);
+    if app.show_reactions() && !m.reactions.is_empty() {
+        body = body.push(container(reactions_row(app, c, m)).padding(Padding::ZERO.left(64)));
+    }
+    let el = container(body)
+        .padding(Padding::from([8, 0]).left(16))
+        .width(Length::Fill);
+    let el: El<'a> = mouse_area(el)
+        .on_right_press(ui(Ui::ContextMenu(m.id)))
+        .into();
+    if app.highlight == Some(m.id) {
         container(el).id(jump::row_id(m.id)).into()
     } else {
         el

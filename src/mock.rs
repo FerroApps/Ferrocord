@@ -586,6 +586,7 @@ pub fn text_message(channel: ChannelId, id: MessageId, author: User, content: &s
         pending: false,
         failed: false,
         call: None,
+        extra: None,
     }
 }
 

@@ -952,6 +952,16 @@ impl WireMessage {
                 burst_count: r.count_details.map_or(0, |d| d.burst),
             })
             .collect();
+        let mut extra = MessageExtra::default();
+        if crate::app::system_message::is_system(self.kind) {
+            extra.mentioned = self
+                .mentions
+                .iter()
+                .take(4)
+                .cloned()
+                .map(User::from)
+                .collect();
+        }
         Message {
             id: self.id,
             channel_id: self.channel_id,
@@ -1006,6 +1016,7 @@ impl WireMessage {
                 participants: c.participants.into_iter().take(100).collect(),
                 ended_ms: c.ended_timestamp.as_deref().and_then(parse_iso_ms),
             }),
+            extra: (extra != MessageExtra::default()).then(|| Box::new(extra)),
         }
     }
 
