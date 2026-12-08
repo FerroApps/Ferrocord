@@ -417,6 +417,38 @@ impl RestClient {
         Ok(wire.into_domain())
     }
 
+    /// "/tts": a message Discord's clients read aloud.
+    pub async fn send_tts_message(
+        &self,
+        channel: ChannelId,
+        content: &str,
+        nonce: &str,
+        reply: Option<ReplyTarget>,
+    ) -> Result<Message> {
+        let mut body = create_message_body(channel, content, nonce, reply);
+        body.tts = true;
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/messages"),
+                Some(serde_json::to_value(body)?),
+            )
+            .await?;
+        let wire: WireMessage = serde_json::from_value(v)?;
+        Ok(wire.into_domain())
+    }
+
+    /// `PATCH /guilds/{g}/members/@me` — the user's nickname there.
+    pub async fn set_own_nick(&self, guild: GuildId, nick: &str) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/members/@me"),
+            Some(serde_json::json!({ "nick": nick })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `POST /channels/{id}/messages` with only a sticker (`sticker_ids`).
     pub async fn send_sticker(
         &self,

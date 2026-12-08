@@ -1743,6 +1743,18 @@ impl App {
         }
         // Names picked from the autocomplete become mentions and links.
         content = compose::apply_picks(&content, &self.compose.picks);
+        let mut tts = false;
+        if self.draft.is_empty() {
+            match compose::command(&content) {
+                Some(compose::Command::Text(t)) => content = t,
+                Some(compose::Command::Tts(t)) => {
+                    content = t;
+                    tts = true;
+                }
+                Some(compose::Command::Nick(n)) => return self.change_nick(c, n),
+                None => {}
+            }
+        }
         // Emoji written in the message count as used (also in a caption).
         self.note_emoji(emoji::used_in(&content));
         if !self.draft.is_empty() {
@@ -1756,12 +1768,16 @@ impl App {
             return t;
         }
         self.composer.clear();
-        self.send_text(c, content)
+        self.send_text_tts(c, content, tts)
     }
 
     /// Sends `content` to `c` as a text message (optimistic echo, then
     /// REST), as a reply if one is being composed.
     pub(crate) fn send_text(&mut self, c: ChannelId, content: String) -> Task<Message> {
+        self.send_text_tts(c, content, false)
+    }
+
+    fn send_text_tts(&mut self, c: ChannelId, content: String, tts: bool) -> Task<Message> {
         let now = now_ms();
         let nonce = Snowflake::from_timestamp_ms(now, fastrand::u64(0..4096)).to_string();
         let reply = self.reply_target(c);
@@ -1792,7 +1808,13 @@ impl App {
         let rest = self.rest.clone();
         let n2 = nonce.clone();
         Task::perform(
-            async move { rest.send_message(c, &content, &nonce, reply).await },
+            async move {
+                if tts {
+                    rest.send_tts_message(c, &content, &nonce, reply).await
+                } else {
+                    rest.send_message(c, &content, &nonce, reply).await
+                }
+            },
             move |r| {
                 Message::Done(Done::Sent {
                     channel: c,

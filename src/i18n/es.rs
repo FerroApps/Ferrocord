@@ -2111,4 +2111,40 @@ pub static ES: &[(&str, &str)] = &[
         "Could not read the message aloud.",
         "No se pudo leer el mensaje en voz alta.",
     ),
+    (
+        "Displays text with emphasis.",
+        "Muestra el texto con énfasis.",
+    ),
+    (
+        "Changes your nickname in this server.",
+        "Cambia tu apodo en este servidor.",
+    ),
+    (
+        "Appends a shrug to your message.",
+        "Añade un encogimiento de hombros a tu mensaje.",
+    ),
+    (
+        "Marks your message as a spoiler.",
+        "Marca tu mensaje como spoiler.",
+    ),
+    (
+        "Appends a table flip to your message.",
+        "Añade un lanzamiento de mesa a tu mensaje.",
+    ),
+    (
+        "Reads the message aloud to everyone in the channel.",
+        "Lee el mensaje en voz alta a todos en el canal.",
+    ),
+    (
+        "Appends a table unflip to your message.",
+        "Añade una mesa recolocada a tu mensaje.",
+    ),
+    (
+        "Nicknames only exist in servers.",
+        "Los apodos solo existen en servidores.",
+    ),
+    (
+        "Could not change the nickname: {error}",
+        "No se pudo cambiar el apodo: {error}",
+    ),
 ];

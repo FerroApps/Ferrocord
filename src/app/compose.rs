@@ -1,5 +1,5 @@
-//! What the message box does beyond typing: the `@` / `#` / `:`
-//! autocomplete. The text helpers are pure and unit-tested.
+//! What the message box does beyond typing: the `@` / `#` / `:` / `/`
+//! autocomplete and the built-in commands. The text helpers are pure and unit-tested.
 
 use iced::Task;
 use iced::widget::text_editor::{Action, Edit};
@@ -8,7 +8,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::emoji;
 use super::nitro::Usable;
 use super::permissions::{MENTION_EVERYONE, VIEW_CHANNEL};
-use super::{App, Message, Ui};
+use super::{App, Done, Message, Ui};
+use crate::i18n::{tr, trf};
 use crate::net::model::*;
 
 #[derive(Debug, Clone)]
@@ -30,6 +31,7 @@ pub enum Trigger {
     Mention,
     Channel,
     Emoji,
+    Command,
 }
 
 /// The word being typed before the cursor that opens the autocomplete.
@@ -42,6 +44,15 @@ pub struct Token {
 /// The token that ends `before` (the cursor's line up to the cursor).
 pub fn token(before: &str) -> Option<Token> {
     let word = before.rsplit(char::is_whitespace).next()?;
+    // Commands only open a message.
+    if let Some(query) = before.strip_prefix('/')
+        && word == before
+    {
+        return Some(Token {
+            trigger: Trigger::Command,
+            query: query.to_owned(),
+        });
+    }
     let mut chars = word.chars();
     let trigger = match chars.next()? {
         '@' => Trigger::Mention,
@@ -139,6 +150,59 @@ pub fn apply_picks(content: &str, picks: &[(String, String)]) -> String {
     out
 }
 
+/// The commands the client runs itself.
+pub const COMMANDS: &[&str] = &[
+    "me",
+    "nick",
+    "shrug",
+    "spoiler",
+    "tableflip",
+    "tts",
+    "unflip",
+];
+
+fn command_help(name: &str) -> &'static str {
+    match name {
+        "me" => tr("Displays text with emphasis."),
+        "nick" => tr("Changes your nickname in this server."),
+        "shrug" => tr("Appends a shrug to your message."),
+        "spoiler" => tr("Marks your message as a spoiler."),
+        "tableflip" => tr("Appends a table flip to your message."),
+        "tts" => tr("Reads the message aloud to everyone in the channel."),
+        "unflip" => tr("Appends a table unflip to your message."),
+        _ => "",
+    }
+}
+
+/// What a message that starts with a built-in command does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Send this text instead.
+    Text(String),
+    /// Send as text-to-speech.
+    Tts(String),
+    /// Change the server nickname (empty: reset it).
+    Nick(String),
+}
+
+/// Parses a built-in command; `None` sends `content` as written.
+pub fn command(content: &str) -> Option<Command> {
+    let rest = content.strip_prefix('/')?;
+    let (name, arg) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let arg = arg.trim();
+    let after = |tail: &str| Command::Text(format!("{arg} {tail}").trim_start().to_owned());
+    Some(match name {
+        "shrug" => after("¯\\_(ツ)_/¯"),
+        "tableflip" => after("(╯°□°)╯︵ ┻━┻"),
+        "unflip" => after("┬─┬ ノ( ゜-゜ノ)"),
+        "me" if !arg.is_empty() => Command::Text(format!("_{arg}_")),
+        "spoiler" if !arg.is_empty() => Command::Text(format!("||{arg}||")),
+        "tts" if !arg.is_empty() => Command::Tts(arg.to_owned()),
+        "nick" => Command::Nick(arg.to_owned()),
+        _ => return None,
+    })
+}
+
 /// State of the message box's helpers.
 #[derive(Debug, Clone, Default)]
 pub struct ComposeState {
@@ -211,6 +275,11 @@ impl App {
                 Trigger::Mention => self.mention_suggestions(c, &t.query),
                 Trigger::Channel => self.channel_suggestions(c, &t.query),
                 Trigger::Emoji => self.emoji_suggestions(&t.query),
+                // Only on the first line.
+                Trigger::Command if self.composer.content().cursor().position.line == 0 => {
+                    command_suggestions(&t.query)
+                }
+                Trigger::Command => Vec::new(),
             },
             _ => Vec::new(),
         };
@@ -238,6 +307,28 @@ impl App {
         }
         self.compose.close();
         iced::widget::operation::focus(super::actions::composer_id())
+    }
+
+    /// "/nick": changes (or resets) the user's nickname here.
+    pub(super) fn change_nick(&mut self, c: ChannelId, nick: String) -> Task<Message> {
+        let Some(g) = self.chat.channels.get(&c).and_then(|c| c.guild_id) else {
+            self.toast = Some(tr("Nicknames only exist in servers.").into());
+            return Task::none();
+        };
+        self.composer.clear();
+        if self.cfg.mock {
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        Task::perform(async move { rest.set_own_nick(g, &nick).await }, |r| {
+            Message::Done(match r {
+                Ok(()) => Done::Ignored,
+                Err(e) => Done::ActionFailed(trf(
+                    tr("Could not change the nickname: {error}"),
+                    &[("error", &e.user_message())],
+                )),
+            })
+        })
     }
 
     fn mention_suggestions(&self, c: ChannelId, query: &str) -> Vec<Suggestion> {
@@ -385,9 +476,38 @@ impl App {
     }
 }
 
+fn command_suggestions(query: &str) -> Vec<Suggestion> {
+    COMMANDS
+        .iter()
+        .filter(|c| c.starts_with(query))
+        .take(MAX_SUGGESTIONS)
+        .map(|c| Suggestion {
+            label: format!("/{c}"),
+            detail: command_help(c).to_owned(),
+            insert: format!("/{c}"),
+            wire: None,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn built_in_commands() {
+        assert_eq!(
+            command("/shrug oh"),
+            Some(Command::Text("oh ¯\\_(ツ)_/¯".into()))
+        );
+        assert_eq!(command("/me waves"), Some(Command::Text("_waves_".into())));
+        assert_eq!(command("/tts hi"), Some(Command::Tts("hi".into())));
+        assert_eq!(command("/nick"), Some(Command::Nick(String::new())));
+        assert_eq!(command("/me"), None);
+        assert_eq!(command("/usr/bin"), None);
+        assert_eq!(token("/sh").unwrap().trigger, Trigger::Command);
+        assert!(token("a /sh").is_none());
+    }
 
     #[test]
     fn tokens_start_a_word() {
