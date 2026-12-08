@@ -2104,4 +2104,11 @@ pub static ES: &[(&str, &str)] = &[
     ("Open Link ({host})", "Abrir enlace ({host})"),
     ("Add GIF to Favorites", "Añadir GIF a favoritos"),
     ("Remove GIF from Favorites", "Quitar GIF de favoritos"),
+    ("Speak Message", "Leer mensaje en voz alta"),
+    ("Stop Speaking", "Dejar de leer"),
+    ("{name} said: {text}", "{name} ha dicho: {text}"),
+    (
+        "Could not read the message aloud.",
+        "No se pudo leer el mensaje en voz alta.",
+    ),
 ];

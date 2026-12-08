@@ -7,6 +7,7 @@ use super::embeds::web_url;
 use super::friends::{SwitchTarget, switcher_hits};
 use super::markdown::{Block, Inline};
 use super::permissions::{CREATE_PUBLIC_THREADS, SEND_MESSAGES, VIEW_CHANNEL};
+use super::speech;
 use super::state::ChatState;
 use super::{App, Done, Message, Ui, now_ms};
 use crate::i18n::{tr, trf};
@@ -27,6 +28,9 @@ pub enum MsgUi {
     },
     /// Saves or unsaves a GIF of a message as a favourite.
     FavoriteGif(Box<Gif>),
+    /// "Speak Message": reads it aloud.
+    Speak(MessageId),
+    StopSpeaking,
     /// Moderation: removes every reaction of a message.
     ClearReactions(MessageId),
     /// Moderation: removes everyone's reaction with one emoji.
@@ -48,6 +52,7 @@ pub enum MsgUi {
 #[derive(Debug, Clone)]
 pub enum MsgDone {
     Pinned(Result<(), String>),
+    Spoken(bool),
     Forwarded(ChannelId, Result<(), String>),
     ThreadCreated(GuildId, Result<ChannelId, String>),
 }
@@ -193,6 +198,8 @@ pub fn thread_name_id() -> iced::widget::Id {
 pub struct MsgState {
     pub forward: Option<Forward>,
     pub thread: Option<ThreadDraft>,
+    /// The message being read aloud and the task doing it.
+    pub speaking: Option<(MessageId, iced::task::Handle)>,
 }
 
 impl MsgState {
@@ -283,6 +290,11 @@ impl App {
                 self.menu = None;
                 self.update_ui(Ui::ToggleGifFavorite(gif))
             }
+            MsgUi::Speak(m) => self.speak(m),
+            MsgUi::StopSpeaking => {
+                self.menu = None;
+                self.stop_speaking()
+            }
             MsgUi::ClearReactions(m) => self.moderate_reactions(m, Clear::All),
             MsgUi::ClearEmoji(m, e) => self.moderate_reactions(m, Clear::Emoji(e)),
             MsgUi::RemoveReactor(m, e, u) => self.moderate_reactions(m, Clear::User(e, u)),
@@ -320,6 +332,12 @@ impl App {
             MsgDone::Pinned(Ok(())) => self.toast = Some(tr("Message pinned.").into()),
             MsgDone::Pinned(Err(e)) => {
                 self.toast = Some(trf(tr("Could not pin the message: {e}"), &[("e", &e)]));
+            }
+            MsgDone::Spoken(ok) => {
+                self.msg.speaking = None;
+                if !ok {
+                    self.toast = Some(tr("Could not read the message aloud.").into());
+                }
             }
             MsgDone::Forwarded(_, Ok(())) => {}
             MsgDone::Forwarded(target, Err(e)) => {
@@ -555,6 +573,45 @@ impl App {
                 ))),
             },
         )
+    }
+
+    fn stop_speaking(&mut self) -> Task<Message> {
+        let Some((_, handle)) = self.msg.speaking.take() else {
+            return Task::none();
+        };
+        handle.abort();
+        Task::perform(speech::cancel(), |()| Message::Done(Done::Ignored))
+    }
+
+    fn speak(&mut self, m: MessageId) -> Task<Message> {
+        self.menu = None;
+        let Some((c, msg)) = self.acting_on(m) else {
+            return Task::none();
+        };
+        let guild = msg
+            .guild_id
+            .or_else(|| self.chat.channels.get(&c).and_then(|c| c.guild_id));
+        let blocks = self.parsed_markdown(m, &msg.content);
+        let said = speech::plain(&blocks, &|i| self.chat.resolve_mention(guild, i));
+        if said.is_empty() {
+            return Task::none();
+        }
+        let name = self.chat.author_name(guild, msg);
+        let said = trf(
+            tr("{name} said: {text}"),
+            &[("name", &name), ("text", &said)],
+        );
+        let stop = self.stop_speaking();
+        if self.cfg.mock {
+            return stop;
+        }
+        let (task, handle) = Task::perform(speech::speak(said), |r| {
+            Message::Done(Done::Msg(MsgDone::Spoken(r.is_ok())))
+        })
+        .abortable();
+        self.msg.speaking = Some((m, handle));
+        // In order: the cancellation must not silence the new text.
+        stop.chain(task)
     }
 }
 

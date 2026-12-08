@@ -47,6 +47,7 @@ pub mod search;
 pub mod servers;
 pub mod settings;
 pub mod sparkle;
+pub mod speech;
 pub mod state;
 pub mod stickers;
 pub mod system_message;

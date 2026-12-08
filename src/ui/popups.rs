@@ -643,6 +643,27 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
         action: Ui::CopyLink(m),
         danger: false,
     });
+    if regular && !msg.content.is_empty() {
+        let speaking = app.msg.speaking.as_ref().is_some_and(|(s, _)| *s == m);
+        v.push(Item {
+            icon: if speaking {
+                Icon::VolumeX
+            } else {
+                Icon::Volume2
+            },
+            label: if speaking {
+                tr("Stop Speaking")
+            } else {
+                tr("Speak Message")
+            },
+            action: if speaking {
+                MsgUi::StopSpeaking.into()
+            } else {
+                MsgUi::Speak(m).into()
+            },
+            danger: false,
+        });
+    }
     if let Some(gif) = message_gif(msg) {
         let saved = app.gif_favorites.contains(&gif.url);
         v.push(Item {
