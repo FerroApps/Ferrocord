@@ -474,6 +474,7 @@ pub enum Done {
     Created(Result<(GuildId, String), String>),
     Admin(super::guild_admin::AdminDone),
     Msg(super::message_actions::MsgDone),
+    Compose(super::compose::ComposeDone),
     Media(super::media_menu::MediaDone),
     Channel(super::channel_admin::ChannelDone),
     Roles(super::role_admin::RoleDone),

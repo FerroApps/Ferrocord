@@ -422,7 +422,7 @@ fn message<'a>(
         body = body.push(f);
     }
     if let Some(poll) = m.poll() {
-        body = body.push(super::poll::view(app, poll, now));
+        body = body.push(super::poll::view(app, m.id, poll, now));
     }
     for a in &m.attachments {
         body = body.push(attachment(app, a));

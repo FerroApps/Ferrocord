@@ -8,7 +8,7 @@ use super::icons::{Icon, icon};
 use super::theme::{self, INTER};
 use super::{El, ui};
 use crate::app::App;
-use crate::app::compose::{ComposeUi, Dialog, FileDialog};
+use crate::app::compose::{ComposeUi, Dialog, FileDialog, POLL_HOURS, POLL_MAX_ANSWERS, PollDraft};
 use crate::i18n::tr;
 use crate::net::model::ChannelId;
 
@@ -64,6 +64,7 @@ pub fn dialog<'a>(app: &'a App) -> Option<El<'a>> {
     let (title, body) = match app.compose.dialog.as_ref()? {
         Dialog::File(f) => (tr("Attachment options"), file(app, f)),
         Dialog::Thread { name, .. } => (tr("Create Thread"), thread(app, name)),
+        Dialog::Poll(d) => (tr("Create Poll"), poll(app, d)),
     };
     Some(super::message_actions::modal(
         app,
@@ -183,6 +184,9 @@ pub fn plus_menu<'a>(app: &'a App, c: ChannelId) -> Option<El<'a>> {
             ComposeUi::OpenThread,
         ));
     }
+    if app.can_create_poll(c) {
+        col = col.push(item(Icon::Check, tr("Create Poll"), ComposeUi::OpenPoll));
+    }
     Some(
         container(col)
             .width(220)
@@ -190,4 +194,61 @@ pub fn plus_menu<'a>(app: &'a App, c: ChannelId) -> Option<El<'a>> {
             .style(theme::popup(p))
             .into(),
     )
+}
+
+fn poll<'a>(app: &'a App, d: &'a PollDraft) -> El<'a> {
+    let p = app.theme.palette;
+    let mut col = column![field(
+        app,
+        tr("Question"),
+        &d.question,
+        ComposeUi::PollQuestion
+    )]
+    .spacing(10);
+    for (i, a) in d.answers.iter().enumerate() {
+        let input = field(app, tr("Answer"), a, move |s| ComposeUi::PollAnswer(i, s));
+        let mut line = row![input].spacing(6).align_y(Alignment::Center);
+        if d.answers.len() > 2 {
+            line = line.push(
+                button(icon(Icon::Trash, 16.0, p.text_secondary))
+                    .padding(4)
+                    .on_press(ui(ComposeUi::PollRemoveAnswer(i).into()))
+                    .style(theme::icon_button(p)),
+            );
+        }
+        col = col.push(line);
+    }
+    if d.answers.len() < POLL_MAX_ANSWERS {
+        col = col.push(
+            button(text(tr("Add another answer")).size(14))
+                .padding(Padding::from([6, 10]))
+                .on_press(ui(ComposeUi::PollAddAnswer.into()))
+                .style(theme::secondary_button(p)),
+        );
+    }
+    let mut hours = row![
+        text(tr("Duration (hours)"))
+            .size(14)
+            .color(p.text_secondary)
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    for h in POLL_HOURS {
+        hours = hours.push(
+            button(text(h.to_string()).size(13))
+                .padding(Padding::from([4, 8]))
+                .on_press(ui(ComposeUi::PollHours(h).into()))
+                .style(theme::tab_button(p, d.hours == h)),
+        );
+    }
+    let send = d.request().map(|_| ComposeUi::CreatePoll);
+    col.push(hours)
+        .push(toggle(
+            app,
+            tr("Allow multiple answers"),
+            d.multiple,
+            ComposeUi::PollMultiple,
+        ))
+        .push(confirm(app, tr("Post"), send))
+        .into()
 }

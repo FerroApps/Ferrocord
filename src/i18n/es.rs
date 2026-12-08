@@ -2152,4 +2152,16 @@ pub static ES: &[(&str, &str)] = &[
     ("Description (alt text)", "Descripción (texto alternativo)"),
     ("Mark as spoiler", "Marcar como spoiler"),
     ("Upload a File", "Subir un archivo"),
+    ("Create Poll", "Crear encuesta"),
+    ("Question", "Pregunta"),
+    ("Answer", "Respuesta"),
+    ("Add another answer", "Añadir otra respuesta"),
+    ("Duration (hours)", "Duración (horas)"),
+    ("Allow multiple answers", "Permitir varias respuestas"),
+    ("Post", "Publicar"),
+    ("Could not vote: {error}", "No se pudo votar: {error}"),
+    (
+        "Could not create the poll: {error}",
+        "No se pudo crear la encuesta: {error}",
+    ),
 ];

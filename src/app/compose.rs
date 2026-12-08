@@ -8,11 +8,11 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::emoji;
 use super::message_actions::MsgDone;
 use super::nitro::Usable;
-use super::permissions::{CREATE_PUBLIC_THREADS, MENTION_EVERYONE, VIEW_CHANNEL};
-use super::{App, Done, Message, Ui};
+use super::permissions::{CREATE_PUBLIC_THREADS, MENTION_EVERYONE, SEND_POLLS, VIEW_CHANNEL};
+use super::{App, Done, Message, Ui, now_ms};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
-use crate::net::rest::{UploadFile, sanitize_filename};
+use crate::net::rest::{NewPoll, UploadFile, sanitize_filename};
 
 #[derive(Debug, Clone)]
 pub enum ComposeUi {
@@ -34,6 +34,17 @@ pub enum ComposeUi {
     OpenThread,
     ThreadName(String),
     CreateThread,
+    OpenPoll,
+    PollQuestion(String),
+    PollAnswer(usize, String),
+    PollAddAnswer,
+    PollRemoveAnswer(usize),
+    /// Hours the poll stays open.
+    PollHours(u32),
+    PollMultiple,
+    CreatePoll,
+    /// Votes for (or takes back) an answer of a poll in the open channel.
+    Vote(MessageId, u32),
     CloseDialog,
 }
 
@@ -50,6 +61,77 @@ pub enum Dialog {
         channel: ChannelId,
         name: String,
     },
+    Poll(PollDraft),
+}
+
+pub const POLL_MAX_ANSWERS: usize = 10;
+const POLL_QUESTION_MAX: usize = 300;
+const POLL_ANSWER_MAX: usize = 55;
+/// The durations the official client offers, in hours.
+pub const POLL_HOURS: [u32; 6] = [1, 4, 8, 24, 72, 168];
+
+/// The poll being written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollDraft {
+    pub channel: ChannelId,
+    pub question: String,
+    pub answers: Vec<String>,
+    pub hours: u32,
+    pub multiple: bool,
+}
+
+impl PollDraft {
+    pub fn new(channel: ChannelId) -> Self {
+        Self {
+            channel,
+            question: String::new(),
+            answers: vec![String::new(), String::new()],
+            hours: 24,
+            multiple: false,
+        }
+    }
+
+    /// The request, once there is a question and two answers.
+    pub fn request(&self) -> Option<NewPoll> {
+        let question = self.question.trim();
+        let answers: Vec<String> = self
+            .answers
+            .iter()
+            .map(|a| a.trim().to_owned())
+            .filter(|a| !a.is_empty())
+            .collect();
+        (!question.is_empty() && answers.len() >= 2).then(|| NewPoll {
+            question: question.to_owned(),
+            answers,
+            hours: self.hours,
+            multiple: self.multiple,
+        })
+    }
+}
+
+/// What a vote click changes: `(answer, added)` pairs.
+pub fn vote_changes(mine: &[u32], answer: u32, multiple: bool) -> Vec<(u32, bool)> {
+    if mine.contains(&answer) {
+        return vec![(answer, false)];
+    }
+    let mut out: Vec<(u32, bool)> = if multiple {
+        Vec::new()
+    } else {
+        mine.iter().map(|a| (*a, false)).collect()
+    };
+    out.push((answer, true));
+    out
+}
+
+#[derive(Debug, Clone)]
+pub enum ComposeDone {
+    Voted {
+        channel: ChannelId,
+        message: MessageId,
+        changes: Vec<(u32, bool)>,
+        result: Result<(), String>,
+    },
+    PollSent(Result<(), String>),
 }
 
 /// Longest thread name Discord accepts, in characters.
@@ -387,6 +469,58 @@ impl App {
                 Task::none()
             }
             ComposeUi::CreateThread => self.create_channel_thread(),
+            ComposeUi::OpenPoll => {
+                self.compose.plus = false;
+                if let Some(channel) = self.open_chan() {
+                    self.compose.dialog = Some(Dialog::Poll(PollDraft::new(channel)));
+                }
+                Task::none()
+            }
+            ComposeUi::PollQuestion(q) => {
+                if let Some(Dialog::Poll(p)) = self.compose.dialog.as_mut() {
+                    p.question = q.chars().take(POLL_QUESTION_MAX).collect();
+                }
+                Task::none()
+            }
+            ComposeUi::PollAnswer(i, text) => {
+                if let Some(Dialog::Poll(p)) = self.compose.dialog.as_mut()
+                    && let Some(a) = p.answers.get_mut(i)
+                {
+                    *a = text.chars().take(POLL_ANSWER_MAX).collect();
+                }
+                Task::none()
+            }
+            ComposeUi::PollAddAnswer => {
+                if let Some(Dialog::Poll(p)) = self.compose.dialog.as_mut()
+                    && p.answers.len() < POLL_MAX_ANSWERS
+                {
+                    p.answers.push(String::new());
+                }
+                Task::none()
+            }
+            ComposeUi::PollRemoveAnswer(i) => {
+                if let Some(Dialog::Poll(p)) = self.compose.dialog.as_mut()
+                    && p.answers.len() > 2
+                    && i < p.answers.len()
+                {
+                    p.answers.remove(i);
+                }
+                Task::none()
+            }
+            ComposeUi::PollHours(h) => {
+                if let Some(Dialog::Poll(p)) = self.compose.dialog.as_mut() {
+                    p.hours = h;
+                }
+                Task::none()
+            }
+            ComposeUi::PollMultiple => {
+                if let Some(Dialog::Poll(p)) = self.compose.dialog.as_mut() {
+                    p.multiple = !p.multiple;
+                }
+                Task::none()
+            }
+            ComposeUi::CreatePoll => self.create_poll(),
+            ComposeUi::Vote(m, answer) => self.vote(m, answer),
             ComposeUi::CloseDialog => {
                 self.compose.dialog = None;
                 Task::none()
@@ -478,6 +612,104 @@ impl App {
                 )))
             },
         )
+    }
+
+    pub fn can_create_poll(&self, c: ChannelId) -> bool {
+        let Some(ch) = self.chat.channels.get(&c) else {
+            return false;
+        };
+        ch.guild_id.is_none() || self.chat.channel_permissions(c) & SEND_POLLS != 0
+    }
+
+    fn create_poll(&mut self) -> Task<Message> {
+        let Some(Dialog::Poll(draft)) = &self.compose.dialog else {
+            return Task::none();
+        };
+        let (channel, Some(poll)) = (draft.channel, draft.request()) else {
+            return Task::none();
+        };
+        self.compose.dialog = None;
+        if self.cfg.mock {
+            return Task::none();
+        }
+        let nonce = Snowflake::from_timestamp_ms(now_ms(), fastrand::u64(0..4096)).to_string();
+        let rest = self.rest.clone();
+        Task::perform(
+            async move { rest.send_poll(channel, &poll, &nonce).await },
+            |r| {
+                Message::Done(Done::Compose(ComposeDone::PollSent(
+                    r.map_err(|e| e.user_message()),
+                )))
+            },
+        )
+    }
+
+    fn apply_votes(&mut self, c: ChannelId, m: MessageId, changes: &[(u32, bool)]) {
+        if let Some(msg) = self.chat.messages.get_mut(&c).and_then(|w| w.get_mut(m)) {
+            for (answer, added) in changes {
+                msg.vote_poll(*answer, *added, true);
+            }
+        }
+    }
+
+    fn vote(&mut self, m: MessageId, answer: u32) -> Task<Message> {
+        let Some(c) = self.open_chan() else {
+            return Task::none();
+        };
+        let Some(poll) = self.chat.message(c, m).and_then(|m| m.poll()) else {
+            return Task::none();
+        };
+        if poll.closed(now_ms()) {
+            return Task::none();
+        }
+        let mine: Vec<u32> = poll.answers.iter().filter(|a| a.me).map(|a| a.id).collect();
+        let changes = vote_changes(&mine, answer, poll.multiselect);
+        // The answers voted for after the click.
+        let mut after: Vec<u32> = mine
+            .iter()
+            .copied()
+            .filter(|a| !changes.contains(&(*a, false)))
+            .collect();
+        after.extend(changes.iter().filter(|c| c.1).map(|c| c.0));
+        self.apply_votes(c, m, &changes);
+        if self.cfg.mock {
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        Task::perform(
+            async move { rest.vote_poll(c, m, &after).await },
+            move |r| {
+                Message::Done(Done::Compose(ComposeDone::Voted {
+                    channel: c,
+                    message: m,
+                    changes: changes.clone(),
+                    result: r.map_err(|e| e.user_message()),
+                }))
+            },
+        )
+    }
+
+    pub(super) fn on_compose_done(&mut self, d: ComposeDone) -> Task<Message> {
+        match d {
+            ComposeDone::Voted {
+                channel,
+                message,
+                changes,
+                result: Err(e),
+            } => {
+                let back: Vec<(u32, bool)> = changes.iter().map(|(a, v)| (*a, !v)).collect();
+                self.apply_votes(channel, message, &back);
+                self.toast = Some(trf(tr("Could not vote: {error}"), &[("error", &e)]));
+            }
+            ComposeDone::PollSent(Err(e)) => {
+                self.toast = Some(trf(
+                    tr("Could not create the poll: {error}"),
+                    &[("error", &e)],
+                ));
+            }
+            ComposeDone::Voted { .. } | ComposeDone::PollSent(Ok(())) => {}
+        }
+        Task::none()
     }
 
     /// "/nick": changes (or resets) the user's nickname here.
@@ -683,6 +915,25 @@ mod tests {
         let again = FileDialog::new(0, &file);
         assert!(again.spoiler);
         assert_eq!(again.name, "cat.png");
+    }
+
+    #[test]
+    fn polls_need_a_question_and_two_answers() {
+        let mut p = PollDraft::new(Snowflake(1));
+        p.question = "Q".into();
+        p.answers[0] = "a".into();
+        assert!(p.request().is_none());
+        p.answers.push(" b ".into());
+        let r = p.request().unwrap();
+        assert_eq!(r.answers, ["a", "b"]);
+        assert_eq!(r.hours, 24);
+    }
+
+    #[test]
+    fn single_choice_votes_move() {
+        assert_eq!(vote_changes(&[1], 2, false), [(1, false), (2, true)]);
+        assert_eq!(vote_changes(&[1], 2, true), [(2, true)]);
+        assert_eq!(vote_changes(&[1], 1, false), [(1, false)]);
     }
 
     #[test]

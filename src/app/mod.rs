@@ -2408,6 +2408,7 @@ impl App {
                 result,
             } => self.on_unpinned(channel, message, result),
             Done::Msg(d) => self.on_msg_done(d),
+            Done::Compose(d) => self.on_compose_done(d),
             Done::Invite { generation, result } => self.on_invite(generation, result),
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),

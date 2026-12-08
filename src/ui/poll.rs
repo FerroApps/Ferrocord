@@ -1,18 +1,20 @@
 //! A poll in a message: question, answers with their share of the votes.
-//! Read only: voting is not implemented.
+//! A click on an answer of an open poll votes for it.
 
-use iced::widget::{column, container, progress_bar, row, text};
+use iced::widget::{button, column, container, progress_bar, row, text};
 use iced::{Alignment, Background, Border, Length, Padding};
 
-use super::El;
 use super::emoji_font::emoji_text;
 use super::icons::{Icon, icon};
-use super::theme::{INTER, INTER_SEMIBOLD};
+use super::theme::{self, INTER, INTER_SEMIBOLD};
+use super::{El, ui};
+use crate::app::compose::ComposeUi;
 use crate::app::{App, emoji_url};
 use crate::i18n::{tr, trf};
 use crate::net::content::{Poll, PollAnswer};
+use crate::net::model::MessageId;
 
-pub fn view<'a>(app: &'a App, poll: &'a Poll, now_ms: u64) -> El<'a> {
+pub fn view<'a>(app: &'a App, message: MessageId, poll: &'a Poll, now_ms: u64) -> El<'a> {
     let p = app.theme.palette;
     let mut col = column![emoji_text(
         poll.question.clone(),
@@ -22,8 +24,19 @@ pub fn view<'a>(app: &'a App, poll: &'a Poll, now_ms: u64) -> El<'a> {
         true,
     )]
     .spacing(8);
+    let open = !poll.closed(now_ms);
     for a in &poll.answers {
-        col = col.push(answer(app, poll, a));
+        let line = answer(app, poll, a);
+        col = col.push(if open {
+            button(line)
+                .width(Length::Fill)
+                .padding(Padding::from([0, 4]))
+                .on_press(ui(ComposeUi::Vote(message, a.id).into()))
+                .style(theme::icon_button(p))
+                .into()
+        } else {
+            line
+        });
     }
     let votes = trf(tr("Votes: {count}"), &[("count", &poll.total())]);
     let state = if poll.closed(now_ms) {

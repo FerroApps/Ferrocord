@@ -449,6 +449,35 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `POST /channels/{id}/messages` with a `poll`.
+    pub async fn send_poll(&self, channel: ChannelId, poll: &NewPoll, nonce: &str) -> Result<()> {
+        self.request(
+            Method::POST,
+            &format!("/channels/{channel}/messages"),
+            Some(poll_body(poll, nonce)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `PUT /channels/{c}/polls/{m}/answers/@me` — replaces the user's
+    /// votes (none takes them back).
+    pub async fn vote_poll(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        answers: &[u32],
+    ) -> Result<()> {
+        let ids: Vec<String> = answers.iter().map(u32::to_string).collect();
+        self.request(
+            Method::PUT,
+            &format!("/channels/{channel}/polls/{message}/answers/@me"),
+            Some(serde_json::json!({ "answer_ids": ids })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `POST /channels/{id}/messages` with only a sticker (`sticker_ids`).
     pub async fn send_sticker(
         &self,
@@ -1151,6 +1180,35 @@ pub fn parse_search(v: Value, guild: Option<GuildId>) -> Result<SearchPage> {
         }
     }
     Ok(SearchPage { total, messages })
+}
+
+/// A poll to post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPoll {
+    pub question: String,
+    pub answers: Vec<String>,
+    /// Hours it stays open.
+    pub hours: u32,
+    pub multiple: bool,
+}
+
+fn poll_body(p: &NewPoll, nonce: &str) -> Value {
+    let answers: Vec<Value> = p
+        .answers
+        .iter()
+        .map(|a| serde_json::json!({ "poll_media": { "text": a } }))
+        .collect();
+    serde_json::json!({
+        "content": "",
+        "nonce": nonce,
+        "poll": {
+            "question": { "text": p.question },
+            "answers": answers,
+            "duration": p.hours,
+            "allow_multiselect": p.multiple,
+            "layout_type": 1,
+        },
+    })
 }
 
 /// The `attachments` array of an upload's `payload_json`.

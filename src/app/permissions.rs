@@ -18,6 +18,7 @@ pub const MENTION_EVERYONE: u64 = 1 << 17;
 pub const MANAGE_ROLES: u64 = 1 << 28;
 pub const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
 pub const MODERATE_MEMBERS: u64 = 1 << 40;
+pub const SEND_POLLS: u64 = 1 << 49;
 pub const PIN_MESSAGES: u64 = 1 << 51;
 
 /// One editable permission: (bit, name, description).
