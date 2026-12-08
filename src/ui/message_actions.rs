@@ -1,4 +1,5 @@
-//! Dialogs of the message actions: "Forward" and "Create Thread".
+//! Dialogs of the message actions ("Forward", "Create Thread") and the
+//! extra tools the hover toolbar shows while Shift is held.
 
 use iced::widget::{
     Space, button, column, container, mouse_area, opaque, row, scrollable, text, text_input,
@@ -8,9 +9,32 @@ use iced::{Alignment, Length, Padding};
 use super::icons::{Icon, icon};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
-use crate::app::message_actions::{Forward, MsgUi, ThreadDraft, forward_targets};
+use crate::app::message_actions::{Forward, MsgUi, ThreadDraft, forward_targets, is_regular};
 use crate::app::{App, Ui};
 use crate::i18n::tr;
+use crate::net::model::{self, ChannelId};
+
+/// The actions the hover toolbar adds while Shift is held, so they take one
+/// click. "Delete" then skips the confirmation (`App::delete_clicked`).
+pub fn shift_tools(app: &App, c: ChannelId, m: &model::Message) -> Vec<(Icon, Ui)> {
+    if !is_regular(m) {
+        return vec![];
+    }
+    let mut tools: Vec<(Icon, Ui)> = vec![
+        (Icon::Link, Ui::CopyLink(m.id)),
+        (Icon::Mail, MsgUi::MarkUnread(m.id).into()),
+    ];
+    if !m.content.is_empty() {
+        tools.push((Icon::Copy, Ui::CopyText(m.id)));
+    }
+    if app.chat.can_pin(c) {
+        tools.push((Icon::Pin, MsgUi::Pin(m.id).into()));
+    }
+    if Some(m.author.id) == app.chat.me_id() {
+        tools.push((Icon::Trash, Ui::DeleteClicked(m.id)));
+    }
+    tools
+}
 
 /// A centred card over a dimmed backdrop; a click outside sends `close`.
 fn modal<'a>(app: &'a App, title: &'a str, body: El<'a>, close: Ui) -> El<'a> {
@@ -155,4 +179,22 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
         return Some(forward(app, f));
     }
     app.msg.thread.as_ref().map(|t| thread(app, t))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::message_actions::tests::dm;
+    use crate::mock;
+
+    #[test]
+    fn shift_offers_delete_only_on_own_messages() {
+        let (a, _) = dm();
+        let me = a.chat.me_id();
+        for m in &a.chat.messages[&mock::DM_ALICE].messages {
+            let tools = shift_tools(&a, mock::DM_ALICE, m);
+            let delete = tools.iter().any(|(i, _)| *i == Icon::Trash);
+            assert_eq!(delete, is_regular(m) && Some(m.author.id) == me);
+        }
+    }
 }

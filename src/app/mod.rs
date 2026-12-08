@@ -2820,7 +2820,9 @@ impl App {
             return Subscription::none();
         }
         let mut subs = vec![iced::event::listen_with(|e, status, _| {
-            input::record(&e);
+            if input::record(&e) {
+                return Some(Message::Ui(message_actions::MsgUi::ShiftChanged.into()));
+            }
             input_message(e, status)
         })];
         if self.cfg.tray {

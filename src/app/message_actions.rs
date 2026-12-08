@@ -28,6 +28,8 @@ pub enum MsgUi {
     },
     /// Saves or unsaves a GIF of a message as a favourite.
     FavoriteGif(Box<Gif>),
+    /// Shift was pressed or released: only redraws the hover toolbar.
+    ShiftChanged,
     /// "Speak Message": reads it aloud.
     Speak(MessageId),
     StopSpeaking,
@@ -290,6 +292,7 @@ impl App {
                 self.menu = None;
                 self.update_ui(Ui::ToggleGifFavorite(gif))
             }
+            MsgUi::ShiftChanged => Task::none(),
             MsgUi::Speak(m) => self.speak(m),
             MsgUi::StopSpeaking => {
                 self.menu = None;
@@ -616,7 +619,7 @@ impl App {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::Config;
     use crate::mock;

@@ -24,7 +24,7 @@ use crate::app::media_menu::MediaUi;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
 use crate::app::text_preview::{self, Preview};
-use crate::app::{App, Message, Ui, View, emoji_url, jump, now_ms, preview_key};
+use crate::app::{App, Message, Ui, View, emoji_url, input, jump, now_ms, preview_key};
 use crate::app::{new_messages, system_message};
 use crate::media::clip::Clip;
 use crate::net::model::{self as model, Attachment, Channel, ChannelKind};
@@ -1007,6 +1007,11 @@ fn action_bar<'a>(app: &'a App, c: &'a Channel, m: &'a model::Message) -> El<'a>
             message: m.id,
         }),
     ));
+    if input::shift_down() {
+        for (i, action) in super::message_actions::shift_tools(app, c.id, m) {
+            r = r.push(tool(i, action));
+        }
+    }
     if mine && matches!(m.kind, 0 | 19) {
         r = r.push(tool(Icon::Pencil, Ui::StartEdit(m.id)));
     }
