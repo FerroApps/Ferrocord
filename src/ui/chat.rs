@@ -1435,6 +1435,9 @@ fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     if let Some(counter) = super::compose::counter(app) {
         col = col.push(counter);
     }
+    if let Some(note) = super::compose::slowmode(app, c.id) {
+        col = col.push(note);
+    }
     col = col.push(composer_bar(app, c));
     column![col, typing(app, c)].into()
 }

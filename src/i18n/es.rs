@@ -2169,4 +2169,9 @@ pub static ES: &[(&str, &str)] = &[
         "Could not create the text file.",
         "No se pudo crear el archivo de texto.",
     ),
+    (
+        "Slow mode: wait {seconds} s before writing again.",
+        "Modo lento: espera {seconds} s antes de volver a escribir.",
+    ),
+    ("Slow mode is on.", "El modo lento está activado."),
 ];

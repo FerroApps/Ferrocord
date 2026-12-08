@@ -12,7 +12,7 @@ use crate::app::compose::{
     ComposeUi, Dialog, FileDialog, Mark, POLL_HOURS, POLL_MAX_ANSWERS, PollDraft, message_limit,
     remaining,
 };
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::net::model::ChannelId;
 
 /// The autocomplete list shown on top of the message box.
@@ -301,4 +301,25 @@ pub fn counter<'a>(app: &'a App) -> Option<El<'a>> {
     }
     line = line.push(text(left.to_string()).size(12).color(color));
     Some(container(line).align_right(Length::Fill).into())
+}
+
+/// "Slow mode" above the message box, with the seconds left.
+pub fn slowmode<'a>(app: &'a App, c: ChannelId) -> Option<El<'a>> {
+    let p = app.theme.palette;
+    let seconds = app.slowmode(c);
+    if seconds == 0 {
+        return None;
+    }
+    let label = match app.slowmode_wait(c) {
+        0 => tr("Slow mode is on.").to_owned(),
+        wait => trf(
+            tr("Slow mode: wait {seconds} s before writing again."),
+            &[("seconds", &wait)],
+        ),
+    };
+    Some(
+        container(text(label).size(12).color(p.text_muted))
+            .align_right(Length::Fill)
+            .into(),
+    )
 }

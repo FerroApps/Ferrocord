@@ -551,6 +551,7 @@ impl App {
                 overwrites: vec![],
                 message_request: false,
                 spam: false,
+                slowmode: 0,
             };
             return Task::done(msg(FriendsDone::DmOpened {
                 user,
@@ -802,6 +803,7 @@ mod tests {
                 overwrites: vec![],
                 message_request: false,
                 spam: false,
+                slowmode: 0,
             },
         );
         let g = Guild {
@@ -831,6 +833,7 @@ mod tests {
                 overwrites: vec![],
                 message_request: false,
                 spam: false,
+                slowmode: 0,
             },
         );
         // Empty query: recent DMs only.

@@ -8,7 +8,10 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::emoji;
 use super::message_actions::MsgDone;
 use super::nitro::Usable;
-use super::permissions::{CREATE_PUBLIC_THREADS, MENTION_EVERYONE, SEND_POLLS, VIEW_CHANNEL};
+use super::permissions::{
+    CREATE_PUBLIC_THREADS, MANAGE_CHANNELS, MANAGE_MESSAGES, MENTION_EVERYONE, SEND_POLLS,
+    VIEW_CHANNEL,
+};
 use super::{App, Done, Message, Ui, now_ms, upload};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
@@ -419,6 +422,13 @@ pub fn command(content: &str) -> Option<Command> {
     })
 }
 
+/// Seconds of slow mode still to wait.
+pub fn wait_left(last_sent_ms: Option<u64>, seconds: u32, now_ms: u64) -> u64 {
+    let Some(last) = last_sent_ms else { return 0 };
+    let until = last.saturating_add(u64::from(seconds) * 1000);
+    until.saturating_sub(now_ms).div_ceil(1000)
+}
+
 /// State of the message box's helpers.
 #[derive(Debug, Clone, Default)]
 pub struct ComposeState {
@@ -823,6 +833,28 @@ impl App {
         Task::none()
     }
 
+    /// The slow mode that applies to the user in `c` (moderators have
+    /// none).
+    pub fn slowmode(&self, c: ChannelId) -> u32 {
+        let seconds = self.chat.channels.get(&c).map_or(0, |c| c.slowmode);
+        let exempt = MANAGE_MESSAGES | MANAGE_CHANNELS;
+        if seconds == 0 || self.chat.channel_permissions(c) & exempt != 0 {
+            return 0;
+        }
+        seconds
+    }
+
+    /// Seconds before the user may write in `c` again.
+    pub fn slowmode_wait(&self, c: ChannelId) -> u64 {
+        wait_left(self.last_sent.get(&c).copied(), self.slowmode(c), now_ms())
+    }
+
+    pub(super) fn note_sent(&mut self, c: ChannelId) {
+        if self.slowmode(c) > 0 {
+            self.last_sent.insert(c, now_ms());
+        }
+    }
+
     /// "/nick": changes (or resets) the user's nickname here.
     pub(super) fn change_nick(&mut self, c: ChannelId, nick: String) -> Task<Message> {
         let Some(g) = self.chat.channels.get(&c).and_then(|c| c.guild_id) else {
@@ -1062,6 +1094,14 @@ mod tests {
         assert_eq!(remaining(100, 2000), None);
         assert_eq!(remaining(1900, 2000), Some(100));
         assert_eq!(remaining(2001, 2000), Some(-1));
+    }
+
+    #[test]
+    fn slow_mode_counts_down() {
+        assert_eq!(wait_left(None, 10, 5_000), 0);
+        assert_eq!(wait_left(Some(1_000), 10, 1_000), 10);
+        assert_eq!(wait_left(Some(1_000), 10, 10_500), 1);
+        assert_eq!(wait_left(Some(1_000), 10, 11_000), 0);
     }
 
     #[test]

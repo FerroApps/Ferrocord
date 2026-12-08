@@ -127,6 +127,7 @@ fn ch(
         overwrites: vec![],
         message_request: false,
         spam: false,
+        slowmode: 0,
     }
 }
 

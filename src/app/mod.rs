@@ -140,6 +140,8 @@ pub struct App {
     pub view: View,
     pub composer: composer::Composer,
     pub compose: compose::ComposeState,
+    /// When the user last wrote in each slow-mode channel.
+    last_sent: std::collections::HashMap<ChannelId, u64>,
     drafts: composer::Drafts,
     last_typing_sent: HashMap<ChannelId, u64>,
     pub collapsed: HashSet<ChannelId>,
@@ -357,6 +359,7 @@ impl App {
             view: View::Home(None),
             composer: composer::Composer::new(),
             compose: Default::default(),
+            last_sent: Default::default(),
             drafts: composer::Drafts::default(),
             last_typing_sent: HashMap::new(),
             collapsed: HashSet::new(),
@@ -1746,6 +1749,14 @@ impl App {
             ));
             return Task::none();
         }
+        let wait = self.slowmode_wait(c);
+        if wait > 0 && (!content.is_empty() || !self.draft.is_empty()) {
+            self.toast = Some(trf(
+                tr("Slow mode: wait {seconds} s before writing again."),
+                &[("seconds", &wait)],
+            ));
+            return Task::none();
+        }
         // Names picked from the autocomplete become mentions and links.
         content = compose::apply_picks(&content, &self.compose.picks);
         let mut tts = false;
@@ -1763,6 +1774,7 @@ impl App {
         // Emoji written in the message count as used (also in a caption).
         self.note_emoji(emoji::used_in(&content));
         if !self.draft.is_empty() {
+            self.note_sent(c);
             // Files go as a multipart upload; the text is the caption.
             return self.start_upload(c, content);
         }
@@ -1783,6 +1795,7 @@ impl App {
     }
 
     fn send_text_tts(&mut self, c: ChannelId, content: String, tts: bool) -> Task<Message> {
+        self.note_sent(c);
         let now = now_ms();
         let nonce = Snowflake::from_timestamp_ms(now, fastrand::u64(0..4096)).to_string();
         let reply = self.reply_target(c);
@@ -2932,7 +2945,10 @@ impl App {
                 .map(|e| Message::Done(Done::WebLogin(e))),
             );
         }
-        if !self.chat.typing.is_empty() {
+        let slowed = self
+            .open_channel()
+            .is_some_and(|c| self.slowmode_wait(c) > 0);
+        if !self.chat.typing.is_empty() || slowed {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Ui(Ui::Tick)));
         }
         if let Some(v) = self.voice_subscription() {

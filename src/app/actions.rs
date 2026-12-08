@@ -567,8 +567,12 @@ impl App {
             self.pending_delete = Some((e.channel, e.message));
             return Task::none();
         }
-        if text.chars().count() > 2000 {
-            self.toast = Some(tr("Messages can be at most 2000 characters.").into());
+        let limit = super::compose::message_limit(self.chat.premium_type);
+        if text.chars().count() > limit {
+            self.toast = Some(trf(
+                tr("Messages can be at most {count} characters."),
+                &[("count", &limit)],
+            ));
             return Task::none();
         }
         self.editing = None;

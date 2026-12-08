@@ -270,6 +270,8 @@ impl From<WireUser> for User {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WireChannel {
     pub id: Snowflake,
+    #[serde(default)]
+    pub rate_limit_per_user: Option<u32>,
     #[serde(rename = "type", default)]
     pub kind: u8,
     #[serde(default)]
@@ -358,6 +360,7 @@ impl WireChannel {
                     .collect(),
                 message_request: self.is_message_request,
                 spam: self.is_spam,
+                slowmode: self.rate_limit_per_user.unwrap_or(0),
             },
             users,
         )
