@@ -14,6 +14,8 @@ use crate::net::model::*;
 pub enum MsgUi {
     Pin(MessageId),
     MarkUnread(MessageId),
+    /// A quick reaction picked in the message menu.
+    React(MessageId, Emoji),
     /// Opens "Forward To" for a message of the open channel.
     OpenForward(MessageId),
     ForwardQuery(String),
@@ -139,6 +141,13 @@ impl App {
         match u {
             MsgUi::Pin(m) => self.pin(m),
             MsgUi::MarkUnread(m) => self.mark_unread(m),
+            MsgUi::React(m, emoji) => {
+                self.menu = None;
+                match self.open_chan() {
+                    Some(c) => self.react(c, m, emoji),
+                    None => Task::none(),
+                }
+            }
             MsgUi::OpenForward(m) => self.open_forward(m),
             MsgUi::ForwardQuery(q) => {
                 if let Some(f) = self.msg.forward.as_mut() {
@@ -427,6 +436,20 @@ pub(super) mod tests {
         );
         let _ = a.update(Message::Ui(Ui::Escape));
         assert!(a.msg.forward.is_none());
+    }
+
+    #[test]
+    fn a_quick_reaction_from_the_menu_reacts_and_closes_it() {
+        let (mut a, m) = dm();
+        let _ = a.update(Message::Ui(Ui::ContextMenu(m)));
+        let thumbs = Emoji::unicode("👍");
+        send(&mut a, MsgUi::React(m, thumbs.clone()));
+        assert!(a.menu.is_none());
+        let msg = a.chat.message(mock::DM_ALICE, m).expect("message");
+        assert!(msg.reactions.iter().any(|r| r.emoji == thumbs));
+        // It is now offered as a quick reaction.
+        let _ = a.update(Message::Ui(Ui::ContextMenu(m)));
+        let _ = crate::ui::view(&a);
     }
 
     #[test]

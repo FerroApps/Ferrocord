@@ -526,7 +526,12 @@ fn popup_layer_from<'a>(app: &'a App, card: El<'a>, at: Point, close: Ui, top: f
 
 fn menu_height(app: &App, m: MessageId) -> f32 {
     let n = (menu_items(app, m).len() + super::plugins::menu_entries(app, m).len()) as f32;
-    n * 32.0 + 16.0
+    let quick = if quick_row(app, m).is_some() {
+        32.0
+    } else {
+        0.0
+    };
+    n * 32.0 + quick + 16.0
 }
 
 struct Item {
@@ -647,9 +652,27 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
     v
 }
 
+/// The quick reactions at the top of the message menu.
+fn quick_row(app: &App, m: MessageId) -> Option<El<'_>> {
+    let msg = app.chat.message(app.open_channel()?, m)?;
+    if !is_regular(msg) {
+        return None;
+    }
+    let buttons = super::chat::quick_buttons(app, |e| MsgUi::React(m, e).into());
+    (!buttons.is_empty()).then(|| {
+        buttons
+            .into_iter()
+            .fold(row![].spacing(4), |r, b| r.push(b))
+            .into()
+    })
+}
+
 fn context_menu(app: &App, m: MessageId) -> El<'_> {
     let p = app.theme.palette;
     let mut col = column![].spacing(2).padding(8);
+    if let Some(quick) = quick_row(app, m) {
+        col = col.push(quick);
+    }
     for it in menu_items(app, m) {
         let fg = if it.danger {
             p.danger
