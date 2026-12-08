@@ -376,36 +376,35 @@ fn sticker_picker<'a>(app: &'a App, sp: &'a crate::app::stickers::StickerPicker)
     // Each cell: the sticker plus 4px of button padding on both sides.
     let cell = (STICKER_PICKER_W - 16.0 - 8.0) / STICKER_COLUMNS as f32 - 8.0;
     let mut list = column![].spacing(8).padding(Padding::from([0, 8]));
-    let sticker_cell =
-        |g: &crate::net::model::Guild, s: &'a crate::net::model::Sticker| -> El<'a> {
-            let face = super::chat::sticker(app, s, cell);
-            // Nitro-locked here: a lock badge, like the official picker.
-            let face: El<'a> = if access.sticker(g, s).locked() {
-                iced::widget::stack![
-                    face,
-                    container(
-                        container(icon(Icon::Lock, 12.0, p.text_normal))
-                            .padding(4)
-                            .style(theme::popup(p))
-                    )
-                    .align_right(cell)
-                    .align_bottom(cell),
-                ]
-                .into()
-            } else {
-                face
-            };
-            iced::widget::mouse_area(
-                button(face)
-                    .padding(4)
-                    .on_press(ui(Ui::PickSticker(s.id)))
-                    .style(theme::icon_button(p)),
-            )
-            .on_right_press(ui(
-                crate::app::compose::ComposeUi::FavoriteSticker(s.id).into()
-            ))
+    let sticker_cell = |g: &crate::net::model::Guild, s: &crate::net::model::Sticker| -> El<'a> {
+        let face = super::chat::sticker(app, s, cell);
+        // Nitro-locked here: a lock badge, like the official picker.
+        let face: El<'a> = if access.sticker(g, s).locked() {
+            iced::widget::stack![
+                face,
+                container(
+                    container(icon(Icon::Lock, 12.0, p.text_normal))
+                        .padding(4)
+                        .style(theme::popup(p))
+                )
+                .align_right(cell)
+                .align_bottom(cell),
+            ]
             .into()
+        } else {
+            face
         };
+        iced::widget::mouse_area(
+            button(face)
+                .padding(4)
+                .on_press(ui(Ui::PickSticker(s.id)))
+                .style(theme::icon_button(p)),
+        )
+        .on_right_press(ui(
+            crate::app::compose::ComposeUi::FavoriteSticker(s.id).into()
+        ))
+        .into()
+    };
     let starred: Vec<_> = if sp.query.trim().is_empty() {
         app.favorites
             .stickers
