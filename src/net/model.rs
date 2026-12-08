@@ -796,6 +796,7 @@ pub struct MessageExtra {
     /// Where the forwarded original is.
     pub forwarded_from: Option<(ChannelId, MessageId)>,
     pub poll: Option<crate::net::content::Poll>,
+    pub components: Vec<crate::net::content::Component>,
 }
 
 impl fmt::Debug for Message {
@@ -878,7 +879,16 @@ impl Message {
             }
             self.extra.get_or_insert_default().poll = Some(poll);
         }
+        if let Some(c) = &p.components
+            && (self.extra.is_some() || !c.is_empty())
+        {
+            self.extra.get_or_insert_default().components.clone_from(c);
+        }
         self.edited |= p.edited;
+    }
+
+    pub fn components(&self) -> &[crate::net::content::Component] {
+        self.extra.as_ref().map_or(&[], |e| &e.components)
     }
 
     pub fn poll(&self) -> Option<&crate::net::content::Poll> {
@@ -903,6 +913,7 @@ pub struct MessagePatch {
     pub flags: Option<u64>,
     pub edited: bool,
     pub poll: Option<crate::net::content::Poll>,
+    pub components: Option<Vec<crate::net::content::Component>>,
 }
 
 /// Read state of one channel.

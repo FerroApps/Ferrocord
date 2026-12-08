@@ -428,6 +428,9 @@ fn message<'a>(
             body = body.push(card);
         }
     }
+    if !m.components().is_empty() {
+        body = body.push(super::components::view(app, m));
+    }
     if let Some(d) = super::plugins::decorations(app, m.id) {
         body = body.push(d);
     }
@@ -620,6 +623,9 @@ fn forwarded_block<'a>(app: &'a App, outer: &model::Message, f: &'a model::Messa
     }
     for a in &f.attachments {
         col = col.push(attachment(app, a));
+    }
+    if !f.components().is_empty() {
+        col = col.push(super::components::view(app, f));
     }
     for s in &f.stickers {
         col = col.push(message_sticker(app, s, STICKER_SIZE, Some(f.id)));

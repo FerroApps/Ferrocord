@@ -2016,4 +2016,10 @@ pub static ES: &[(&str, &str)] = &[
     ("Multiple answers allowed", "Se admiten varias respuestas"),
     ("One answer", "Una respuesta"),
     ("{percent}% ({count})", "{percent} % ({count})"),
+    ("Make a selection", "Haz una selección"),
+    (
+        "Bot interactions are not supported yet",
+        "Las interacciones con bots aún no son compatibles",
+    ),
+    ("Spoiler content", "Contenido oculto"),
 ];

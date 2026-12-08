@@ -2553,6 +2553,9 @@ impl App {
                         collect_emoji(&blocks, &self.cfg.cdn_url, &mut urls);
                     }
                     urls.extend(crate::ui::embeds::media_keys(p));
+                    urls.extend(crate::ui::components::media_keys(p));
+                    let custom = crate::ui::components::emoji_ids(p);
+                    urls.extend(custom.map(|id| emoji_url(&self.cfg.cdn_url, id)));
                     urls.extend(
                         p.attachments
                             .iter()

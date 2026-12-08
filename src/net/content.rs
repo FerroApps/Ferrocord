@@ -1,11 +1,11 @@
-//! Rich message content only some messages carry (polls…): the domain types
+//! Rich message content only some messages carry (polls, bot components…): the domain types
 //! and how they come off the wire. Everything here is written by other
 //! people, so counts and lengths are bounded.
 
 use serde::{Deserialize, Serialize};
 
-use super::model::{Emoji, UserId};
-use super::types::{WireEmoji, parse_rfc3339_ms};
+use super::model::{EmbedMedia, Emoji, UserId};
+use super::types::{WireEmbedMedia, WireEmoji, parse_rfc3339_ms};
 
 /// Discord allows 10; a little slack, never unbounded.
 const MAX_ANSWERS: usize = 20;
@@ -166,6 +166,186 @@ impl From<WirePoll> for Poll {
     }
 }
 
+/// Bounds on a component tree (Discord allows 40 components in all).
+const MAX_CHILDREN: usize = 40;
+const MAX_DEPTH: u8 = 4;
+
+/// A bot's message component. Interactions are not sent: only link buttons
+/// do something.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub enum Component {
+    Row(Vec<Component>),
+    Button {
+        /// 1 primary, 2 secondary, 3 success, 4 danger, 5 link, 6 premium.
+        style: u8,
+        label: String,
+        emoji: Option<Emoji>,
+        url: Option<String>,
+        disabled: bool,
+    },
+    Select {
+        placeholder: String,
+    },
+    Section {
+        body: Vec<Component>,
+        accessory: Option<Box<Component>>,
+    },
+    Text(String),
+    Media(Vec<EmbedMedia>),
+    File {
+        url: String,
+        name: String,
+    },
+    Separator {
+        divider: bool,
+    },
+    Container {
+        accent: Option<u32>,
+        spoiler: bool,
+        children: Vec<Component>,
+    },
+}
+
+impl std::fmt::Debug for Component {
+    /// Text and links are user content.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Component")
+    }
+}
+
+impl Component {
+    /// Calls `visit` on this component and everything inside it.
+    pub fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Component)) {
+        visit(self);
+        match self {
+            Component::Row(c) | Component::Container { children: c, .. } => {
+                c.iter().for_each(|c| c.walk(visit));
+            }
+            Component::Section { body, accessory } => {
+                body.iter().for_each(|c| c.walk(visit));
+                if let Some(a) = accessory {
+                    a.walk(visit);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireMediaItem {
+    #[serde(default)]
+    pub media: Option<WireEmbedMedia>,
+}
+
+/// One flat shape for every component type.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireComponent {
+    #[serde(rename = "type", default)]
+    pub kind: u8,
+    #[serde(default)]
+    pub components: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub style: Option<u8>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub emoji: Option<WireEmoji>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub accessory: Option<serde_json::Value>,
+    #[serde(default)]
+    pub media: Option<WireEmbedMedia>,
+    #[serde(default)]
+    pub items: Vec<WireMediaItem>,
+    #[serde(default)]
+    pub file: Option<WireEmbedMedia>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub divider: Option<bool>,
+    #[serde(default)]
+    pub accent_color: Option<u32>,
+    #[serde(default)]
+    pub spoiler: bool,
+}
+
+/// The component tree of a payload; unknown or malformed parts are left out.
+pub fn components(raw: Vec<serde_json::Value>) -> Vec<Component> {
+    tree(raw, 0)
+}
+
+fn tree(raw: Vec<serde_json::Value>, depth: u8) -> Vec<Component> {
+    raw.into_iter()
+        .take(MAX_CHILDREN)
+        .filter_map(|v| node(v, depth))
+        .collect()
+}
+
+fn node(raw: serde_json::Value, depth: u8) -> Option<Component> {
+    if depth >= MAX_DEPTH {
+        return None;
+    }
+    let w: WireComponent = serde_json::from_value(raw).ok()?;
+    let children = |c| tree(c, depth + 1);
+    Some(match w.kind {
+        1 => Component::Row(children(w.components)),
+        2 => Component::Button {
+            style: w.style.unwrap_or(2),
+            label: w.label.unwrap_or_default(),
+            emoji: w.emoji.map(Into::into),
+            url: w
+                .url
+                .filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+            disabled: w.disabled,
+        },
+        3 | 5..=8 => Component::Select {
+            placeholder: w.placeholder.unwrap_or_default(),
+        },
+        9 => Component::Section {
+            body: children(w.components),
+            accessory: w.accessory.and_then(|a| node(a, depth + 1)).map(Box::new),
+        },
+        10 => Component::Text(w.content?),
+        11 => Component::Media(vec![w.media?.into()]),
+        12 => Component::Media(
+            w.items
+                .into_iter()
+                .filter_map(|i| i.media)
+                .take(10)
+                .map(Into::into)
+                .collect(),
+        ),
+        13 => {
+            let url = w.file?.url;
+            let name = w.name.unwrap_or_else(|| {
+                url.split(['?', '#'])
+                    .next()
+                    .and_then(|p| p.rsplit('/').next())
+                    .unwrap_or_default()
+                    .to_owned()
+            });
+            Component::File { url, name }
+        }
+        14 => Component::Separator {
+            divider: w.divider.unwrap_or(true),
+        },
+        17 => Component::Container {
+            accent: w.accent_color,
+            spoiler: w.spoiler,
+            children: children(w.components),
+        },
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +364,44 @@ mod tests {
             "expiry": "2030-01-01T00:00:00+00:00",
             "results": {"is_finalized": false, "answer_counts": [{"id": 1, "count": 2, "me_voted": true}]}
         }))
+    }
+
+    #[test]
+    fn components_become_a_tree_and_unknown_parts_are_left_out() {
+        let tree = components(vec![
+            serde_json::json!({"type": 1, "components": [
+                {"type": 2, "style": 5, "label": "Docs", "url": "https://example.com"},
+                {"type": 2, "style": 1, "label": "Go", "disabled": true},
+                {"type": 99}
+            ]}),
+            serde_json::json!({"type": 17, "accent_color": 255, "components": [
+                {"type": 10, "content": "**hi**"},
+                {"type": 14}
+            ]}),
+        ]);
+        assert_eq!(tree.len(), 2);
+        let Component::Row(row) = &tree[0] else {
+            panic!("row");
+        };
+        assert_eq!(row.len(), 2);
+        let mut texts = 0;
+        tree[1].walk(&mut |c| texts += u32::from(matches!(c, Component::Text(_))));
+        assert_eq!(texts, 1);
+    }
+
+    #[test]
+    fn only_web_links_stay_on_buttons_and_depth_is_bounded() {
+        let tree = components(vec![serde_json::json!(
+            {"type": 2, "style": 5, "label": "x", "url": "file:///etc/passwd"}
+        )]);
+        assert!(matches!(&tree[0], Component::Button { url: None, .. }));
+        let mut nested = serde_json::json!({"type": 10, "content": "deep"});
+        for _ in 0..10 {
+            nested = serde_json::json!({"type": 17, "components": [nested]});
+        }
+        let mut count = 0;
+        components(vec![nested])[0].walk(&mut |_| count += 1);
+        assert_eq!(count, u32::from(MAX_DEPTH));
     }
 
     #[test]

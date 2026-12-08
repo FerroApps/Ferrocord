@@ -765,6 +765,8 @@ pub struct WireSnapshotMessage {
     pub timestamp: Option<String>,
     #[serde(default)]
     pub edited_timestamp: Option<String>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub components: Option<Vec<Value>>,
 }
 
 fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -869,6 +871,8 @@ pub struct WireMessage {
     pub message_snapshots: Vec<WireSnapshot>,
     #[serde(default, deserialize_with = "super::cosmetics::lenient")]
     pub poll: Option<super::content::WirePoll>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub components: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -892,6 +896,7 @@ impl WireSnapshotMessage {
             embeds: Some(self.embeds),
             sticker_items: Some(self.sticker_items),
             edited_timestamp: self.edited_timestamp,
+            components: self.components,
             ..Default::default()
         };
         Message {
@@ -1035,6 +1040,7 @@ impl WireMessage {
             extra.forwarded_from = forwarded_from;
         }
         extra.poll = self.poll.map(Into::into);
+        extra.components = super::content::components(self.components.unwrap_or_default());
         Message {
             id: self.id,
             channel_id: self.channel_id,
@@ -1105,6 +1111,7 @@ impl WireMessage {
                 .map(|v| v.into_iter().map(Into::into).collect()),
             flags: self.flags,
             poll: self.poll.map(Into::into),
+            components: self.components.map(super::content::components),
         }
     }
 }
