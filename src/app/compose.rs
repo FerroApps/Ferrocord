@@ -55,6 +55,8 @@ pub enum ComposeUi {
     Format(Mark),
     /// Moves a message that is too long into an attached text file.
     SendAsFile,
+    /// The next skin tone of the emoji picker and autocomplete.
+    CycleSkinTone,
 }
 
 /// Characters a message may have.
@@ -606,6 +608,14 @@ impl App {
                 iced::widget::operation::focus(super::actions::composer_id())
             }
             ComposeUi::SendAsFile => self.send_as_file(),
+            ComposeUi::CycleSkinTone => {
+                self.skin_tone = (self.skin_tone + 1) % emoji::TONES;
+                let tone = self.skin_tone.to_string();
+                if let Err(e) = self.store.set_meta(emoji::TONE_KEY, &tone) {
+                    tracing::warn!(error = %e, "could not save the skin tone");
+                }
+                Task::none()
+            }
             ComposeUi::CloseDialog => {
                 self.compose.dialog = None;
                 Task::none()
@@ -1043,6 +1053,7 @@ impl App {
             }
         }
         for e in emoji::search(query) {
+            let e = emoji::toned(e, self.skin_tone);
             if out.len() >= MAX_SUGGESTIONS {
                 break;
             }

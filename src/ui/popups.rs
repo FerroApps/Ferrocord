@@ -970,6 +970,7 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
         vec![]
     };
     for e in unicode {
+        let e = emoji::toned(e, app.skin_tone);
         cells.push(emoji_button(
             p,
             emoji_text(e.as_str(), 24.0, p.text_normal, INTER, false),
@@ -1040,7 +1041,22 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
     };
     container(
         column![
-            container(search).padding(8),
+            row![
+                search,
+                button(emoji_text(
+                    emoji::tone_sample(app.skin_tone),
+                    20.0,
+                    p.text_normal,
+                    INTER,
+                    false
+                ))
+                .padding(4)
+                .on_press(ui(crate::app::compose::ComposeUi::CycleSkinTone.into()))
+                .style(theme::icon_button(p)),
+            ]
+            .spacing(4)
+            .padding(8)
+            .align_y(Alignment::Center),
             row![sidebar, main].spacing(4).height(Length::Fill),
             footer,
         ]

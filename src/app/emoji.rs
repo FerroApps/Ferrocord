@@ -100,6 +100,31 @@ impl EmojiPicker {
     }
 }
 
+/// `meta` key of the emoji skin tone.
+pub const TONE_KEY: &str = "pref.skin_tone";
+
+/// Skin tones offered: 0 is the default yellow, then light to dark.
+pub const TONES: u8 = 6;
+
+/// `e` in the chosen skin tone (unchanged when it has none).
+pub fn toned(e: &'static emojis::Emoji, tone: u8) -> &'static emojis::Emoji {
+    use emojis::SkinTone;
+    let tone = match tone {
+        1 => SkinTone::Light,
+        2 => SkinTone::MediumLight,
+        3 => SkinTone::Medium,
+        4 => SkinTone::MediumDark,
+        5 => SkinTone::Dark,
+        _ => return e,
+    };
+    e.with_skin_tone(tone).unwrap_or(e)
+}
+
+/// The raised hand of the tone selector.
+pub fn tone_sample(tone: u8) -> &'static str {
+    emojis::get("\u{270B}").map_or("\u{270B}", |e| toned(e, tone).as_str())
+}
+
 /// Unicode emoji of a category, without skin-tone variants.
 pub fn category(index: usize) -> Vec<&'static emojis::Emoji> {
     let Some(g) = CATEGORIES.get(index) else {
@@ -657,5 +682,14 @@ mod tests {
             ]
         );
         assert!(used_in("plain text, 123 #*").is_empty());
+    }
+
+    #[test]
+    fn skin_tones() {
+        let hand = emojis::get("\u{270B}").unwrap();
+        assert_ne!(toned(hand, 3).as_str(), hand.as_str());
+        assert_eq!(toned(hand, 0), hand);
+        let rocket = emojis::get("\u{1F680}").unwrap();
+        assert_eq!(toned(rocket, 3), rocket);
     }
 }
