@@ -1476,7 +1476,8 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         .padding(Padding::from([composer::PADDING_Y, 0.0]))
         .min_height(min_h)
         .max_height(max_h)
-        .style(theme::editor(p, p.composer_bg));
+        .style(theme::editor(p, p.composer_bg))
+        .highlight_with::<super::compose_preview::Preview>((), super::compose_preview::format);
     // Tools are centred on the first line and stay level with the last
     // line of a tall box.
     let tools_end = |e: El<'a>| -> El<'a> {
