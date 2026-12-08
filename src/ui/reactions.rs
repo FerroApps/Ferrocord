@@ -7,8 +7,10 @@ use iced::widget::{button, column, container, mouse_area, row, scrollable, stack
 use iced::{Alignment, Length, Padding};
 
 use super::emoji_font::emoji_text;
+use super::icons::{Icon, icon};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, ui};
+use crate::app::message_actions::MsgUi;
 use crate::app::reactions::{
     self, HOVER_DELAY_MS, ReactionKey, TOOLTIP_NAMES, emoji_label, pill_kind, tooltip_text,
 };
@@ -176,25 +178,46 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
     let key = ReactionKey::new(d.channel, d.message, &d.emoji, d.burst);
     let entry = app.reactions.cache.get(&key);
     let mut people = column![].spacing(2).padding(Padding::from([8, 12]));
+    let moderate = app.chat.can_moderate_reactions(d.channel);
+    if moderate {
+        people = people.push(
+            button(text(tr("Remove this reaction")).size(13).color(p.danger))
+                .padding(Padding::from([4, 4]))
+                .on_press(ui(MsgUi::ClearEmoji(d.message, d.emoji.clone()).into()))
+                .style(theme::menu_item(p, true)),
+        );
+    }
     if let Some(e) = entry {
         for u in &e.users {
-            people = people.push(
-                row![
-                    avatar(app, u, 24.0),
-                    text(app.chat.display_name(guild, u).to_owned())
-                        .size(15)
-                        .font(INTER_MEDIUM)
-                        .color(p.header_text)
-                        .wrapping(text::Wrapping::None),
-                    text(u.username.clone())
-                        .size(13)
-                        .color(p.text_muted)
-                        .wrapping(text::Wrapping::None),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center)
-                .padding(Padding::from([6, 4])),
-            );
+            let mut person = row![
+                avatar(app, u, 24.0),
+                text(app.chat.display_name(guild, u).to_owned())
+                    .size(15)
+                    .font(INTER_MEDIUM)
+                    .color(p.header_text)
+                    .wrapping(text::Wrapping::None),
+                text(u.username.clone())
+                    .size(13)
+                    .color(p.text_muted)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .padding(Padding::from([6, 4]));
+            // Super reactions are removed with their emoji, not one by one.
+            if moderate && !d.burst {
+                person = person
+                    .push(iced::widget::Space::new().width(Length::Fill))
+                    .push(
+                        button(icon(Icon::X, 14.0, p.text_muted))
+                            .padding(2)
+                            .on_press(ui(
+                                MsgUi::RemoveReactor(d.message, d.emoji.clone(), u.id).into()
+                            ))
+                            .style(theme::icon_button(p)),
+                    );
+            }
+            people = people.push(person);
         }
     }
     let status: Option<&str> = match entry {
@@ -238,14 +261,10 @@ pub fn dialog(app: &App) -> Option<El<'_>> {
                     .font(INTER_SEMIBOLD)
                     .color(p.header_text)
                     .width(Length::Fill),
-                button(super::icons::icon(
-                    super::icons::Icon::X,
-                    18.0,
-                    p.text_secondary
-                ))
-                .padding(4)
-                .on_press(ui(Ui::CloseReactors))
-                .style(theme::icon_button(p)),
+                button(icon(Icon::X, 18.0, p.text_secondary))
+                    .padding(4)
+                    .on_press(ui(Ui::CloseReactors))
+                    .style(theme::icon_button(p)),
             ]
             .align_y(Alignment::Center)
             .padding(Padding::from([12, 16])),

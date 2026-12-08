@@ -170,6 +170,9 @@ pub struct ChatState {
     pub users: HashMap<UserId, User>,
     /// Where unread began in the open channel.
     pub new_marker: Option<crate::app::new_messages::Marker>,
+    /// A channel the user marked unread: seeing it does not read it again
+    /// until it is reopened.
+    pub held_unread: Option<ChannelId>,
     pub messages: HashMap<ChannelId, MessageWindow>,
     pub read_states: HashMap<ChannelId, ReadState>,
     pub typing: HashMap<ChannelId, Vec<Typing>>,
@@ -476,6 +479,13 @@ impl ChatState {
         self.channel_permissions(c) & permissions::MANAGE_MESSAGES != 0
     }
 
+    /// Whether the current user may pin messages in `c`: Pin Messages, or
+    /// Manage Messages (which covered it before the two were split).
+    pub fn can_pin(&self, c: ChannelId) -> bool {
+        self.channel_permissions(c) & (permissions::MANAGE_MESSAGES | permissions::PIN_MESSAGES)
+            != 0
+    }
+
     /// Whether the user may suppress the embeds of OTHER people's messages
     /// in `c`: only in a server channel, with Manage Messages there. In
     /// DMs and group DMs (whose permissions read as "all" for pins) nobody
@@ -486,6 +496,12 @@ impl ChatState {
             .get(&c)
             .is_some_and(|ch| ch.guild_id.is_some())
             && self.can_manage_messages(c)
+    }
+
+    /// Whether the user may remove other people's reactions in `c`: the
+    /// same rule as their embeds.
+    pub fn can_moderate_reactions(&self, c: ChannelId) -> bool {
+        self.can_suppress_others_embeds(c)
     }
 
     /// A channel of `g` where the current user may create an invite: `pref`
@@ -1110,6 +1126,12 @@ impl ChatState {
                     });
             }
         }
+        if own && self.held_unread == Some(m.channel_id) {
+            self.held_unread = None;
+        }
+        if viewing && !own && self.held_unread == Some(m.channel_id) {
+            return;
+        }
         if own || viewing {
             let rs = self.read_states.entry(m.channel_id).or_default();
             rs.last_read = Some(m.id);
@@ -1355,10 +1377,46 @@ impl ChatState {
             });
     }
 
+    /// Makes `c` unread from message `id` on. Returns the last-read id and
+    /// the mention count to ACK on the server.
+    pub fn mark_unread(&mut self, c: ChannelId, id: MessageId) -> Option<(MessageId, u32)> {
+        let me = self.me_id();
+        let w = self.messages.get(&c)?;
+        w.get(id)?;
+        let last_read = w
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.id < id)
+            .map_or(Snowflake(id.0.saturating_sub(1)), |m| m.id);
+        let newest = w.messages.iter().map(|m| m.id).max().unwrap_or(id);
+        let mentions = w
+            .messages
+            .iter()
+            .filter(|m| m.id >= id && Some(m.author.id) != me && self.mentions_me(m))
+            .count();
+        let mentions = u32::try_from(mentions).unwrap_or(u32::MAX);
+        if let Some(ch) = self.channels.get_mut(&c) {
+            ch.last_message_id = ch.last_message_id.max(Some(newest));
+        }
+        let rs = self.read_states.entry(c).or_default();
+        rs.last_read = Some(last_read);
+        rs.mention_count = mentions;
+        self.new_marker = Some(crate::app::new_messages::Marker {
+            channel: c,
+            last_read,
+        });
+        self.held_unread = Some(c);
+        Some((last_read, mentions))
+    }
+
     /// Marks `c` read locally. Returns the message id to ACK on the server,
     /// if anything changed.
     pub fn mark_read(&mut self, c: ChannelId) -> Option<MessageId> {
         let last = self.channels.get(&c)?.last_message_id?;
+        if self.held_unread == Some(c) {
+            self.held_unread = None;
+        }
         let rs = self.read_states.entry(c).or_default();
         if rs.last_read == Some(last) && rs.mention_count == 0 {
             return None;

@@ -31,6 +31,7 @@ pub mod media_anim;
 pub mod media_menu;
 pub mod members;
 pub mod message;
+pub mod message_actions;
 pub mod new_messages;
 pub mod nitro;
 pub mod notify;
@@ -46,6 +47,7 @@ pub mod search;
 pub mod servers;
 pub mod settings;
 pub mod sparkle;
+pub mod speech;
 pub mod state;
 pub mod stickers;
 pub mod system_message;
@@ -154,6 +156,8 @@ pub struct App {
     pub reply: Option<ReplyDraft>,
     pub editing: Option<Editing>,
     pub pending_delete: Option<(ChannelId, MessageId)>,
+    /// Message actions: open dialogs and the like.
+    pub msg: message_actions::MsgState,
     pub menu: Option<MessageMenu>,
     /// Right-click menu of a user or channel.
     pub ctx_menu: Option<context::CtxMenu>,
@@ -362,6 +366,7 @@ impl App {
             reply: None,
             editing: None,
             pending_delete: None,
+            msg: Default::default(),
             menu: None,
             ctx_menu: None,
             emoji_picker: None,
@@ -1428,6 +1433,7 @@ impl App {
                 self.pending_link = embeds::web_url(&url).map(str::to_owned);
                 Task::none()
             }
+            Ui::Msg(m) => self.update_msg(m),
             Ui::SuppressEmbeds(m) => self.suppress_embeds(m),
             Ui::CancelLink => {
                 self.pending_link = None;
@@ -1465,7 +1471,9 @@ impl App {
             Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
-                if f && let Some(c) = self.open_channel() {
+                if f && let Some(c) = self.open_channel()
+                    && self.chat.held_unread != Some(c)
+                {
                     return self.mark_read(c);
                 }
                 Task::none()
@@ -2365,6 +2373,7 @@ impl App {
                 message,
                 result,
             } => self.on_unpinned(channel, message, result),
+            Done::Msg(d) => self.on_msg_done(d),
             Done::Invite { generation, result } => self.on_invite(generation, result),
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),
@@ -2811,7 +2820,9 @@ impl App {
             return Subscription::none();
         }
         let mut subs = vec![iced::event::listen_with(|e, status, _| {
-            input::record(&e);
+            if input::record(&e) {
+                return Some(Message::Ui(message_actions::MsgUi::ShiftChanged.into()));
+            }
             input_message(e, status)
         })];
         if self.cfg.tray {

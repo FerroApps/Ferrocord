@@ -99,6 +99,7 @@ impl App {
         self.gif_picker = None;
         self.sticker_picker = None;
         self.pending_delete = None;
+        self.msg.close_dialog();
         self.highlight = None;
     }
 
@@ -127,7 +128,10 @@ impl App {
             Ui::TogglePreview(a) => self.toggle_preview(*a),
             Ui::DismissNew => {
                 self.chat.new_marker = None;
-                Task::none()
+                match self.chat.held_unread {
+                    Some(c) => self.mark_read(c),
+                    None => Task::none(),
+                }
             }
             Ui::StartEdit(m) => self.start_edit(m),
             Ui::EditChanged(s) => {
@@ -182,7 +186,15 @@ impl App {
                     at: input::cursor(),
                 });
                 self.emoji_picker = None;
-                Task::none()
+                // The menu says whether a GIF is already a favourite.
+                let gif = self
+                    .open_chan()
+                    .and_then(|c| self.chat.message(c, m))
+                    .and_then(super::message_actions::message_gif);
+                match gif {
+                    Some(_) => self.load_gif_favorites(),
+                    None => Task::none(),
+                }
             }
             Ui::CloseMenu => {
                 self.menu = None;
@@ -691,7 +703,8 @@ impl App {
         {
             return Task::none();
         }
-        if self.pending_delete.take().is_some()
+        if self.msg.close_dialog()
+            || self.pending_delete.take().is_some()
             || self.pending_link.take().is_some()
             || self.reactions.dialog.take().is_some()
         {

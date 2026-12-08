@@ -18,6 +18,7 @@ pub mod link_cards;
 pub mod login;
 pub mod markdown;
 pub mod members;
+mod message_actions;
 pub mod plugins;
 pub mod poll;
 pub mod popovers;
@@ -112,6 +113,7 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(servers::add_server(app).unwrap_or_else(empty));
     layers.push(servers::folder_dialog(app).unwrap_or_else(empty));
     layers.push(reactions::dialog(app).unwrap_or_else(empty));
+    layers.push(message_actions::dialog(app).unwrap_or_else(empty));
     layers.push(friends::switcher(app).unwrap_or_else(empty));
     layers.push(if app.settings_open {
         settings::view(app)
@@ -137,11 +139,12 @@ pub fn view(app: &App) -> El<'_> {
 }
 
 /// Base content + discover page + popup slots + voice user menu + incoming
-/// call + add-server dialog + folder dialog + reactions dialog +
+/// call + add-server dialog + folder dialog + reactions dialog + message
+/// action dialog +
 /// conversation switcher + settings + server settings + admin dialog +
 /// channel dialog + role/member dialog + link dialog + image viewer +
 /// image menu + full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1 + 1;
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 11 + 1 + 1 + 1;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {
