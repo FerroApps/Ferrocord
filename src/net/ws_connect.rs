@@ -157,6 +157,18 @@ mod tests {
         SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, n], 443))
     }
 
+    /// rustls needs exactly one crypto provider compiled in. With none, the
+    /// first `wss://` connection panicked and killed the gateway task, so the
+    /// app showed "Connecting to Discord…" forever.
+    #[tokio::test]
+    async fn wss_handshake_fails_with_an_error_not_a_panic() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { drop(listener.accept().await) });
+        let r = super::connect(format!("wss://127.0.0.1:{port}/"), None).await;
+        assert!(r.is_err());
+    }
+
     #[test]
     fn families_alternate_starting_with_the_first() {
         assert_eq!(
