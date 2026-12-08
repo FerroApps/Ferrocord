@@ -498,6 +498,12 @@ impl ChatState {
             && self.can_manage_messages(c)
     }
 
+    /// Whether the user may remove other people's reactions in `c`: the
+    /// same rule as their embeds.
+    pub fn can_moderate_reactions(&self, c: ChannelId) -> bool {
+        self.can_suppress_others_embeds(c)
+    }
+
     /// A channel of `g` where the current user may create an invite: `pref`
     /// when allowed there, else the first one in list order.
     pub fn invite_channel(&self, g: GuildId, pref: Option<ChannelId>) -> Option<ChannelId> {

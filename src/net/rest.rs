@@ -551,6 +551,41 @@ impl RestClient {
         self.request(method, &path, None).await.map(|_| ())
     }
 
+    /// `DELETE /channels/{c}/messages/{m}/reactions` (Manage Messages).
+    pub async fn remove_all_reactions(&self, channel: ChannelId, message: MessageId) -> Result<()> {
+        let path = format!("/channels/{channel}/messages/{message}/reactions");
+        self.request(Method::DELETE, &path, None).await.map(|_| ())
+    }
+
+    /// `DELETE .../reactions/{emoji}` (Manage Messages).
+    pub async fn remove_emoji_reactions(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &Emoji,
+    ) -> Result<()> {
+        let path = format!(
+            "/channels/{channel}/messages/{message}/reactions/{}",
+            emoji.api_segment()
+        );
+        self.request(Method::DELETE, &path, None).await.map(|_| ())
+    }
+
+    /// `DELETE .../reactions/{emoji}/{user}` (Manage Messages).
+    pub async fn remove_user_reaction(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &Emoji,
+        user: UserId,
+    ) -> Result<()> {
+        let path = format!(
+            "/channels/{channel}/messages/{message}/reactions/{}/{user}",
+            emoji.api_segment()
+        );
+        self.request(Method::DELETE, &path, None).await.map(|_| ())
+    }
+
     /// `GET /channels/{c}/messages/{m}/reactions/{emoji}?limit=&type=` —
     /// who reacted (`type=1`: burst / super reactions), in user id order;
     /// `after` continues a list.

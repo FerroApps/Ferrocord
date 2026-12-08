@@ -566,6 +566,14 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
             danger: false,
         });
     }
+    if !msg.reactions.is_empty() && app.chat.can_moderate_reactions(c) {
+        v.push(Item {
+            icon: Icon::X,
+            label: tr("Remove All Reactions"),
+            action: MsgUi::ClearReactions(m).into(),
+            danger: true,
+        });
+    }
     if mine && matches!(msg.kind, 0 | 19) {
         v.push(Item {
             icon: Icon::Pencil,

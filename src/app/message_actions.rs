@@ -16,6 +16,12 @@ pub enum MsgUi {
     MarkUnread(MessageId),
     /// A quick reaction picked in the message menu.
     React(MessageId, Emoji),
+    /// Moderation: removes every reaction of a message.
+    ClearReactions(MessageId),
+    /// Moderation: removes everyone's reaction with one emoji.
+    ClearEmoji(MessageId, Emoji),
+    /// Moderation: removes one person's reaction.
+    RemoveReactor(MessageId, Emoji, UserId),
     /// Opens "Forward To" for a message of the open channel.
     OpenForward(MessageId),
     ForwardQuery(String),
@@ -33,6 +39,13 @@ pub enum MsgDone {
     Pinned(Result<(), String>),
     Forwarded(ChannelId, Result<(), String>),
     ThreadCreated(GuildId, Result<ChannelId, String>),
+}
+
+/// Which reactions a moderator removes.
+enum Clear {
+    All,
+    Emoji(Emoji),
+    User(Emoji, UserId),
 }
 
 /// The open "Forward To" dialog.
@@ -148,6 +161,9 @@ impl App {
                     None => Task::none(),
                 }
             }
+            MsgUi::ClearReactions(m) => self.moderate_reactions(m, Clear::All),
+            MsgUi::ClearEmoji(m, e) => self.moderate_reactions(m, Clear::Emoji(e)),
+            MsgUi::RemoveReactor(m, e, u) => self.moderate_reactions(m, Clear::User(e, u)),
             MsgUi::OpenForward(m) => self.open_forward(m),
             MsgUi::ForwardQuery(q) => {
                 if let Some(f) = self.msg.forward.as_mut() {
@@ -365,6 +381,59 @@ impl App {
             },
         )
     }
+
+    fn moderate_reactions(&mut self, m: MessageId, what: Clear) -> Task<Message> {
+        self.menu = None;
+        let Some(c) = self.open_chan() else {
+            return Task::none();
+        };
+        if !self.chat.can_moderate_reactions(c) {
+            return Task::none();
+        }
+        // The emoji's tab disappears with its reactions.
+        if !matches!(what, Clear::User(..)) {
+            self.reactions.dialog = None;
+        }
+        if self.cfg.mock {
+            // No gateway echo: apply what it would have said.
+            let event = match what {
+                Clear::All => ReactionEvent::RemoveAll {
+                    channel_id: c,
+                    message_id: m,
+                },
+                Clear::Emoji(emoji) => ReactionEvent::RemoveEmoji {
+                    channel_id: c,
+                    message_id: m,
+                    emoji,
+                },
+                Clear::User(emoji, user_id) => ReactionEvent::Remove {
+                    channel_id: c,
+                    message_id: m,
+                    user_id,
+                    emoji,
+                    burst: false,
+                },
+            };
+            return self.update(Message::Net(crate::net::Event::Reaction(event)));
+        }
+        let rest = self.rest.clone();
+        Task::perform(
+            async move {
+                match what {
+                    Clear::All => rest.remove_all_reactions(c, m).await,
+                    Clear::Emoji(e) => rest.remove_emoji_reactions(c, m, &e).await,
+                    Clear::User(e, u) => rest.remove_user_reaction(c, m, &e, u).await,
+                }
+            },
+            |r| match r {
+                Ok(()) => Message::Done(Done::Ignored),
+                Err(e) => Message::Done(Done::ActionFailed(trf(
+                    tr("Could not remove the reaction: {error}"),
+                    &[("error", &e.user_message())],
+                ))),
+            },
+        )
+    }
 }
 
 #[cfg(test)]
@@ -450,6 +519,17 @@ pub(super) mod tests {
         // It is now offered as a quick reaction.
         let _ = a.update(Message::Ui(Ui::ContextMenu(m)));
         let _ = crate::ui::view(&a);
+    }
+
+    #[test]
+    fn reactions_of_others_stay_without_moderation_rights() {
+        // In a DM nobody moderates.
+        let (mut a, m) = dm();
+        let thumbs = Emoji::unicode("👍");
+        send(&mut a, MsgUi::React(m, thumbs.clone()));
+        send(&mut a, MsgUi::ClearReactions(m));
+        let msg = a.chat.message(mock::DM_ALICE, m).expect("message");
+        assert!(msg.reactions.iter().any(|r| r.emoji == thumbs));
     }
 
     #[test]

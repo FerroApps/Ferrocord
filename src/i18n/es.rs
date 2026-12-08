@@ -2094,4 +2094,10 @@ pub static ES: &[(&str, &str)] = &[
         "Could not create the thread: {e}",
         "No se pudo crear el hilo: {e}",
     ),
+    ("Remove All Reactions", "Quitar todas las reacciones"),
+    ("Remove this reaction", "Quitar esta reacción"),
+    (
+        "Could not remove the reaction: {error}",
+        "No se pudo quitar la reacción: {error}",
+    ),
 ];
