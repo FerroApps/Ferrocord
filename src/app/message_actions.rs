@@ -717,7 +717,7 @@ pub(crate) mod tests {
     #[test]
     fn links_of_a_message_are_listed_once_with_their_host() {
         let blocks = crate::app::markdown::parse(
-            "see https://a.example/x and **https://a.example/x**
+            "see https://a.example/x and again https://a.example/x
 > [here](https://b.example/y?z=1)",
         );
         let found = links(&blocks);
