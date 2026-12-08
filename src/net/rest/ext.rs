@@ -108,6 +108,19 @@ impl RestClient {
             .ok_or_else(|| Error::Protocol("invite without a server".into()))
     }
 
+    /// `GET /guilds/{guild}/scheduled-events/{event}?with_user_count=true`.
+    pub async fn scheduled_event(
+        &self,
+        guild: GuildId,
+        event: Snowflake,
+    ) -> Result<crate::net::content::ScheduledEvent> {
+        let path = format!("/guilds/{guild}/scheduled-events/{event}?with_user_count=true");
+        let v = self.request(Method::GET, &path, None).await?;
+        serde_json::from_value::<crate::net::content::WireScheduledEvent>(v)
+            .map(Into::into)
+            .map_err(|_| Error::Protocol("unreadable event".into()))
+    }
+
     /// `POST /invites/{code}` — joins the server. A captcha demand comes
     /// back as [`Error::CaptchaRequired`]; Ferrocord never solves it.
     pub async fn join_invite(

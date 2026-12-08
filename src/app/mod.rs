@@ -2368,6 +2368,10 @@ impl App {
             Done::Admin(d) => self.on_admin_done(d),
             Done::Media(d) => self.on_media_done(d),
             Done::InviteCard(code, found) => self.on_invite_card(code, found),
+            Done::EventCard(event, found) => {
+                self.on_event_card(event, found);
+                Task::none()
+            }
             Done::Preview(id, bytes) => {
                 self.on_preview(id, bytes);
                 Task::none()

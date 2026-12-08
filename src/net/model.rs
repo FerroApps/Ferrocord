@@ -803,6 +803,7 @@ pub struct MessageExtra {
     pub poll: Option<crate::net::content::Poll>,
     pub components: Vec<crate::net::content::Component>,
     pub interaction: Option<crate::net::content::Interaction>,
+    pub thread: Option<crate::net::content::ThreadInfo>,
 }
 
 impl fmt::Debug for Message {
@@ -890,6 +891,9 @@ impl Message {
         {
             self.extra.get_or_insert_default().components.clone_from(c);
         }
+        if let Some(t) = &p.thread {
+            self.set_thread(t.clone());
+        }
         self.edited |= p.edited;
     }
 
@@ -899,6 +903,14 @@ impl Message {
 
     pub fn interaction(&self) -> Option<&crate::net::content::Interaction> {
         self.extra.as_ref()?.interaction.as_ref()
+    }
+
+    pub fn thread(&self) -> Option<&crate::net::content::ThreadInfo> {
+        self.extra.as_ref()?.thread.as_ref()
+    }
+
+    pub fn set_thread(&mut self, thread: crate::net::content::ThreadInfo) {
+        self.extra.get_or_insert_default().thread = Some(thread);
     }
 
     pub fn poll(&self) -> Option<&crate::net::content::Poll> {
@@ -924,6 +936,7 @@ pub struct MessagePatch {
     pub edited: bool,
     pub poll: Option<crate::net::content::Poll>,
     pub components: Option<Vec<crate::net::content::Component>>,
+    pub thread: Option<crate::net::content::ThreadInfo>,
 }
 
 /// Read state of one channel.

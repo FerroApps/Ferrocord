@@ -885,6 +885,8 @@ pub struct WireMessage {
     #[serde(default, deserialize_with = "super::cosmetics::lenient")]
     pub interaction_metadata: Option<super::content::WireInteraction>,
     #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub thread: Option<super::content::WireThread>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
     pub components: Option<Vec<Value>>,
 }
 
@@ -1053,6 +1055,7 @@ impl WireMessage {
             extra.forwarded_from = forwarded_from;
         }
         extra.poll = self.poll.map(Into::into);
+        extra.thread = self.thread.map(Into::into);
         extra.interaction =
             super::content::interaction(self.interaction, self.interaction_metadata);
         extra.components = super::content::components(self.components.unwrap_or_default());
@@ -1127,6 +1130,7 @@ impl WireMessage {
             flags: self.flags,
             poll: self.poll.map(Into::into),
             components: self.components.map(super::content::components),
+            thread: self.thread.map(Into::into),
         }
     }
 }

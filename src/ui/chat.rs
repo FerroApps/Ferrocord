@@ -441,6 +441,13 @@ fn message<'a>(
             body = body.push(card);
         }
     }
+    if let Some(t) = m.thread() {
+        body = body.push(super::link_cards::thread_card(
+            app,
+            m.guild_id.or(c.guild_id),
+            t,
+        ));
+    }
     if !m.components().is_empty() {
         body = body.push(super::components::view(app, m));
     }

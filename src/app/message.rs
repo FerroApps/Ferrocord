@@ -291,6 +291,11 @@ pub enum Ui {
 /// Completion of a `Task`.
 #[derive(Debug, Clone)]
 pub enum Done {
+    /// The event behind a card (`None`: gone or not visible).
+    EventCard(
+        crate::net::model::Snowflake,
+        Option<Box<crate::net::content::ScheduledEvent>>,
+    ),
     /// The invite behind a card (`None`: invalid).
     InviteCard(String, Option<Box<crate::net::extras::InvitePreview>>),
     /// A text attachment arrived (`None`: it failed).

@@ -202,6 +202,88 @@ pub fn interaction(
     })
 }
 
+/// The thread started from a message.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ThreadInfo {
+    pub id: super::model::ChannelId,
+    pub name: String,
+    pub message_count: u32,
+}
+
+impl std::fmt::Debug for ThreadInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ThreadInfo({})", self.id)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WireThread {
+    pub id: super::model::ChannelId,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub message_count: u32,
+}
+
+impl From<WireThread> for ThreadInfo {
+    fn from(w: WireThread) -> Self {
+        Self {
+            id: w.id,
+            name: w.name,
+            message_count: w.message_count,
+        }
+    }
+}
+
+/// A scheduled server event, for the card of a link to it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ScheduledEvent {
+    pub name: String,
+    pub start_ms: Option<u64>,
+    /// "Interested" count.
+    pub users: Option<u32>,
+    /// Where it happens, for events outside Discord.
+    pub location: Option<String>,
+    pub channel_id: Option<super::model::ChannelId>,
+}
+
+impl std::fmt::Debug for ScheduledEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ScheduledEvent")
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireEventPlace {
+    #[serde(default)]
+    pub location: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WireScheduledEvent {
+    pub name: String,
+    #[serde(default)]
+    pub scheduled_start_time: Option<String>,
+    #[serde(default)]
+    pub user_count: Option<u32>,
+    #[serde(default)]
+    pub entity_metadata: Option<WireEventPlace>,
+    #[serde(default)]
+    pub channel_id: Option<super::model::ChannelId>,
+}
+
+impl From<WireScheduledEvent> for ScheduledEvent {
+    fn from(w: WireScheduledEvent) -> Self {
+        Self {
+            name: w.name,
+            start_ms: w.scheduled_start_time.as_deref().and_then(parse_rfc3339_ms),
+            users: w.user_count,
+            location: w.entity_metadata.and_then(|m| m.location),
+            channel_id: w.channel_id,
+        }
+    }
+}
+
 /// Bounds on a component tree (Discord allows 40 components in all).
 const MAX_CHILDREN: usize = 40;
 const MAX_DEPTH: u8 = 4;
@@ -450,6 +532,25 @@ mod tests {
         .unwrap();
         assert_eq!((i.name.as_str(), i.user.username.as_str()), ("play", "ana"));
         assert!(interaction(None, None).is_none());
+    }
+
+    #[test]
+    fn events_and_threads_come_off_the_wire() {
+        let e: ScheduledEvent = serde_json::from_value::<WireScheduledEvent>(serde_json::json!({
+            "name": "Game night", "scheduled_start_time": "2030-01-01T20:00:00+00:00",
+            "user_count": 4, "entity_metadata": {"location": "Park"}
+        }))
+        .unwrap()
+        .into();
+        assert_eq!((e.name.as_str(), e.users), ("Game night", Some(4)));
+        assert_eq!(e.location.as_deref(), Some("Park"));
+        assert!(e.start_ms.is_some());
+        let t: ThreadInfo = serde_json::from_value::<WireThread>(
+            serde_json::json!({"id": "9", "name": "plans", "message_count": 3}),
+        )
+        .unwrap()
+        .into();
+        assert_eq!((t.name.as_str(), t.message_count), ("plans", 3));
     }
 
     #[test]

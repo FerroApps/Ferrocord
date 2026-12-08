@@ -1,4 +1,5 @@
-//! Cards under messages that link to something on Discord: invites. What to
+//! Cards under messages that link to something on Discord: invites, channels
+//! (and threads) and scheduled events. What to
 //! show is found in the text; the details are fetched once per link and kept
 //! in a bounded cache.
 
@@ -7,7 +8,9 @@ use std::collections::HashMap;
 use iced::Task;
 
 use super::{App, Done, Message};
+use crate::net::content::ScheduledEvent;
 use crate::net::extras::{InvitePreview, parse_invite_code};
+use crate::net::model::{ChannelId, GuildId, MessageId, Snowflake};
 
 /// Cards drawn under one message.
 const MAX_PER_MESSAGE: usize = 3;
@@ -17,6 +20,14 @@ const MAX_CACHED: usize = 200;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Link {
     Invite(String),
+    Channel {
+        channel: ChannelId,
+        message: Option<MessageId>,
+    },
+    Event {
+        guild: GuildId,
+        event: Snowflake,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +41,7 @@ pub enum Lookup<T> {
 #[derive(Debug, Default)]
 pub struct Cards {
     pub invites: HashMap<String, Lookup<InvitePreview>>,
+    pub events: HashMap<Snowflake, Lookup<ScheduledEvent>>,
 }
 
 /// The Discord links of a message, in order and without repeats. Links in
@@ -81,7 +93,35 @@ fn link(word: &str) -> Option<Link> {
     if is_invite {
         return parse_invite_code(word).map(Link::Invite);
     }
-    None
+    // Only full web links from here on.
+    if !word.starts_with("https://") {
+        return None;
+    }
+    let rest = rest
+        .strip_prefix("ptb.")
+        .or_else(|| rest.strip_prefix("canary."))
+        .unwrap_or(rest);
+    let path = rest
+        .strip_prefix("discord.com/")
+        .or_else(|| rest.strip_prefix("discordapp.com/"))?;
+    let path = path.split(['?', '#']).next()?;
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let id = |s: &str| s.parse::<u64>().ok().filter(|n| *n > 0).map(Snowflake);
+    match parts.as_slice() {
+        ["channels", g, c] if *g == "@me" || id(g).is_some() => Some(Link::Channel {
+            channel: id(c)?,
+            message: None,
+        }),
+        ["channels", g, c, m] if *g == "@me" || id(g).is_some() => Some(Link::Channel {
+            channel: id(c)?,
+            message: Some(id(m)?),
+        }),
+        ["events", g, e] => Some(Link::Event {
+            guild: id(g)?,
+            event: id(e)?,
+        }),
+        _ => None,
+    }
 }
 
 impl App {
@@ -103,6 +143,27 @@ impl App {
         let mut tasks = Vec::new();
         for l in wanted {
             match l {
+                // Drawn from what the app already knows.
+                Link::Channel { .. } => {}
+                Link::Event { guild, event } => {
+                    // Only events of our own servers can be read.
+                    if self.cfg.mock
+                        || self.cards.events.contains_key(&event)
+                        || tasks.len() >= 5
+                        || !self.chat.guilds.iter().any(|g| g.id == guild)
+                    {
+                        continue;
+                    }
+                    if self.cards.events.len() >= MAX_CACHED {
+                        self.cards.events.clear();
+                    }
+                    self.cards.events.insert(event, Lookup::Loading);
+                    let rest = self.rest.clone();
+                    tasks.push(Task::perform(
+                        async move { rest.scheduled_event(guild, event).await.ok() },
+                        move |found| Message::Done(Done::EventCard(event, found.map(Box::new))),
+                    ));
+                }
                 Link::Invite(code) => {
                     if self.cards.invites.contains_key(&code) || tasks.len() >= 5 {
                         continue;
@@ -129,6 +190,11 @@ impl App {
             }
         }
         Task::batch(tasks)
+    }
+
+    pub(super) fn on_event_card(&mut self, event: Snowflake, found: Option<Box<ScheduledEvent>>) {
+        let found = found.map_or(Lookup::Gone, |e| Lookup::Ready(*e));
+        self.cards.events.insert(event, found);
     }
 
     pub(super) fn on_invite_card(
@@ -174,6 +240,32 @@ mod tests {
         ] {
             assert_eq!(links(text), [], "{text}");
         }
+    }
+
+    #[test]
+    fn channel_message_and_event_links_are_recognised() {
+        assert_eq!(
+            links("https://discord.com/channels/1/2 https://ptb.discord.com/channels/@me/3/4"),
+            [
+                Link::Channel {
+                    channel: Snowflake(2),
+                    message: None
+                },
+                Link::Channel {
+                    channel: Snowflake(3),
+                    message: Some(Snowflake(4))
+                },
+            ]
+        );
+        assert_eq!(
+            links("https://discord.com/events/1/9"),
+            [Link::Event {
+                guild: Snowflake(1),
+                event: Snowflake(9)
+            }]
+        );
+        assert_eq!(links("https://discord.com/channels/x/y"), []);
+        assert_eq!(links("https://evil.example/discord.com/channels/1/2"), []);
     }
 
     #[test]

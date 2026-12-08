@@ -2061,4 +2061,11 @@ pub static ES: &[(&str, &str)] = &[
         "En línea: {online} • Miembros: {members}",
     ),
     ("Go to server", "Ir al servidor"),
+    ("LINKED MESSAGE", "MENSAJE ENLAZADO"),
+    ("LINKED CHANNEL", "CANAL ENLAZADO"),
+    ("Starts: {time}", "Empieza: {time}"),
+    ("Interested: {count}", "Interesados: {count}"),
+    ("SERVER EVENT", "EVENTO DEL SERVIDOR"),
+    ("Messages: {count}", "Mensajes: {count}"),
+    ("THREAD", "HILO"),
 ];
