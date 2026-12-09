@@ -11,13 +11,15 @@ use super::theme::{self, INTER_MEDIUM};
 use super::{El, ui};
 use crate::app::channel_admin::{ChannelUi, EditForm};
 use crate::app::channel_settings::{
-    ChannelTab, Confirm, PermChange, PermUi, TargetChoice, Tri, addable_targets, category_of,
-    dirty, listed_targets, locks_out, same_overwrites, tri,
+    ChannelTab, Confirm, Fetch, InviteUi, PermChange, PermUi, TargetChoice, Tri, addable_targets,
+    category_of, dirty, listed_targets, locks_out, same_overwrites, tri,
 };
-use crate::app::permissions::{self, VIEW_CHANNEL};
+use crate::app::permissions::{self, CREATE_INSTANT_INVITE, VIEW_CHANNEL};
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
+use crate::net::rest::channel_settings::Invite;
+use crate::net::rest::guild::invite_url;
 
 /// Height the scrolling part of a tab may take.
 pub(super) const TAB_HEIGHT: f32 = 420.0;
@@ -43,6 +45,7 @@ pub(super) fn tab_bar<'a>(app: &'a App, f: &'a EditForm) -> Option<El<'a>> {
         let name = match tab {
             ChannelTab::Overview => tr("Overview"),
             ChannelTab::Permissions => tr("Permissions"),
+            ChannelTab::Invites => tr("Invites"),
         };
         r = r.push(
             button(text(name).size(t.metrics.font_s).font(INTER_MEDIUM))
@@ -105,6 +108,15 @@ pub(super) fn confirm<'a>(app: &'a App, f: &'a EditForm, what: &'a Confirm) -> E
             tr("Save these permissions?").to_owned(),
             tr("Save Anyway"),
             Some(change.clone()),
+        ),
+        Confirm::Revoke(code) => (
+            tr("Revoke Invite"),
+            trf(
+                tr("Revoke the invite {link}? Nobody will be able to join with it."),
+                &[("link", &invite_url(&code.0))],
+            ),
+            tr("Revoke"),
+            None,
         ),
     };
     let mut col = column![
@@ -296,6 +308,104 @@ pub(super) fn permissions_page<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
         .max_height(TAB_HEIGHT),
         error_line(app, &f.error),
         footer,
+    ]
+    .spacing(12)
+    .into()
+}
+
+/// A small icon button of a list row.
+pub(super) fn row_button<'a>(app: &App, i: Icon, msg: Option<Message>) -> El<'a> {
+    let p = app.theme.palette;
+    let b = button(icon(i, 16.0, p.text_secondary))
+        .padding(6)
+        .style(theme::icon_button(p));
+    match msg {
+        Some(m) => b.on_press(m),
+        None => b,
+    }
+    .into()
+}
+
+/// What an invite says under its link.
+fn invite_details(i: &Invite, now_ms: u64) -> String {
+    let mut parts = Vec::new();
+    if let Some(name) = &i.inviter {
+        parts.push(trf(tr("By {name}"), &[("name", name)]));
+    }
+    parts.push(if i.max_uses == 0 {
+        trf(tr("Uses: {uses}"), &[("uses", &i.uses)])
+    } else {
+        trf(
+            tr("Uses: {uses} of {max}"),
+            &[("uses", &i.uses), ("max", &i.max_uses)],
+        )
+    });
+    parts.push(match i.expires_ms {
+        Some(ms) => trf(
+            tr("Expires: {time}"),
+            &[("time", &super::format_timestamp(ms, now_ms))],
+        ),
+        None => tr("Never expires").to_owned(),
+    });
+    if i.temporary {
+        parts.push(tr("Temporary membership").to_owned());
+    }
+    parts.join(" · ")
+}
+
+pub(super) fn invites_page<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let mut list = column![].spacing(8);
+    match &f.invites {
+        Fetch::Idle => {}
+        Fetch::Loading => list = list.push(note(app, tr("Loading…"))),
+        Fetch::Ready(invites) if invites.is_empty() => {
+            list = list.push(note(app, tr("This channel has no invites.")));
+        }
+        Fetch::Ready(invites) => {
+            let now = crate::mock::now_ms();
+            for i in invites {
+                let msg = |u: InviteUi| (!f.busy).then(|| cu(ChannelUi::Invite(u)));
+                list = list.push(
+                    row![
+                        column![
+                            text(invite_url(&i.code.0))
+                                .size(t.metrics.font_s)
+                                .color(p.text_normal),
+                            note(app, invite_details(i, now)),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        row_button(app, Icon::Copy, msg(InviteUi::Copy(i.code.clone()))),
+                        row_button(app, Icon::Trash, msg(InviteUi::AskRevoke(i.code.clone()))),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                );
+            }
+        }
+    }
+    let can_create = app.chat.channel_permissions(f.channel) & CREATE_INSTANT_INVITE != 0;
+    column![
+        container(scrollable(
+            container(list)
+                .width(Length::Fill)
+                .padding(Padding::default().right(12))
+        ))
+        .max_height(TAB_HEIGHT),
+        error_line(app, &f.error),
+        row![
+            note(app, tr("New invites last 7 days with no use limit.")),
+            Space::new().width(Length::Fill),
+            primary(
+                app,
+                tr("Create Invite"),
+                (can_create && !f.busy).then_some(Ui::Channel(ChannelUi::Invite(InviteUi::Create))),
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
     ]
     .spacing(12)
     .into()

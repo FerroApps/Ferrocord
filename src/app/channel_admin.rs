@@ -6,7 +6,9 @@
 
 use iced::Task;
 
-use super::channel_settings::{ChannelTab, Confirm, PermChange, PermUi};
+use super::channel_settings::{
+    ChannelTab, Confirm, Fetch, InviteDone, InviteUi, PermChange, PermUi,
+};
 use super::guild_admin::admin_error_text;
 use super::permissions::MANAGE_CHANNELS;
 use super::state::ChatState;
@@ -14,6 +16,7 @@ use super::{App, Done, Message, View};
 use crate::i18n::{tr, trf};
 use crate::net::Event;
 use crate::net::model::*;
+use crate::net::rest::channel_settings::Invite;
 use crate::net::rest::guild::{ChannelEdit, NewChannel, NewKind};
 
 /// Longest channel name Discord accepts.
@@ -55,6 +58,7 @@ pub enum ChannelUi {
     /// Another page of Edit Channel.
     Tab(ChannelTab),
     Perm(PermUi),
+    Invite(InviteUi),
     /// Answers the question of [`Confirm`].
     Confirm,
     CancelConfirm,
@@ -174,6 +178,10 @@ pub enum ChannelDone {
         change: PermChange,
         result: Result<(), String>,
     },
+    Invites {
+        channel: ChannelId,
+        done: InviteDone,
+    },
 }
 
 /// An entry of the category picker.
@@ -249,6 +257,7 @@ pub struct EditForm {
     pub tab: ChannelTab,
     /// Permissions tab: the selected role's or member's overwrite as edited.
     pub draft: Option<PermissionOverwrite>,
+    pub invites: Fetch<Invite>,
     /// A question to answer before something destructive is sent.
     pub confirm: Option<Confirm>,
     pub busy: bool,
@@ -273,6 +282,7 @@ impl EditForm {
             original_slowmode: c.slowmode,
             tab: ChannelTab::Overview,
             draft: None,
+            invites: Fetch::Idle,
             confirm: None,
             busy: false,
             error: None,
@@ -608,6 +618,7 @@ impl App {
             }
             ChannelUi::Tab(tab) => self.set_channel_tab(tab),
             ChannelUi::Perm(u) => self.update_channel_perms(u),
+            ChannelUi::Invite(u) => self.update_channel_invites(u),
             ChannelUi::Confirm => self.confirm_channel_change(),
             ChannelUi::CancelConfirm => {
                 if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut() {
@@ -939,6 +950,10 @@ impl App {
                 result,
             } => {
                 self.on_overwrites_done(channel, change, result);
+                Task::none()
+            }
+            ChannelDone::Invites { channel, done } => {
+                self.on_invite_done(channel, done);
                 Task::none()
             }
         }

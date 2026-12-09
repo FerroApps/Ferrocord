@@ -1,19 +1,52 @@
 //! The tabs of Edit Channel beyond the overview. Permissions: the channel's
 //! overwrites per role and member, the private switch and "sync with
-//! category". Nothing is sent without an explicit press, and anything that
-//! removes an overwrite or the user's own access asks first. As in the
-//! official client, only permissions the user has can be changed.
+//! category". Invites: the channel's invites, a new one, copy and revoke.
+//! Lists are fetched only when their tab is opened. Nothing is changed
+//! without an explicit press, and anything destructive (or that removes the
+//! user's own access) asks first. As in the official client, only
+//! permissions the user has can be changed.
 
 use iced::Task;
 
 use super::channel_admin::{ChannelDialog, ChannelDone, EditForm};
 use super::guild_admin::admin_error_text;
-use super::permissions::{self, MANAGE_CHANNELS, MANAGE_ROLES, VIEW_CHANNEL};
+use super::permissions::{
+    self, CREATE_INSTANT_INVITE, MANAGE_CHANNELS, MANAGE_ROLES, VIEW_CHANNEL,
+};
 use super::state::ChatState;
 use super::{App, Done, Message};
 use crate::i18n::tr;
 use crate::net::Event;
 use crate::net::model::*;
+use crate::net::rest::channel_settings::{Invite, InviteCode};
+use crate::net::rest::guild::invite_url;
+
+/// A list a tab shows, fetched when the tab is opened.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Fetch<T> {
+    #[default]
+    Idle,
+    Loading,
+    Ready(Vec<T>),
+}
+
+/// UI events of the Invites tab.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InviteUi {
+    Create,
+    Copy(InviteCode),
+    AskRevoke(InviteCode),
+}
+
+/// Answers of the Invites tab's calls.
+#[derive(Debug, Clone)]
+pub enum InviteDone {
+    List(Result<Vec<Invite>, String>),
+    Revoked {
+        code: InviteCode,
+        result: Result<(), String>,
+    },
+}
 
 /// Pages of the Edit Channel dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -21,6 +54,7 @@ pub enum ChannelTab {
     #[default]
     Overview,
     Permissions,
+    Invites,
 }
 
 /// The state of one permission in an overwrite.
@@ -54,6 +88,8 @@ pub enum Confirm {
     Sync,
     /// A change that takes away the user's own access.
     Lockout(PermChange),
+    /// Revoking an invite.
+    Revoke(InviteCode),
 }
 
 /// A change to a channel's overwrites.
@@ -290,6 +326,14 @@ impl App {
         if bits & MANAGE_ROLES != 0 {
             tabs.push(ChannelTab::Permissions);
         }
+        let category = self
+            .chat
+            .channels
+            .get(&c)
+            .is_some_and(|ch| ch.kind == ChannelKind::Category);
+        if bits & MANAGE_CHANNELS != 0 && !category {
+            tabs.push(ChannelTab::Invites);
+        }
         tabs
     }
 
@@ -322,8 +366,125 @@ impl App {
             if tab == ChannelTab::Permissions && f.draft.is_none() {
                 f.draft = everyone;
             }
+            if tab == ChannelTab::Invites && f.invites == Fetch::Idle {
+                f.invites = Fetch::Loading;
+                return self.load_invites(c, false);
+            }
         }
         Task::none()
+    }
+
+    /// Fetches the invites of `c`, after making one when `create` is set.
+    fn load_invites(&self, c: ChannelId, create: bool) -> Task<Message> {
+        let done = move |r| {
+            Message::Done(Done::Channel(ChannelDone::Invites {
+                channel: c,
+                done: InviteDone::List(r),
+            }))
+        };
+        if self.cfg.mock {
+            return Task::done(done(Ok(mock_invites(create))));
+        }
+        let rest = self.rest.clone();
+        Task::perform(
+            async move {
+                let made = if create {
+                    rest.create_invite(c).await.map(drop)
+                } else {
+                    Ok(())
+                };
+                match made {
+                    Ok(()) => rest.channel_invites(c).await,
+                    Err(e) => Err(e),
+                }
+            },
+            move |r: crate::error::Result<Vec<Invite>>| done(r.map_err(|e| admin_error_text(&e))),
+        )
+    }
+
+    pub(super) fn update_channel_invites(&mut self, u: InviteUi) -> Task<Message> {
+        let Some(c) = self
+            .edit_form()
+            .filter(|f| f.tab == ChannelTab::Invites)
+            .map(|f| f.channel)
+        else {
+            return Task::none();
+        };
+        let bits = self.chat.channel_permissions(c);
+        match u {
+            InviteUi::Copy(code) => {
+                self.toast = Some(tr("Invite link copied").to_owned());
+                return iced::clipboard::write(invite_url(&code.0));
+            }
+            InviteUi::Create => {
+                if bits & CREATE_INSTANT_INVITE != 0
+                    && let Some(f) = self.edit_form()
+                    && !f.busy
+                {
+                    f.busy = true;
+                    f.error = None;
+                    return self.load_invites(c, true);
+                }
+            }
+            InviteUi::AskRevoke(code) => {
+                if bits & MANAGE_CHANNELS != 0 && self.edit_form().is_some_and(|f| !f.busy) {
+                    self.ask_confirm(Confirm::Revoke(code));
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn revoke_invite(&mut self, c: ChannelId, code: InviteCode) -> Task<Message> {
+        if self.chat.channel_permissions(c) & MANAGE_CHANNELS == 0 {
+            return Task::none();
+        }
+        let Some(f) = self.edit_form() else {
+            return Task::none();
+        };
+        f.busy = true;
+        f.error = None;
+        let sent = code.clone();
+        let done = move |result| {
+            Message::Done(Done::Channel(ChannelDone::Invites {
+                channel: c,
+                done: InviteDone::Revoked {
+                    code: code.clone(),
+                    result,
+                },
+            }))
+        };
+        if self.cfg.mock {
+            return Task::done(done(Ok(())));
+        }
+        let rest = self.rest.clone();
+        Task::perform(async move { rest.revoke_invite(&sent).await }, move |r| {
+            done(r.map_err(|e| admin_error_text(&e)))
+        })
+    }
+
+    pub(super) fn on_invite_done(&mut self, channel: ChannelId, done: InviteDone) {
+        let Some(f) = self.edit_form().filter(|f| f.channel == channel) else {
+            return;
+        };
+        f.busy = false;
+        match done {
+            InviteDone::List(Ok(list)) => f.invites = Fetch::Ready(list),
+            InviteDone::List(Err(e)) => {
+                if f.invites == Fetch::Loading {
+                    f.invites = Fetch::Idle;
+                }
+                f.error = Some(e);
+            }
+            InviteDone::Revoked { code, result } => match result {
+                Ok(()) => {
+                    if let Fetch::Ready(list) = &mut f.invites {
+                        list.retain(|i| i.code != code);
+                    }
+                }
+                Err(e) => f.error = Some(e),
+            },
+        }
     }
 
     pub(super) fn update_channel_perms(&mut self, u: PermUi) -> Task<Message> {
@@ -435,6 +596,7 @@ impl App {
                 self.send_perm_change(c, PermChange::Replace(all))
             }
             Confirm::Lockout(change) => self.send_perm_change(c, change),
+            Confirm::Revoke(code) => self.revoke_invite(c, code),
         }
     }
 
@@ -504,6 +666,27 @@ impl App {
             }
         }
     }
+}
+
+/// The invites `--mock` shows.
+fn mock_invites(created: bool) -> Vec<Invite> {
+    let invite = |code: &str, uses, max_uses, expires_ms| Invite {
+        code: InviteCode(code.to_owned()),
+        inviter: Some("Alice".to_owned()),
+        uses,
+        max_uses,
+        expires_ms,
+        temporary: false,
+    };
+    let week = crate::mock::now_ms() + 7 * 24 * 60 * 60 * 1000;
+    let mut list = vec![
+        invite("mockAbc", 3, 0, None),
+        invite("mockXyz", 1, 10, Some(week)),
+    ];
+    if created {
+        list.push(invite("mockNew", 0, 0, Some(week)));
+    }
+    list
 }
 
 #[cfg(test)]
@@ -632,6 +815,32 @@ mod tests {
         done(&mut a, PermChange::Replace(vec![o]));
         assert_eq!(a.chat.channels[&HELP].overwrites, vec![o]);
         assert_eq!(form(&a).draft, Some(o));
+    }
+
+    #[test]
+    fn invites_load_and_revoke_after_asking() {
+        let mut a = app();
+        cu(&mut a, ChannelUi::Tab(ChannelTab::Invites));
+        assert_eq!(form(&a).invites, Fetch::Loading);
+        a.on_invite_done(HELP, InviteDone::List(Ok(mock_invites(false))));
+        let code = InviteCode("mockAbc".into());
+        cu(&mut a, ChannelUi::Invite(InviteUi::AskRevoke(code.clone())));
+        assert_eq!(form(&a).confirm, Some(Confirm::Revoke(code.clone())));
+        assert!(!form(&a).busy);
+        cu(&mut a, ChannelUi::Confirm);
+        assert!(form(&a).busy);
+        a.on_invite_done(
+            HELP,
+            InviteDone::Revoked {
+                code: code.clone(),
+                result: Ok(()),
+            },
+        );
+        let Fetch::Ready(list) = &form(&a).invites else {
+            panic!("no list");
+        };
+        assert!(list.iter().all(|i| i.code != code));
+        assert_eq!(list.len(), 1);
     }
 
     #[test]

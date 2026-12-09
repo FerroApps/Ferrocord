@@ -2611,4 +2611,26 @@ pub static ES: &[(&str, &str)] = &[
         "Members can send one message in this time, unless they can bypass it.",
         "Cada miembro puede enviar un mensaje en este tiempo, salvo que pueda saltárselo.",
     ),
+    ("Invite link copied", "Enlace de invitación copiado"),
+    ("Invites", "Invitaciones"),
+    ("Revoke Invite", "Revocar invitación"),
+    (
+        "Revoke the invite {link}? Nobody will be able to join with it.",
+        "¿Revocar la invitación {link}? Nadie podrá unirse con ella.",
+    ),
+    ("Revoke", "Revocar"),
+    ("By {name}", "De {name}"),
+    ("Uses: {uses}", "Usos: {uses}"),
+    ("Uses: {uses} of {max}", "Usos: {uses} de {max}"),
+    ("Expires: {time}", "Caduca: {time}"),
+    ("Never expires", "No caduca"),
+    ("Temporary membership", "Miembro temporal"),
+    (
+        "This channel has no invites.",
+        "Este canal no tiene invitaciones.",
+    ),
+    (
+        "New invites last 7 days with no use limit.",
+        "Las invitaciones nuevas duran 7 días sin límite de usos.",
+    ),
 ];

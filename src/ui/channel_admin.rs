@@ -222,9 +222,16 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
     if let Some(bar) = super::channel_settings::tab_bar(app, f) {
         col = col.push(bar);
     }
-    if f.tab == ChannelTab::Permissions {
-        let page = super::channel_settings::permissions_page(app, f);
-        return card(app, col.push(page), 640.0);
+    match f.tab {
+        ChannelTab::Overview => {}
+        ChannelTab::Permissions => {
+            let page = super::channel_settings::permissions_page(app, f);
+            return card(app, col.push(page), 640.0);
+        }
+        ChannelTab::Invites => {
+            let page = super::channel_settings::invites_page(app, f);
+            return card(app, col.push(page), 560.0);
+        }
     }
     col = col.push(
         column![
