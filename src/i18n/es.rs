@@ -335,6 +335,7 @@ pub static ES: &[(&str, &str)] = &[
     ("Mark As Read", "Marcar como leído"),
     ("Channel", "Canal"),
     ("Server", "Servidor"),
+    ("Invite to Channel", "Invitar al canal"),
     ("Conversation", "Conversación"),
     ("Copy Channel ID", "Copiar ID del canal"),
     ("Unmute Server", "Reactivar servidor"),

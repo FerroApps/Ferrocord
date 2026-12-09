@@ -293,6 +293,25 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
             }
         }
     }
+    if ch.kind != ChannelKind::Category {
+        if let Some(g) = ch.guild_id
+            && app.chat.invite_channel(g, Some(c)) == Some(c)
+        {
+            rows.push(Row::item(
+                Icon::Users,
+                tr("Invite to Channel"),
+                Ui::Admin(AdminUi::OpenInviteTo(g, c)),
+            ));
+        }
+        let scope = ch
+            .guild_id
+            .map_or_else(|| "@me".to_string(), |g| g.to_string());
+        rows.push(Row::item(
+            Icon::Copy,
+            tr("Copy Link"),
+            Ui::CopyToClipboard(format!("https://discord.com/channels/{scope}/{c}")),
+        ));
+    }
     rows.extend(channel_admin_rows(app, ch));
     if matches!(rows.first(), Some(Row::Separator)) {
         rows.remove(0);
