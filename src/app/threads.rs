@@ -31,6 +31,8 @@ pub enum ThreadUi {
     /// Opens a thread from the list: selects it, joining it first when it
     /// is archived and the user may unarchive (sending a message does it).
     Open(ChannelId),
+    /// "Continue" on the age-restricted notice of a channel.
+    AgeContinue(ChannelId),
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +53,8 @@ pub struct ThreadState {
     pub confirm_delete: Option<ChannelId>,
     /// A thread just created: opened as soon as the gateway announces it.
     pub pending_open: Option<ChannelId>,
+    /// Age-restricted channels the user chose to continue to (this run).
+    pub age_ok: std::collections::HashSet<ChannelId>,
     /// Channel whose archived threads were asked for last.
     pub list_for: Option<ChannelId>,
     pub loading: bool,
@@ -108,6 +112,17 @@ impl App {
         c.thread.is_some().then_some(c)
     }
 
+    /// Whether `c` (or, for a thread, its parent) is age-restricted and
+    /// the user has not continued to it yet.
+    pub fn age_gated(&self, c: &Channel) -> bool {
+        let root = c
+            .thread
+            .and_then(|_| c.parent_id)
+            .and_then(|p| self.chat.channels.get(&p))
+            .unwrap_or(c);
+        root.nsfw && !self.threads.age_ok.contains(&root.id)
+    }
+
     pub fn thread_rights(&self, t: &Channel) -> ThreadRights {
         let bits = self.chat.channel_permissions(t.id);
         rights(bits, t.thread.unwrap_or_default(), self.chat.me_id())
@@ -160,6 +175,16 @@ impl App {
                 Task::none()
             }
             ThreadUi::DeleteConfirm(t) => self.delete_thread(t),
+            ThreadUi::AgeContinue(c) => {
+                let root = self
+                    .chat
+                    .channels
+                    .get(&c)
+                    .and_then(|ch| ch.thread.and(ch.parent_id))
+                    .unwrap_or(c);
+                self.threads.age_ok.insert(root);
+                Task::none()
+            }
             ThreadUi::Open(t) => {
                 self.panels.open = None;
                 self.update_ui(Ui::SelectChannel(t))

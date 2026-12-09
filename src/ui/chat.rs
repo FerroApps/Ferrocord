@@ -35,6 +35,7 @@ pub fn view(app: &App) -> El<'_> {
     let p = app.theme.palette;
     let channel = app.open_channel().and_then(|c| app.chat.channels.get(&c));
     let body: El<'_> = match channel {
+        Some(c) if app.age_gated(c) => column![header(app, c), age_gate(app, c)].into(),
         Some(c) => column![
             header(app, c),
             thread_bar(app, c).unwrap_or_else(super::empty),
@@ -1930,5 +1931,42 @@ fn thread_closed<'a>(app: &App, notice: String) -> El<'a> {
     .padding(Padding::from([14, 16]))
     .width(Length::Fill)
     .style(theme::rounded_bg(p.bg_elevated, 8.0))
+    .into()
+}
+
+/// The age-restricted notice that stands in for the messages until the
+/// user continues (the official client asks the same, once per channel).
+fn age_gate<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
+    let p = app.theme.palette;
+    let root = c
+        .thread
+        .and(c.parent_id)
+        .and_then(|id| app.chat.channels.get(&id))
+        .unwrap_or(c);
+    let name = root.name.clone().unwrap_or_default();
+    container(
+        column![
+            icon(Icon::Lock, 48.0, p.text_muted),
+            text(trf(tr("#{name} is age-restricted"), &[("name", &name)]))
+                .size(20)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text),
+            text(tr(
+                "This channel may contain content that is not suitable for everyone. Continue only if you are of legal age."
+            ))
+            .size(14)
+            .color(p.text_secondary),
+            button(text(tr("Continue")).size(14).font(INTER_SEMIBOLD))
+                .padding(Padding::from([8, 24]))
+                .on_press(ui(Ui::Thread(
+                    crate::app::threads::ThreadUi::AgeContinue(c.id)
+                )))
+                .style(theme::primary_button(p)),
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center)
+        .max_width(420),
+    )
+    .center(Length::Fill)
     .into()
 }

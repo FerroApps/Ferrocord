@@ -2212,4 +2212,12 @@ pub static ES: &[(&str, &str)] = &[
     ("Delete Thread", "Borrar hilo"),
     ("Unlock", "Desbloquear"),
     ("Lock", "Bloquear"),
+    (
+        "#{name} is age-restricted",
+        "#{name} tiene restricción de edad",
+    ),
+    (
+        "This channel may contain content that is not suitable for everyone. Continue only if you are of legal age.",
+        "Este canal puede contener contenido no apto para todos. Continúa solo si eres mayor de edad.",
+    ),
 ];
