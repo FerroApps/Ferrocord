@@ -9,6 +9,9 @@ use super::{App, Done, Message, Ui, input};
 use crate::net::extras::{self, MuteDuration};
 use crate::net::model::*;
 
+/// `meta` key of the folded categories (a JSON list of channel ids).
+pub const COLLAPSED_KEY: &str = "collapsed_categories";
+
 /// What a context menu is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CtxTarget {
@@ -73,11 +76,30 @@ impl App {
             Ui::MarkGuildRead(g) => {
                 self.rail.menu = None;
                 self.ctx_menu = None;
+                self.mark_guild_read(g)
+            }
+            Ui::MarkFolderRead(f) => {
+                self.rail.menu = None;
+                let guilds = self
+                    .chat
+                    .folders
+                    .folder(f)
+                    .map(|x| x.guild_ids.clone())
+                    .unwrap_or_default();
+                Task::batch(
+                    guilds
+                        .into_iter()
+                        .map(|g| self.mark_guild_read(g))
+                        .collect::<Vec<_>>(),
+                )
+            }
+            Ui::MarkCategoryRead(cat) => {
+                self.ctx_menu = None;
                 let ids: Vec<ChannelId> = self
                     .chat
                     .channels
                     .values()
-                    .filter(|c| c.guild_id == Some(g) && c.kind.is_textual())
+                    .filter(|c| c.parent_id == Some(cat) && c.kind.is_textual())
                     .filter(|c| self.chat.is_unread(c.id) || self.chat.mention_count(c.id) > 0)
                     .map(|c| c.id)
                     .collect();
@@ -86,6 +108,25 @@ impl App {
                         .map(|c| self.mark_read(c))
                         .collect::<Vec<_>>(),
                 )
+            }
+            Ui::CollapseCategories(g, fold) => {
+                self.ctx_menu = None;
+                let cats: Vec<ChannelId> = self
+                    .chat
+                    .channels
+                    .values()
+                    .filter(|c| c.guild_id == Some(g) && c.kind == ChannelKind::Category)
+                    .map(|c| c.id)
+                    .collect();
+                for c in cats {
+                    if fold {
+                        self.collapsed.insert(c);
+                    } else {
+                        self.collapsed.remove(&c);
+                    }
+                }
+                self.save_collapsed();
+                Task::none()
             }
             Ui::MuteGuild(g, mute) => {
                 let d = mute.then_some(MuteDuration::Forever);
@@ -104,6 +145,39 @@ impl App {
             }
             _ => return None,
         })
+    }
+
+    fn mark_guild_read(&mut self, g: GuildId) -> Task<Message> {
+        let ids: Vec<ChannelId> = self
+            .chat
+            .channels
+            .values()
+            .filter(|c| c.guild_id == Some(g) && c.kind.is_textual())
+            .filter(|c| self.chat.is_unread(c.id) || self.chat.mention_count(c.id) > 0)
+            .map(|c| c.id)
+            .collect();
+        Task::batch(
+            ids.into_iter()
+                .map(|c| self.mark_read(c))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// Remembers the folded categories across restarts.
+    pub(super) fn save_collapsed(&self) {
+        if self.cfg.mock {
+            return;
+        }
+        let mut ids: Vec<u64> = self.collapsed.iter().map(|c| c.0).collect();
+        ids.sort_unstable();
+        match serde_json::to_string(&ids) {
+            Ok(json) => {
+                if let Err(e) = self.store.set_meta(COLLAPSED_KEY, &json) {
+                    tracing::warn!(error = %e, "could not save the folded categories");
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "could not encode the folded categories"),
+        }
     }
 
     /// `Some(d)` mutes the server for `d`, `None` unmutes it.

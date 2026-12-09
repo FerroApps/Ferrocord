@@ -374,6 +374,19 @@ pub fn menu(app: &App) -> Option<(El<'_>, iced::Point)> {
             }
         }
         RailItem::Folder(f) => {
+            let unread = app.chat.folders.folder(f).is_some_and(|x| {
+                x.guild_ids.iter().any(|g| {
+                    let b = app.chat.guild_badge(*g);
+                    b.unread || b.mentions > 0
+                })
+            });
+            if unread {
+                rows.push(Row::item(
+                    Icon::Check,
+                    tr("Mark As Read"),
+                    Ui::MarkFolderRead(f),
+                ));
+            }
             rows.push(Row::item(
                 Icon::Settings,
                 tr("Folder Settings"),

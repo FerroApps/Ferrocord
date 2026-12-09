@@ -382,7 +382,6 @@ impl ChatState {
             .sort_by_key(|g| order.iter().position(|x| *x == g.id).unwrap_or(usize::MAX));
     }
 
-    /// Whether `c` is muted right now (timed mutes expire).
     /// Muted, and not past the end of a timed mute.
     pub fn is_guild_muted(&self, g: GuildId) -> bool {
         self.muted_guilds.contains(&g)
@@ -392,7 +391,18 @@ impl ChatState {
                 .is_none_or(|end| *end > crate::mock::now_ms())
     }
 
+    /// Whether `c` is muted right now (timed mutes expire), itself or
+    /// through its category.
     pub fn is_channel_muted(&self, c: ChannelId) -> bool {
+        self.own_mute(c)
+            || self
+                .channels
+                .get(&c)
+                .and_then(|ch| ch.parent_id)
+                .is_some_and(|p| self.own_mute(p))
+    }
+
+    fn own_mute(&self, c: ChannelId) -> bool {
         self.muted_channels.contains(&c)
             && self
                 .channel_notify

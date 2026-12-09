@@ -346,6 +346,15 @@ impl App {
             .flatten()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
+        let collapsed: HashSet<ChannelId> = store
+            .meta(context::COLLAPSED_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str::<Vec<u64>>(&v).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(Snowflake)
+            .collect();
         let drafts = store
             .meta(composer::DRAFTS_KEY)
             .ok()
@@ -381,7 +390,7 @@ impl App {
             drafts,
             draft_generation: 0,
             last_typing_sent: HashMap::new(),
-            collapsed: HashSet::new(),
+            collapsed,
             revealed_spoilers: HashSet::new(),
             images: images::ImageCache::default(),
             md_cache: std::cell::RefCell::new(HashMap::new()),
@@ -1428,6 +1437,7 @@ impl App {
                 if !self.collapsed.remove(&c) {
                     self.collapsed.insert(c);
                 }
+                self.save_collapsed();
                 Task::none()
             }
             Ui::ComposerChanged(s) => {

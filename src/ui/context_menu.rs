@@ -293,6 +293,69 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
             }
         }
     }
+    if ch.kind == ChannelKind::Category
+        && let Some(g) = ch.guild_id
+    {
+        let unread = app.chat.channels.values().any(|k| {
+            k.parent_id == Some(c)
+                && k.kind.is_textual()
+                && (app.chat.is_unread(k.id) || app.chat.mention_count(k.id) > 0)
+        });
+        if unread {
+            rows.push(Row::item(
+                Icon::Check,
+                tr("Mark As Read"),
+                Ui::MarkCategoryRead(c),
+            ));
+        }
+        if app.collapsed.contains(&c) {
+            rows.push(Row::item(
+                Icon::ChevronDown,
+                tr("Expand Category"),
+                Ui::ToggleCategory(c),
+            ));
+        } else {
+            rows.push(Row::item(
+                Icon::ChevronRight,
+                tr("Collapse Category"),
+                Ui::ToggleCategory(c),
+            ));
+        }
+        rows.push(Row::item(
+            Icon::ChevronRight,
+            tr("Collapse All Categories"),
+            Ui::CollapseCategories(g, true),
+        ));
+        rows.push(Row::item(
+            Icon::ChevronDown,
+            tr("Expand All Categories"),
+            Ui::CollapseCategories(g, false),
+        ));
+        let what = tr("Category");
+        if app.chat.is_channel_muted(c) {
+            rows.push(Row::item(
+                Icon::Bell,
+                trf(tr("Unmute {what}"), &[("what", &what)]),
+                Ui::UnmuteChannel(c),
+            ));
+        } else {
+            for d in TIMED_MUTES {
+                rows.push(Row::item(
+                    Icon::BellOff,
+                    trf(
+                        tr("Mute {what} {when}"),
+                        &[("what", &what), ("when", d.label())],
+                    ),
+                    Ui::MuteChannel(c, d),
+                ));
+            }
+            rows.push(Row::item(
+                Icon::BellOff,
+                trf(tr("Mute {what}"), &[("what", &what)]),
+                Ui::MuteChannel(c, MuteDuration::Forever),
+            ));
+        }
+    }
     if ch.kind != ChannelKind::Category {
         if let Some(g) = ch.guild_id
             && app.chat.invite_channel(g, Some(c)) == Some(c)

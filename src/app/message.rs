@@ -276,6 +276,12 @@ pub enum Ui {
     MarkChannelRead(ChannelId),
     MarkGuildRead(GuildId),
     MuteGuild(GuildId, bool),
+    /// Folds (`true`) or unfolds every category of a server.
+    CollapseCategories(GuildId, bool),
+    /// Marks every channel under a category as read.
+    MarkCategoryRead(ChannelId),
+    /// Marks every server of a rail folder as read.
+    MarkFolderRead(u64),
     SuppressEveryone(GuildId, bool),
     ToggleFolder(u64),
     CreateFolder(GuildId),
