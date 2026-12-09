@@ -205,6 +205,9 @@ pub struct Channel {
     /// A message request Discord filed as spam (`is_spam`).
     #[serde(default)]
     pub spam: bool,
+    /// Slow mode: seconds between two messages of one person (0: off).
+    #[serde(default)]
+    pub slowmode: u32,
 }
 
 /// One channel permission overwrite: a role (or `@everyone`, whose id is

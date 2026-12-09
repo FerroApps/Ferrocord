@@ -6,6 +6,8 @@ pub mod channel_admin;
 pub mod chat;
 pub mod clock;
 pub mod components;
+pub mod compose;
+pub mod compose_preview;
 pub mod context_menu;
 pub mod cosmetics;
 pub mod embeds;
@@ -114,6 +116,7 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(servers::folder_dialog(app).unwrap_or_else(empty));
     layers.push(reactions::dialog(app).unwrap_or_else(empty));
     layers.push(message_actions::dialog(app).unwrap_or_else(empty));
+    layers.push(compose::dialog(app).unwrap_or_else(empty));
     layers.push(friends::switcher(app).unwrap_or_else(empty));
     layers.push(if app.settings_open {
         settings::view(app)
@@ -140,11 +143,11 @@ pub fn view(app: &App) -> El<'_> {
 
 /// Base content + discover page + popup slots + voice user menu + incoming
 /// call + add-server dialog + folder dialog + reactions dialog + message
-/// action dialog +
+/// action dialog + message box dialog +
 /// conversation switcher + settings + server settings + admin dialog +
 /// channel dialog + role/member dialog + link dialog + image viewer +
 /// image menu + full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 11 + 1 + 1 + 1;
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 12 + 1 + 1 + 1;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {

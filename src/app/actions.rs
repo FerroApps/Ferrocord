@@ -291,6 +291,7 @@ impl App {
                     self.load_gif_favorites(),
                     self.request_gif_anims(),
                     self.prefetch_gif_favorites(),
+                    self.fetch_gif_categories(),
                 ])
             }
             Ui::GifPage(page) => {
@@ -567,8 +568,12 @@ impl App {
             self.pending_delete = Some((e.channel, e.message));
             return Task::none();
         }
-        if text.chars().count() > 2000 {
-            self.toast = Some(tr("Messages can be at most 2000 characters.").into());
+        let limit = super::compose::message_limit(self.chat.premium_type);
+        if text.chars().count() > limit {
+            self.toast = Some(trf(
+                tr("Messages can be at most {count} characters."),
+                &[("count", &limit)],
+            ));
             return Task::none();
         }
         self.editing = None;
@@ -683,6 +688,9 @@ impl App {
         if self.friends.switcher.take().is_some() || self.friends.confirm_remove.take().is_some() {
             return Task::none();
         }
+        if self.compose.close() || self.compose.dialog.take().is_some() {
+            return Task::none();
+        }
         if self.emoji_picker.take().is_some()
             || self.gif_picker.take().is_some()
             || self.sticker_picker.take().is_some()
@@ -779,7 +787,10 @@ impl App {
 
     pub(super) fn gif_search_due(&mut self, generation: u64) -> Task<Message> {
         match self.gif_picker.as_mut().and_then(|p| p.due(generation)) {
-            Some(q) => self.fetch_gifs(generation, q),
+            Some(q) => Task::batch([
+                self.fetch_gif_suggestions(generation, q.clone()),
+                self.fetch_gifs(generation, q),
+            ]),
             None => Task::none(),
         }
     }
@@ -1046,6 +1057,7 @@ impl App {
                         path,
                         name: super::nitro::image_file_name(&name, img.ext),
                         size: img.bytes.len() as u64,
+                        description: None,
                     })
                 })
                 .await

@@ -111,8 +111,8 @@ pub static ES: &[(&str, &str)] = &[
         "Los diálogos de archivos están desactivados en el modo de prueba.",
     ),
     (
-        "Messages can be at most 2000 characters.",
-        "Los mensajes pueden tener como máximo 2000 caracteres.",
+        "Messages can be at most {count} characters.",
+        "Los mensajes pueden tener como máximo {count} caracteres.",
     ),
     (
         "Could not send the image: {e}",
@@ -2111,4 +2111,74 @@ pub static ES: &[(&str, &str)] = &[
         "Could not read the message aloud.",
         "No se pudo leer el mensaje en voz alta.",
     ),
+    (
+        "Displays text with emphasis.",
+        "Muestra el texto con énfasis.",
+    ),
+    (
+        "Changes your nickname in this server.",
+        "Cambia tu apodo en este servidor.",
+    ),
+    (
+        "Appends a shrug to your message.",
+        "Añade un encogimiento de hombros a tu mensaje.",
+    ),
+    (
+        "Marks your message as a spoiler.",
+        "Marca tu mensaje como spoiler.",
+    ),
+    (
+        "Appends a table flip to your message.",
+        "Añade un lanzamiento de mesa a tu mensaje.",
+    ),
+    (
+        "Reads the message aloud to everyone in the channel.",
+        "Lee el mensaje en voz alta a todos en el canal.",
+    ),
+    (
+        "Appends a table unflip to your message.",
+        "Añade una mesa recolocada a tu mensaje.",
+    ),
+    (
+        "Nicknames only exist in servers.",
+        "Los apodos solo existen en servidores.",
+    ),
+    (
+        "Could not change the nickname: {error}",
+        "No se pudo cambiar el apodo: {error}",
+    ),
+    ("Attachment options", "Opciones del adjunto"),
+    ("File name", "Nombre del archivo"),
+    ("Description (alt text)", "Descripción (texto alternativo)"),
+    ("Mark as spoiler", "Marcar como spoiler"),
+    ("Upload a File", "Subir un archivo"),
+    ("Create Poll", "Crear encuesta"),
+    ("Question", "Pregunta"),
+    ("Answer", "Respuesta"),
+    ("Add another answer", "Añadir otra respuesta"),
+    ("Duration (hours)", "Duración (horas)"),
+    ("Allow multiple answers", "Permitir varias respuestas"),
+    ("Post", "Publicar"),
+    ("Could not vote: {error}", "No se pudo votar: {error}"),
+    (
+        "Could not create the poll: {error}",
+        "No se pudo crear la encuesta: {error}",
+    ),
+    ("Send as a .txt file", "Enviar como archivo .txt"),
+    (
+        "Could not create the text file.",
+        "No se pudo crear el archivo de texto.",
+    ),
+    (
+        "Slow mode: wait {seconds} s before writing again.",
+        "Modo lento: espera {seconds} s antes de volver a escribir.",
+    ),
+    ("Slow mode is on.", "El modo lento está activado."),
+    ("Add Sticker to Favorites", "Añadir sticker a favoritos"),
+    (
+        "Remove Sticker from Favorites",
+        "Quitar sticker de favoritos",
+    ),
+    ("Add Emoji to Favorites", "Añadir emoji a favoritos"),
+    ("Remove Emoji from Favorites", "Quitar emoji de favoritos"),
 ];

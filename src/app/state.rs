@@ -2327,6 +2327,7 @@ mod tests {
             overwrites: vec![],
             message_request: false,
             spam: false,
+            slowmode: 0,
         };
         s.apply_event(
             &Event::GuildUpsert {

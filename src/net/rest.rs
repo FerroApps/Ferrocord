@@ -370,6 +370,27 @@ impl RestClient {
         Ok(wire.iter().filter_map(parse_gif).collect())
     }
 
+    /// `GET /gifs/trending` — the category names of the picker's home.
+    pub async fn gif_categories(&self) -> Result<Vec<String>> {
+        let v: Value = self
+            .get("/gifs/trending?provider=tenor&media_format=mp4&locale=en-US")
+            .await?;
+        Ok(gif_terms(v["categories"].as_array(), |c| {
+            c["name"].as_str()
+        }))
+    }
+
+    /// `GET /gifs/suggest` — searches related to `query`.
+    pub async fn gif_suggestions(&self, query: &str) -> Result<Vec<String>> {
+        let v: Value = self
+            .get(&format!(
+                "/gifs/suggest?q={}&provider=tenor&limit=5&locale=en-US",
+                percent_encode(query.trim())
+            ))
+            .await?;
+        Ok(gif_terms(v.as_array(), Value::as_str))
+    }
+
     /// `GET /users/@me` — validates the token.
     pub async fn me(&self) -> Result<User> {
         let u: WireUser = self.get("/users/@me").await.map_err(|e| match e {
@@ -415,6 +436,67 @@ impl RestClient {
             .await?;
         let wire: WireMessage = serde_json::from_value(v)?;
         Ok(wire.into_domain())
+    }
+
+    /// "/tts": a message Discord's clients read aloud.
+    pub async fn send_tts_message(
+        &self,
+        channel: ChannelId,
+        content: &str,
+        nonce: &str,
+        reply: Option<ReplyTarget>,
+    ) -> Result<Message> {
+        let mut body = create_message_body(channel, content, nonce, reply);
+        body.tts = true;
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/messages"),
+                Some(serde_json::to_value(body)?),
+            )
+            .await?;
+        let wire: WireMessage = serde_json::from_value(v)?;
+        Ok(wire.into_domain())
+    }
+
+    /// `PATCH /guilds/{g}/members/@me` — the user's nickname there.
+    pub async fn set_own_nick(&self, guild: GuildId, nick: &str) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/members/@me"),
+            Some(serde_json::json!({ "nick": nick })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `POST /channels/{id}/messages` with a `poll`.
+    pub async fn send_poll(&self, channel: ChannelId, poll: &NewPoll, nonce: &str) -> Result<()> {
+        self.request(
+            Method::POST,
+            &format!("/channels/{channel}/messages"),
+            Some(poll_body(poll, nonce)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `PUT /channels/{c}/polls/{m}/answers/@me` — replaces the user's
+    /// votes (none takes them back).
+    pub async fn vote_poll(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        answers: &[u32],
+    ) -> Result<()> {
+        let ids: Vec<String> = answers.iter().map(u32::to_string).collect();
+        self.request(
+            Method::PUT,
+            &format!("/channels/{channel}/polls/{message}/answers/@me"),
+            Some(serde_json::json!({ "answer_ids": ids })),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// `POST /channels/{id}/messages` with only a sticker (`sticker_ids`).
@@ -486,6 +568,27 @@ impl RestClient {
             .and_then(Value::as_str)
             .and_then(|s| s.parse().ok())
             .map_or(Snowflake(message.0), Snowflake))
+    }
+
+    /// `POST /channels/{c}/threads` — a public thread without a starter
+    /// message. Returns its id.
+    pub async fn create_channel_thread(&self, channel: ChannelId, name: &str) -> Result<ChannelId> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/threads"),
+                Some(serde_json::json!({
+                    "name": name,
+                    "type": 11,
+                    "auto_archive_duration": 4320,
+                })),
+            )
+            .await?;
+        v.get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse().ok())
+            .map(Snowflake)
+            .ok_or_else(|| Error::Protocol("thread without an id".into()))
     }
 
     /// `PATCH /channels/{c}/messages/{m}` — edits the content of one of the
@@ -708,13 +811,7 @@ impl RestClient {
     ) -> Result<Message> {
         let mut payload =
             serde_json::to_value(create_message_body(channel, content, nonce, reply))?;
-        payload["attachments"] = serde_json::Value::Array(
-            files
-                .iter()
-                .enumerate()
-                .map(|(i, f)| serde_json::json!({ "id": i, "filename": f.name }))
-                .collect(),
-        );
+        payload["attachments"] = attachments_field(files);
         let payload = payload.to_string();
         let boundary = multipart_boundary();
         let layout = MultipartLayout::new(&boundary, &payload, files);
@@ -994,13 +1091,30 @@ pub struct ReplyTarget {
     pub mention: bool,
 }
 
+/// The message flag that sends without a notification.
+const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
+
+/// "@silent hi" is "hi" sent without a notification, as in the official
+/// client.
+pub fn split_silent(content: &str) -> (&str, bool) {
+    match content
+        .strip_prefix("@silent")
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+    {
+        Some(rest) => (rest.trim_start(), true),
+        None => (content, false),
+    }
+}
+
 pub fn create_message_body<'a>(
     channel: ChannelId,
     content: &'a str,
     nonce: &'a str,
     reply: Option<ReplyTarget>,
 ) -> CreateMessage<'a> {
+    let (content, silent) = split_silent(content);
     CreateMessage {
+        flags: silent.then_some(SUPPRESS_NOTIFICATIONS),
         content,
         nonce,
         tts: false,
@@ -1106,6 +1220,63 @@ pub fn parse_search(v: Value, guild: Option<GuildId>) -> Result<SearchPage> {
     Ok(SearchPage { total, messages })
 }
 
+/// Search terms from a GIF response, bounded (they come from a third party).
+fn gif_terms(list: Option<&Vec<Value>>, name: impl Fn(&Value) -> Option<&str>) -> Vec<String> {
+    list.into_iter()
+        .flatten()
+        .filter_map(name)
+        .filter(|s| !s.is_empty())
+        .take(20)
+        .map(|s| s.chars().take(40).collect())
+        .collect()
+}
+
+/// A poll to post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPoll {
+    pub question: String,
+    pub answers: Vec<String>,
+    /// Hours it stays open.
+    pub hours: u32,
+    pub multiple: bool,
+}
+
+fn poll_body(p: &NewPoll, nonce: &str) -> Value {
+    let answers: Vec<Value> = p
+        .answers
+        .iter()
+        .map(|a| serde_json::json!({ "poll_media": { "text": a } }))
+        .collect();
+    serde_json::json!({
+        "content": "",
+        "nonce": nonce,
+        "poll": {
+            "question": { "text": p.question },
+            "answers": answers,
+            "duration": p.hours,
+            "allow_multiselect": p.multiple,
+            "layout_type": 1,
+        },
+    })
+}
+
+/// The `attachments` array of an upload's `payload_json`.
+pub fn attachments_field(files: &[UploadFile]) -> Value {
+    Value::Array(
+        files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let mut v = serde_json::json!({ "id": i, "filename": f.name });
+                if let Some(d) = &f.description {
+                    v["description"] = d.as_str().into();
+                }
+                v
+            })
+            .collect(),
+    )
+}
+
 /// A file picked for upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadFile {
@@ -1113,6 +1284,8 @@ pub struct UploadFile {
     /// File name sent to Discord.
     pub name: String,
     pub size: u64,
+    /// Alt text.
+    pub description: Option<String>,
 }
 
 /// Upload limits (bytes). Tier numbers follow Discord's `premium_type`
@@ -1328,4 +1501,17 @@ fn multipart_body(
         }
     });
     reqwest::Body::wrap_stream(s)
+}
+
+#[cfg(test)]
+mod silent_tests {
+    use super::*;
+
+    #[test]
+    fn silent_prefix_becomes_a_flag() {
+        let body = create_message_body(Snowflake(1), "@silent hi", "n", None);
+        assert_eq!((body.content, body.flags), ("hi", Some(4096)));
+        let body = create_message_body(Snowflake(1), "@silently", "n", None);
+        assert_eq!((body.content, body.flags), ("@silently", None));
+    }
 }
