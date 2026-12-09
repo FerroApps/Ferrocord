@@ -11,6 +11,7 @@ use super::theme::{self, INTER_MEDIUM};
 use super::{El, ui};
 use crate::app::channel_admin::{ChannelUi, reorder};
 use crate::app::context::CtxTarget;
+use crate::app::dms::{DmDialogKind, DmUi};
 use crate::app::friends::FriendsUi;
 use crate::app::guild_admin::AdminUi;
 use crate::app::people::{PeopleKind, PeopleUi};
@@ -151,6 +152,20 @@ fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
             Icon::AtSign,
             tr("Mention"),
             Ui::MentionUser(user),
+        ));
+    }
+    if let Some(c) = app.open_channel()
+        && app.chat.me_id() != Some(user)
+        && app
+            .chat
+            .channels
+            .get(&c)
+            .is_some_and(|ch| ch.kind == ChannelKind::GroupDm && ch.recipients.contains(&user))
+    {
+        rows.push(Row::danger(
+            Icon::X,
+            tr("Remove From Group"),
+            Ui::Dms(DmUi::RemoveMember(c, user)),
         ));
     }
     let people = people_rows(app, user, guild);
@@ -352,6 +367,38 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
             },
         ));
     }
+    if ch.kind.is_private() {
+        if app.dms.pinned.contains(&c) {
+            rows.push(Row::item(
+                Icon::PinOff,
+                tr("Unpin Conversation"),
+                Ui::Dms(DmUi::Pin(c, false)),
+            ));
+        } else {
+            rows.push(Row::item(
+                Icon::Pin,
+                tr("Pin Conversation"),
+                Ui::Dms(DmUi::Pin(c, true)),
+            ));
+        }
+    }
+    if ch.kind == ChannelKind::GroupDm {
+        rows.push(Row::item(
+            Icon::Pencil,
+            tr("Rename Group"),
+            Ui::Dms(DmUi::Ask(DmDialogKind::Rename(c))),
+        ));
+        rows.push(Row::item(
+            Icon::UserPlus,
+            tr("Add Friends to Group"),
+            Ui::Dms(DmUi::Ask(DmDialogKind::AddPeople(c))),
+        ));
+        rows.push(Row::item(
+            Icon::Image,
+            tr("Change Group Icon"),
+            Ui::Dms(DmUi::PickIcon(c)),
+        ));
+    }
     if ch.kind.is_textual() {
         if app.chat.is_unread(c) || app.chat.mention_count(c) > 0 {
             rows.push(Row::item(
@@ -405,6 +452,18 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
                 ));
             }
         }
+    }
+    if ch.kind == ChannelKind::Dm {
+        rows.push(Row::Separator);
+        rows.push(Row::item(Icon::X, tr("Close DM"), Ui::Dms(DmUi::Close(c))));
+    }
+    if ch.kind == ChannelKind::GroupDm {
+        rows.push(Row::Separator);
+        rows.push(Row::danger(
+            Icon::LogOut,
+            tr("Leave Group"),
+            Ui::Dms(DmUi::Ask(DmDialogKind::Leave(c))),
+        ));
     }
     if ch.kind == ChannelKind::Category
         && let Some(g) = ch.guild_id

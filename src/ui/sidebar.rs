@@ -2,7 +2,7 @@
 //! the DM list, plus the user panel at the bottom.
 
 use crate::i18n::tr;
-use iced::widget::{Space, button, column, container, row, scrollable, text};
+use iced::widget::{Space, button, column, container, row, scrollable, text, tooltip};
 use iced::{Alignment, Length, Padding};
 
 use super::emoji_font::emoji_text;
@@ -11,6 +11,7 @@ use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar_with_presence, avatar_with_status, initials_circle, mention_badge, ui};
 use crate::app::anim::{Hover, Zone};
 use crate::app::context::{CtxMenu, CtxTarget};
+use crate::app::dms::{DmDialogKind, DmUi};
 use crate::app::friends::{FriendsUi, HomePage};
 use crate::app::guild_admin::AdminUi;
 use crate::app::{App, Message, Ui, View};
@@ -443,14 +444,28 @@ fn dm_list(app: &App, open: Option<ChannelId>) -> El<'_> {
                 .font(INTER_SEMIBOLD)
                 .color(p.text_muted)
                 .width(Length::Fill),
-            icon(Icon::Plus, 16.0, p.text_muted),
+            tooltip(
+                button(icon(Icon::Plus, 16.0, p.text_muted))
+                    .padding(2)
+                    .on_press(ui(Ui::Dms(DmUi::Ask(DmDialogKind::NewGroup))))
+                    .style(theme::icon_button(p)),
+                container(
+                    text(tr("Create Group DM"))
+                        .size(13)
+                        .font(INTER_SEMIBOLD)
+                        .color(p.header_text)
+                )
+                .padding(Padding::from([6, 10]))
+                .style(theme::rounded_bg(p.bg_elevated, 5.0)),
+                tooltip::Position::Top,
+            ),
         ]
         .padding(Padding::from([0, 18]).top(18).bottom(4).left(18))
         .align_y(Alignment::Center),
     ]
     .spacing(2)
     .padding(Padding::ZERO.top(8));
-    for c in app.chat.dm_list() {
+    for c in crate::app::dms::ordered(&app.chat, &app.dms.pinned) {
         col = col.push(dm_row(app, c, open == Some(c.id)));
     }
     col.into()
@@ -497,6 +512,9 @@ fn dm_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
     let mut r = row![pic, names.width(Length::Fill)]
         .spacing(12)
         .align_y(Alignment::Center);
+    if app.dms.pinned.contains(&c.id) {
+        r = r.push(icon(Icon::Pin, 14.0, p.text_muted));
+    }
     if mentions > 0 {
         r = r.push(mention_badge(&p, mentions, p.bg_sidebar));
     }
