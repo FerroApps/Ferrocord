@@ -359,7 +359,18 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     if let Some(w) = window {
         let mut prev: Option<&model::Message> = None;
         let first_new = unread_in(app, c).map(|u| u.first);
+        let mut collapsed_ignored = false;
         for m in &w.messages {
+            // Ignored users: one line for each run of their messages.
+            if matches!(m.kind, 0 | 19) && app.people.ignored.contains(&m.author.id) {
+                if !collapsed_ignored {
+                    col = col.push(ignored_row(app));
+                    collapsed_ignored = true;
+                }
+                prev = Some(m);
+                continue;
+            }
+            collapsed_ignored = false;
             let new_day = prev.is_none_or(|pm| !same_day(pm.timestamp_ms(), m.timestamp_ms()));
             if new_day && prev.is_some() {
                 col = col.push(day_divider(app, m.timestamp_ms()));
@@ -397,6 +408,21 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
             .style(theme::thin_scrollbar(p, true))
             .height(Length::Fill),
     )
+    .into()
+}
+
+/// The line that stands for a run of messages from ignored users.
+fn ignored_row<'a>(app: &App) -> El<'a> {
+    let p = app.theme.palette;
+    container(
+        row![
+            icon(Icon::EyeOff, 14.0, p.text_muted),
+            text(tr("Ignored message")).size(13).color(p.text_muted),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([4, 0]).left(72))
     .into()
 }
 

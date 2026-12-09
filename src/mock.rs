@@ -1923,6 +1923,15 @@ pub mod cosmetics {
             } else {
                 vec![]
             },
+            connections: if rich {
+                vec![cosmetics::Connection {
+                    kind: "github".into(),
+                    name: "alice-rs".into(),
+                    verified: true,
+                }]
+            } else {
+                vec![]
+            },
             premium_since: rich.then(|| "2019-05-01T00:00:00+00:00".into()),
             nick: None,
             roles: if guild.is_some() {

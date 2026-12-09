@@ -718,6 +718,9 @@ impl App {
         {
             return Task::none();
         }
+        if self.people.dialog.take().is_some() {
+            return Task::none();
+        }
         if self.member_dialog.is_some() || self.admin.roles.confirm_delete {
             return self.update_roles(super::role_admin::RoleUi::CloseDialog);
         }

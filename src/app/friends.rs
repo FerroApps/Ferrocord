@@ -549,7 +549,7 @@ impl App {
     }
 
     /// Adds (accept / send request) or removes a relationship.
-    fn relationship_call(
+    pub(super) fn relationship_call(
         &mut self,
         user: UserId,
         after: Option<RelationshipKind>,
