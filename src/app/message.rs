@@ -281,6 +281,10 @@ pub enum Ui {
     MuteGuild(GuildId, bool),
     /// Folds (`true`) or unfolds every category of a server.
     CollapseCategories(GuildId, bool),
+    /// "Hide Muted Channels" (`true`) / "Show All Channels" of a server.
+    HideMuted(GuildId, bool),
+    /// Role @mentions do not count in this server.
+    SuppressRoles(GuildId, bool),
     /// Marks every channel under a category as read.
     MarkCategoryRead(ChannelId),
     /// Marks every server of a rail folder as read.

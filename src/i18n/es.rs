@@ -335,6 +335,12 @@ pub static ES: &[(&str, &str)] = &[
     ("Mark As Read", "Marcar como leído"),
     ("Channel", "Canal"),
     ("Server", "Servidor"),
+    (
+        "Suppress All Role @mentions",
+        "Suprimir @menciones de roles",
+    ),
+    ("Show All Channels", "Mostrar todos los canales"),
+    ("Hide Muted Channels", "Ocultar canales silenciados"),
     ("Expand Category", "Expandir categoría"),
     ("Collapse Category", "Contraer categoría"),
     ("Collapse All Categories", "Contraer todas las categorías"),

@@ -540,6 +540,22 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
         tr("Suppress @everyone"),
         Ui::SuppressEveryone(g, !suppressed),
     ));
+    let roles = app.chat.suppress_roles.contains(&g);
+    rows.push(Row::item(
+        if roles { Icon::Check } else { Icon::AtSign },
+        tr("Suppress All Role @mentions"),
+        Ui::SuppressRoles(g, !roles),
+    ));
+    let hidden = app.hide_muted.contains(&g);
+    rows.push(Row::item(
+        Icon::BellOff,
+        if hidden {
+            tr("Show All Channels")
+        } else {
+            tr("Hide Muted Channels")
+        },
+        Ui::HideMuted(g, !hidden),
+    ));
     if app.developer_mode() {
         rows.push(Row::Separator);
         rows.push(Row::item(

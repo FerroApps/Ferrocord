@@ -12,6 +12,9 @@ use crate::net::model::*;
 /// `meta` key of the folded categories (a JSON list of channel ids).
 pub const COLLAPSED_KEY: &str = "collapsed_categories";
 
+/// `meta` key of the servers that hide their muted channels.
+pub const HIDE_MUTED_KEY: &str = "hide_muted_guilds";
+
 /// What a context menu is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CtxTarget {
@@ -108,6 +111,34 @@ impl App {
                         .map(|c| self.mark_read(c))
                         .collect::<Vec<_>>(),
                 )
+            }
+            Ui::HideMuted(g, hide) => {
+                self.rail.menu = None;
+                self.ctx_menu = None;
+                if hide {
+                    self.hide_muted.insert(g);
+                } else {
+                    self.hide_muted.remove(&g);
+                }
+                if !self.cfg.mock {
+                    let mut ids: Vec<u64> = self.hide_muted.iter().map(|g| g.0).collect();
+                    ids.sort_unstable();
+                    let json = serde_json::to_string(&ids).unwrap_or_default();
+                    if let Err(e) = self.store.set_meta(HIDE_MUTED_KEY, &json) {
+                        tracing::warn!(error = %e, "could not save the hidden muted channels");
+                    }
+                }
+                Task::none()
+            }
+            Ui::SuppressRoles(g, on) => {
+                self.rail.menu = None;
+                self.ctx_menu = None;
+                if on {
+                    self.chat.suppress_roles.insert(g);
+                } else {
+                    self.chat.suppress_roles.remove(&g);
+                }
+                self.save_guild_settings(g, serde_json::json!({ "suppress_roles": on }))
             }
             Ui::CollapseCategories(g, fold) => {
                 self.ctx_menu = None;

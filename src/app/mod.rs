@@ -154,6 +154,8 @@ pub struct App {
     nav_back: Vec<View>,
     nav_forward: Vec<View>,
     nav_walking: bool,
+    /// Servers whose muted channels are hidden from the list.
+    pub hide_muted: HashSet<GuildId>,
     pub revealed_spoilers: HashSet<MessageId>,
     pub images: images::ImageCache,
     /// Parsed markdown per (message, content hash), so `view()` does not
@@ -362,6 +364,15 @@ impl App {
             .into_iter()
             .map(Snowflake)
             .collect();
+        let hide_muted: HashSet<GuildId> = store
+            .meta(context::HIDE_MUTED_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str::<Vec<u64>>(&v).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(Snowflake)
+            .collect();
         let drafts = store
             .meta(composer::DRAFTS_KEY)
             .ok()
@@ -401,6 +412,7 @@ impl App {
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
             nav_walking: false,
+            hide_muted,
             revealed_spoilers: HashSet::new(),
             images: images::ImageCache::default(),
             md_cache: std::cell::RefCell::new(HashMap::new()),
