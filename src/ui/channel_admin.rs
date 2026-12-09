@@ -16,6 +16,7 @@ use crate::app::channel_admin::{
     ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, max_bitrate_kbps,
     parent_choices, region_choices,
 };
+use crate::app::channel_settings::ChannelTab;
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
@@ -39,7 +40,7 @@ pub fn view(app: &App) -> Option<El<'_>> {
     Some(modal(body, Ui::Channel(ChannelUi::Close)))
 }
 
-fn title_row<'a>(app: &'a App, title: String, sub: Option<String>) -> El<'a> {
+pub(super) fn title_row<'a>(app: &'a App, title: String, sub: Option<String>) -> El<'a> {
     let t = &app.theme;
     let p = t.palette;
     let mut col = column![
@@ -210,8 +211,22 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
         tr("Channel")
     };
     let guild = app.chat.channels.get(&f.channel).and_then(|c| c.guild_id);
-    let mut col = column![
-        title_row(app, trf(tr("Edit {what}"), &[("what", &what)]), None),
+    if let Some(question) = &f.confirm {
+        return super::channel_settings::confirm(app, f, question);
+    }
+    let mut col = column![title_row(
+        app,
+        trf(tr("Edit {what}"), &[("what", &what)]),
+        None
+    )];
+    if let Some(bar) = super::channel_settings::tab_bar(app, f) {
+        col = col.push(bar);
+    }
+    if f.tab == ChannelTab::Permissions {
+        let page = super::channel_settings::permissions_page(app, f);
+        return card(app, col.push(page), 640.0);
+    }
+    col = col.push(
         column![
             label(
                 app,
@@ -230,7 +245,7 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             ),
         ]
         .spacing(8),
-    ];
+    );
     if f.has_topic() {
         col = col.push(
             column![

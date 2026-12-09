@@ -19,6 +19,7 @@ use crate::auth::secrets::Secret;
 use crate::error::{Error, Result};
 
 mod access;
+pub mod channel_settings;
 mod ext;
 mod friends;
 pub mod guild;

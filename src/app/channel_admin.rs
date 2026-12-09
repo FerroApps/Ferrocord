@@ -6,6 +6,7 @@
 
 use iced::Task;
 
+use super::channel_settings::{ChannelTab, Confirm, PermChange, PermUi};
 use super::guild_admin::admin_error_text;
 use super::permissions::MANAGE_CHANNELS;
 use super::state::ChatState;
@@ -49,6 +50,12 @@ pub enum ChannelUi {
     ConfirmDelete,
     /// Moves a channel (or category) one place up (-1) or down (+1).
     Move(ChannelId, i32),
+    /// Another page of Edit Channel.
+    Tab(ChannelTab),
+    Perm(PermUi),
+    /// Answers the question of [`Confirm`].
+    Confirm,
+    CancelConfirm,
     Close,
 }
 
@@ -125,6 +132,11 @@ pub enum ChannelDone {
         previous: Vec<(ChannelId, i32)>,
         result: Result<(), String>,
     },
+    Overwrites {
+        channel: ChannelId,
+        change: PermChange,
+        result: Result<(), String>,
+    },
 }
 
 /// An entry of the category picker.
@@ -195,6 +207,11 @@ pub struct EditForm {
     original: (String, String, bool, Option<ChannelId>),
     pub voice: VoiceChannelSettings,
     original_voice: VoiceChannelSettings,
+    pub tab: ChannelTab,
+    /// Permissions tab: the selected role's or member's overwrite as edited.
+    pub draft: Option<PermissionOverwrite>,
+    /// A question to answer before something destructive is sent.
+    pub confirm: Option<Confirm>,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -213,6 +230,9 @@ impl EditForm {
             original: (name, topic, c.nsfw, parent),
             voice: c.voice.clone(),
             original_voice: c.voice.clone(),
+            tab: ChannelTab::Overview,
+            draft: None,
+            confirm: None,
             busy: false,
             error: None,
         }
@@ -532,7 +552,22 @@ impl App {
                 self.close_overlays();
                 self.move_channel(c, delta)
             }
+            ChannelUi::Tab(tab) => self.set_channel_tab(tab),
+            ChannelUi::Perm(u) => self.update_channel_perms(u),
+            ChannelUi::Confirm => self.confirm_channel_change(),
+            ChannelUi::CancelConfirm => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut() {
+                    f.confirm = None;
+                }
+                Task::none()
+            }
             ChannelUi::Close => {
+                // Escape or an outside click first backs out of a question.
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && f.confirm.take().is_some()
+                {
+                    return Task::none();
+                }
                 let busy = match &self.channel_dialog {
                     Some(ChannelDialog::Create(f)) => f.busy,
                     Some(ChannelDialog::Edit(f)) => f.busy,
@@ -839,6 +874,14 @@ impl App {
                     let _ = self.apply_positions(&previous);
                     self.toast = Some(trf(tr("Could not move the channel: {e}"), &[("e", &e)]));
                 }
+                Task::none()
+            }
+            ChannelDone::Overwrites {
+                channel,
+                change,
+                result,
+            } => {
+                self.on_overwrites_done(channel, change, result);
                 Task::none()
             }
         }

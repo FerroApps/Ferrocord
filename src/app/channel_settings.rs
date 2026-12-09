@@ -1,0 +1,651 @@
+//! The tabs of Edit Channel beyond the overview. Permissions: the channel's
+//! overwrites per role and member, the private switch and "sync with
+//! category". Nothing is sent without an explicit press, and anything that
+//! removes an overwrite or the user's own access asks first. As in the
+//! official client, only permissions the user has can be changed.
+
+use iced::Task;
+
+use super::channel_admin::{ChannelDialog, ChannelDone, EditForm};
+use super::guild_admin::admin_error_text;
+use super::permissions::{self, MANAGE_CHANNELS, MANAGE_ROLES, VIEW_CHANNEL};
+use super::state::ChatState;
+use super::{App, Done, Message};
+use crate::i18n::tr;
+use crate::net::Event;
+use crate::net::model::*;
+
+/// Pages of the Edit Channel dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChannelTab {
+    #[default]
+    Overview,
+    Permissions,
+}
+
+/// The state of one permission in an overwrite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tri {
+    Deny,
+    Inherit,
+    Allow,
+}
+
+/// UI events of the Permissions tab.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PermUi {
+    /// Shows (or starts) the overwrite of a role or member.
+    Select(TargetChoice),
+    Set(u64, Tri),
+    /// The "Private Channel" switch: `@everyone` and View Channel.
+    Private(bool),
+    Reset,
+    Save,
+    AskRemove,
+    AskSync,
+}
+
+/// What waits for a confirmation inside the dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirm {
+    /// Removing the overwrite of a role or member.
+    Remove(Snowflake),
+    /// Replacing every overwrite with the category's.
+    Sync,
+    /// A change that takes away the user's own access.
+    Lockout(PermChange),
+}
+
+/// A change to a channel's overwrites.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PermChange {
+    Put(PermissionOverwrite),
+    Remove(Snowflake),
+    Replace(Vec<PermissionOverwrite>),
+}
+
+impl PermChange {
+    pub fn apply(&self, list: &mut Vec<PermissionOverwrite>) {
+        match self {
+            Self::Put(o) => match list.iter_mut().find(|x| x.id == o.id) {
+                Some(x) => *x = *o,
+                None => list.push(*o),
+            },
+            Self::Remove(id) => list.retain(|x| x.id != *id),
+            Self::Replace(all) => list.clone_from(all),
+        }
+    }
+}
+
+/// A role or member an overwrite can belong to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetChoice {
+    pub id: Snowflake,
+    pub member: bool,
+    pub name: String,
+}
+
+impl std::fmt::Display for TargetChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+pub fn tri(o: &PermissionOverwrite, bit: u64) -> Tri {
+    if o.allow & bit != 0 {
+        Tri::Allow
+    } else if o.deny & bit != 0 {
+        Tri::Deny
+    } else {
+        Tri::Inherit
+    }
+}
+
+pub fn set_tri(o: &mut PermissionOverwrite, bit: u64, t: Tri) {
+    o.allow &= !bit;
+    o.deny &= !bit;
+    match t {
+        Tri::Allow => o.allow |= bit,
+        Tri::Deny => o.deny |= bit,
+        Tri::Inherit => {}
+    }
+}
+
+/// Whether two overwrite lists mean the same: order and entries that set
+/// nothing do not matter.
+pub fn same_overwrites(a: &[PermissionOverwrite], b: &[PermissionOverwrite]) -> bool {
+    let norm = |l: &[PermissionOverwrite]| {
+        let mut v: Vec<(u64, u64, u64)> = l
+            .iter()
+            .filter(|o| o.allow | o.deny != 0)
+            .map(|o| (o.id.0, o.allow, o.deny))
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    norm(a) == norm(b)
+}
+
+/// The overwrite of `id` as the channel has it (setting nothing if none).
+pub fn stored(chat: &ChatState, c: ChannelId, id: Snowflake, member: bool) -> PermissionOverwrite {
+    chat.channels
+        .get(&c)
+        .and_then(|ch| ch.overwrites.iter().find(|o| o.id == id))
+        .copied()
+        .unwrap_or(PermissionOverwrite {
+            id,
+            member,
+            allow: 0,
+            deny: 0,
+        })
+}
+
+/// Whether `draft` differs from what the channel has. A role or member that
+/// has no overwrite yet counts as a change (saving adds it), except
+/// `@everyone` setting nothing.
+pub fn dirty(chat: &ChatState, c: ChannelId, draft: &PermissionOverwrite) -> bool {
+    let Some(ch) = chat.channels.get(&c) else {
+        return false;
+    };
+    match ch.overwrites.iter().find(|o| o.id == draft.id) {
+        Some(o) => o != draft,
+        None => ch.guild_id != Some(draft.id) || draft.allow | draft.deny != 0,
+    }
+}
+
+/// The category `c` is in, if any.
+pub fn category_of(chat: &ChatState, c: ChannelId) -> Option<&Channel> {
+    let parent = chat.channels.get(&c)?.parent_id?;
+    chat.channels
+        .get(&parent)
+        .filter(|p| p.kind == ChannelKind::Category)
+}
+
+/// Whether `change` takes away the user's own View Channel, Manage Channels
+/// or Manage Permissions in `c`.
+pub fn locks_out(chat: &ChatState, c: ChannelId, change: &PermChange) -> bool {
+    let Some(ch) = chat.channels.get(&c) else {
+        return false;
+    };
+    let Some(g) = ch.guild_id else {
+        return false;
+    };
+    let mine = chat.my_roles.get(&g).map(Vec::as_slice).unwrap_or(&[]);
+    let base = chat.guild_permissions(g);
+    let mut after = ch.overwrites.clone();
+    change.apply(&mut after);
+    let before = permissions::in_channel(base, g, chat.me_id(), mine, &ch.overwrites);
+    let after = permissions::in_channel(base, g, chat.me_id(), mine, &after);
+    before & (VIEW_CHANNEL | MANAGE_CHANNELS | MANAGE_ROLES) & !after != 0
+}
+
+fn target(chat: &ChatState, g: GuildId, id: Snowflake, member: bool) -> TargetChoice {
+    let name = if member {
+        chat.name_in(Some(g), id).map(str::to_owned)
+    } else {
+        chat.guild(g)
+            .and_then(|x| x.roles.iter().find(|r| r.id == id))
+            .map(|r| r.name.clone())
+    };
+    let name = name.unwrap_or_else(|| {
+        if id == g {
+            "@everyone".to_owned()
+        } else if member {
+            tr("Unknown User").to_owned()
+        } else {
+            tr("Unknown role").to_owned()
+        }
+    });
+    TargetChoice { id, member, name }
+}
+
+/// The roles and members listed in the tab: `@everyone`, then the roles with
+/// an overwrite (highest first), then the members with one, then `draft` if
+/// it is new.
+pub fn listed_targets(
+    chat: &ChatState,
+    c: ChannelId,
+    draft: Option<&PermissionOverwrite>,
+) -> Vec<TargetChoice> {
+    let Some(ch) = chat.channels.get(&c) else {
+        return vec![];
+    };
+    let Some(g) = ch.guild_id else {
+        return vec![];
+    };
+    let position = |id: Snowflake| {
+        chat.guild(g)
+            .and_then(|x| x.roles.iter().find(|r| r.id == id))
+            .map_or(0, |r| r.position)
+    };
+    let mut roles: Vec<Snowflake> = ch
+        .overwrites
+        .iter()
+        .filter(|o| !o.member && o.id != g)
+        .map(|o| o.id)
+        .collect();
+    roles.sort_by_key(|id| (-position(*id), *id));
+    let mut out = vec![target(chat, g, g, false)];
+    out.extend(roles.into_iter().map(|id| target(chat, g, id, false)));
+    out.extend(
+        ch.overwrites
+            .iter()
+            .filter(|o| o.member)
+            .map(|o| target(chat, g, o.id, true)),
+    );
+    if let Some(d) = draft
+        && !out.iter().any(|t| t.id == d.id)
+    {
+        out.push(target(chat, g, d.id, d.member));
+    }
+    out
+}
+
+/// Most members offered by "add a role or member".
+const MEMBER_CHOICES: usize = 200;
+
+/// Roles and known members without an overwrite yet.
+pub fn addable_targets(chat: &ChatState, c: ChannelId) -> Vec<TargetChoice> {
+    let Some(ch) = chat.channels.get(&c) else {
+        return vec![];
+    };
+    let Some(g) = ch.guild_id else {
+        return vec![];
+    };
+    let taken = |id: Snowflake| id == g || ch.overwrites.iter().any(|o| o.id == id);
+    let mut out: Vec<TargetChoice> = chat
+        .guild(g)
+        .into_iter()
+        .flat_map(|x| &x.roles)
+        .filter(|r| !taken(r.id))
+        .map(|r| target(chat, g, r.id, false))
+        .collect();
+    let mut people: Vec<UserId> = chat
+        .member_roles
+        .keys()
+        .chain(chat.member_nicks.keys())
+        .filter(|(x, _)| *x == g)
+        .map(|(_, u)| *u)
+        .chain(chat.me_id())
+        .filter(|u| !taken(*u))
+        .collect();
+    people.sort_unstable();
+    people.dedup();
+    let mut people: Vec<TargetChoice> = people
+        .into_iter()
+        .filter(|u| chat.name_in(Some(g), *u).is_some())
+        .map(|u| target(chat, g, u, true))
+        .collect();
+    people.sort_by_key(|t| t.name.to_lowercase());
+    people.truncate(MEMBER_CHOICES);
+    out.extend(people);
+    out
+}
+
+impl App {
+    /// The tabs the user may open for `c`.
+    pub fn channel_tabs(&self, c: ChannelId) -> Vec<ChannelTab> {
+        let bits = self.chat.channel_permissions(c);
+        let mut tabs = vec![ChannelTab::Overview];
+        if bits & MANAGE_ROLES != 0 {
+            tabs.push(ChannelTab::Permissions);
+        }
+        tabs
+    }
+
+    fn edit_form(&mut self) -> Option<&mut EditForm> {
+        match self.channel_dialog.as_mut() {
+            Some(ChannelDialog::Edit(f)) => Some(f),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_channel_tab(&mut self, tab: ChannelTab) -> Task<Message> {
+        let Some(c) = self.edit_form().map(|f| f.channel) else {
+            return Task::none();
+        };
+        if !self.channel_tabs(c).contains(&tab) {
+            return Task::none();
+        }
+        let everyone = self
+            .chat
+            .channels
+            .get(&c)
+            .and_then(|ch| ch.guild_id)
+            .map(|g| stored(&self.chat, c, g, false));
+        if let Some(f) = self.edit_form()
+            && !f.busy
+        {
+            f.tab = tab;
+            f.error = None;
+            f.confirm = None;
+            if tab == ChannelTab::Permissions && f.draft.is_none() {
+                f.draft = everyone;
+            }
+        }
+        Task::none()
+    }
+
+    pub(super) fn update_channel_perms(&mut self, u: PermUi) -> Task<Message> {
+        let Some((c, draft)) = self
+            .edit_form()
+            .filter(|f| !f.busy && f.tab == ChannelTab::Permissions)
+            .map(|f| (f.channel, f.draft))
+        else {
+            return Task::none();
+        };
+        let grantable = self.chat.channel_permissions(c);
+        if grantable & MANAGE_ROLES == 0 {
+            return Task::none();
+        }
+        let Some(g) = self.chat.channels.get(&c).and_then(|ch| ch.guild_id) else {
+            return Task::none();
+        };
+        let everyone = stored(&self.chat, c, g, false);
+        match u {
+            PermUi::Select(t) => {
+                let o = stored(&self.chat, c, t.id, t.member);
+                self.set_draft(o);
+            }
+            PermUi::Set(bit, t) => {
+                if let Some(mut d) = draft
+                    && grantable & bit != 0
+                {
+                    set_tri(&mut d, bit, t);
+                    self.set_draft(d);
+                }
+            }
+            PermUi::Private(on) => {
+                if grantable & VIEW_CHANNEL != 0 {
+                    let mut d = draft.filter(|d| d.id == g).unwrap_or(everyone);
+                    let t = if on { Tri::Deny } else { Tri::Inherit };
+                    set_tri(&mut d, VIEW_CHANNEL, t);
+                    self.set_draft(d);
+                }
+            }
+            PermUi::Reset => {
+                if let Some(d) = draft {
+                    let o = stored(&self.chat, c, d.id, d.member);
+                    self.set_draft(o);
+                }
+            }
+            PermUi::Save => {
+                if let Some(d) = draft.filter(|d| dirty(&self.chat, c, d)) {
+                    let change = PermChange::Put(d);
+                    if locks_out(&self.chat, c, &change) {
+                        self.ask_confirm(Confirm::Lockout(change));
+                    } else {
+                        return self.send_perm_change(c, change);
+                    }
+                }
+            }
+            PermUi::AskRemove => {
+                if let Some(d) = draft.filter(|d| d.id != g) {
+                    let saved = self
+                        .chat
+                        .channels
+                        .get(&c)
+                        .is_some_and(|ch| ch.overwrites.iter().any(|o| o.id == d.id));
+                    if saved {
+                        self.ask_confirm(Confirm::Remove(d.id));
+                    } else {
+                        // Never saved: nothing to remove on Discord.
+                        self.set_draft(everyone);
+                    }
+                }
+            }
+            PermUi::AskSync => {
+                if category_of(&self.chat, c).is_some() {
+                    self.ask_confirm(Confirm::Sync);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn set_draft(&mut self, o: PermissionOverwrite) {
+        if let Some(f) = self.edit_form() {
+            f.draft = Some(o);
+            f.error = None;
+        }
+    }
+
+    fn ask_confirm(&mut self, c: Confirm) {
+        if let Some(f) = self.edit_form() {
+            f.confirm = Some(c);
+            f.error = None;
+        }
+    }
+
+    /// The confirm button of the dialog.
+    pub(super) fn confirm_channel_change(&mut self) -> Task<Message> {
+        let Some(f) = self.edit_form().filter(|f| !f.busy) else {
+            return Task::none();
+        };
+        let c = f.channel;
+        let Some(confirm) = f.confirm.take() else {
+            return Task::none();
+        };
+        match confirm {
+            Confirm::Remove(id) => self.send_perm_change(c, PermChange::Remove(id)),
+            Confirm::Sync => {
+                let Some(all) = category_of(&self.chat, c).map(|p| p.overwrites.clone()) else {
+                    return Task::none();
+                };
+                self.send_perm_change(c, PermChange::Replace(all))
+            }
+            Confirm::Lockout(change) => self.send_perm_change(c, change),
+        }
+    }
+
+    fn send_perm_change(&mut self, channel: ChannelId, change: PermChange) -> Task<Message> {
+        if self.chat.channel_permissions(channel) & MANAGE_ROLES == 0 {
+            return Task::none();
+        }
+        let Some(f) = self.edit_form() else {
+            return Task::none();
+        };
+        f.busy = true;
+        f.error = None;
+        let done = |channel, change, result| {
+            Message::Done(Done::Channel(ChannelDone::Overwrites {
+                channel,
+                change,
+                result,
+            }))
+        };
+        if self.cfg.mock {
+            return Task::done(done(channel, change, Ok(())));
+        }
+        let rest = self.rest.clone();
+        let sent = change.clone();
+        Task::perform(
+            async move {
+                match &sent {
+                    PermChange::Put(o) => rest.put_overwrite(channel, o).await,
+                    PermChange::Remove(id) => rest.delete_overwrite(channel, *id).await,
+                    PermChange::Replace(all) => rest.set_overwrites(channel, all).await,
+                }
+            },
+            move |r| done(channel, change.clone(), r.map_err(|e| admin_error_text(&e))),
+        )
+    }
+
+    pub(super) fn on_overwrites_done(
+        &mut self,
+        channel: ChannelId,
+        change: PermChange,
+        result: Result<(), String>,
+    ) {
+        if result.is_ok()
+            && let Some(mut ch) = self.chat.channels.get(&channel).cloned()
+        {
+            // CHANNEL_UPDATE follows; apply now so the tab shows it.
+            change.apply(&mut ch.overwrites);
+            let ctx = self.ctx();
+            let _ = self
+                .chat
+                .apply_event(&Event::ChannelUpsert(Box::new(ch), vec![]), &ctx);
+        }
+        let guild = self.chat.channels.get(&channel).and_then(|c| c.guild_id);
+        let draft = self
+            .edit_form()
+            .filter(|f| f.channel == channel)
+            .and_then(|f| f.draft);
+        let next = draft.zip(guild).map(|(d, g)| match &change {
+            PermChange::Remove(id) if *id == d.id => stored(&self.chat, channel, g, false),
+            _ => stored(&self.chat, channel, d.id, d.member),
+        });
+        if let Some(f) = self.edit_form().filter(|f| f.channel == channel) {
+            f.busy = false;
+            match result {
+                Ok(()) => f.draft = next,
+                Err(e) => f.error = Some(e),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Ui;
+    use crate::app::channel_admin::ChannelUi;
+    use crate::mock;
+
+    const G: GuildId = mock::GUILD_GAMES;
+    const CAT: ChannelId = Snowflake(410);
+    const HELP: ChannelId = Snowflake(412);
+
+    fn app() -> App {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        cu(&mut a, ChannelUi::OpenEdit(HELP));
+        cu(&mut a, ChannelUi::Tab(ChannelTab::Permissions));
+        a
+    }
+
+    fn cu(a: &mut App, u: ChannelUi) {
+        let _ = a.update(Message::Ui(Ui::Channel(u)));
+    }
+
+    fn perm(a: &mut App, u: PermUi) {
+        cu(a, ChannelUi::Perm(u));
+    }
+
+    fn form(a: &App) -> &EditForm {
+        match &a.channel_dialog {
+            Some(ChannelDialog::Edit(f)) => f,
+            _ => panic!("no edit dialog"),
+        }
+    }
+
+    fn done(a: &mut App, change: PermChange) {
+        a.on_overwrites_done(HELP, change, Ok(()));
+    }
+
+    fn choice(id: Snowflake) -> TargetChoice {
+        TargetChoice {
+            id,
+            member: false,
+            name: String::new(),
+        }
+    }
+
+    #[test]
+    fn tri_states_and_list_comparison() {
+        let mut o = PermissionOverwrite {
+            id: G,
+            member: false,
+            allow: 0,
+            deny: 0,
+        };
+        set_tri(&mut o, VIEW_CHANNEL, Tri::Deny);
+        assert_eq!(tri(&o, VIEW_CHANNEL), Tri::Deny);
+        set_tri(&mut o, VIEW_CHANNEL, Tri::Allow);
+        assert_eq!((o.allow, o.deny), (VIEW_CHANNEL, 0));
+        set_tri(&mut o, VIEW_CHANNEL, Tri::Inherit);
+        assert_eq!(tri(&o, VIEW_CHANNEL), Tri::Inherit);
+        assert!(same_overwrites(&[o], &[]), "an empty entry changes nothing");
+        set_tri(&mut o, VIEW_CHANNEL, Tri::Deny);
+        assert!(!same_overwrites(&[o], &[]));
+    }
+
+    #[test]
+    fn nothing_is_sent_until_save_and_then_applies() {
+        let mut a = app();
+        let role = mock::ROLE_GAMES_PLAYERS;
+        assert_eq!(form(&a).draft.map(|d| d.id), Some(G));
+        assert!(!dirty(&a.chat, HELP, &form(&a).draft.unwrap()));
+        assert!(addable_targets(&a.chat, HELP).iter().any(|t| t.id == role));
+        perm(&mut a, PermUi::Select(choice(role)));
+        perm(&mut a, PermUi::Set(VIEW_CHANNEL, Tri::Allow));
+        assert!(a.chat.channels[&HELP].overwrites.is_empty());
+        assert!(!form(&a).busy);
+        perm(&mut a, PermUi::Save);
+        assert!(form(&a).busy);
+        let change = PermChange::Put(form(&a).draft.unwrap());
+        done(&mut a, change);
+        assert!(!form(&a).busy);
+        assert_eq!(a.chat.channels[&HELP].overwrites.len(), 1);
+        // Removing asks first.
+        perm(&mut a, PermUi::AskRemove);
+        assert_eq!(form(&a).confirm, Some(Confirm::Remove(role)));
+        assert!(!form(&a).busy);
+        // Escape only backs out of the question.
+        cu(&mut a, ChannelUi::Close);
+        assert_eq!(form(&a).confirm, None);
+        perm(&mut a, PermUi::AskRemove);
+        cu(&mut a, ChannelUi::Confirm);
+        assert!(form(&a).busy);
+        done(&mut a, PermChange::Remove(role));
+        assert!(a.chat.channels[&HELP].overwrites.is_empty());
+        assert_eq!(form(&a).draft.map(|d| d.id), Some(G));
+    }
+
+    #[test]
+    fn private_switch_edits_everyone() {
+        let mut a = app();
+        perm(&mut a, PermUi::Private(true));
+        let d = form(&a).draft.unwrap();
+        assert_eq!((d.id, d.deny), (G, VIEW_CHANNEL));
+        // The mock user owns the server: no lock-out question.
+        perm(&mut a, PermUi::Save);
+        assert_eq!(form(&a).confirm, None);
+        assert!(form(&a).busy);
+    }
+
+    #[test]
+    fn syncing_with_the_category_asks_and_replaces() {
+        let mut a = app();
+        let o = PermissionOverwrite {
+            id: G,
+            member: false,
+            allow: 0,
+            deny: VIEW_CHANNEL,
+        };
+        a.chat.channels.get_mut(&CAT).unwrap().overwrites = vec![o];
+        assert!(!same_overwrites(&a.chat.channels[&HELP].overwrites, &[o]));
+        perm(&mut a, PermUi::AskSync);
+        assert_eq!(form(&a).confirm, Some(Confirm::Sync));
+        cu(&mut a, ChannelUi::Confirm);
+        assert!(form(&a).busy);
+        done(&mut a, PermChange::Replace(vec![o]));
+        assert_eq!(a.chat.channels[&HELP].overwrites, vec![o]);
+        assert_eq!(form(&a).draft, Some(o));
+    }
+
+    #[test]
+    fn losing_your_own_access_is_detected() {
+        let mut a = app();
+        let deny = PermChange::Put(PermissionOverwrite {
+            id: G,
+            member: false,
+            allow: 0,
+            deny: VIEW_CHANNEL,
+        });
+        assert!(!locks_out(&a.chat, HELP, &deny), "the owner keeps access");
+        let guild = a.chat.guilds.iter_mut().find(|x| x.id == G).unwrap();
+        guild.owner_id = None;
+        assert!(locks_out(&a.chat, HELP, &deny));
+    }
+}
