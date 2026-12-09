@@ -112,7 +112,11 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(content);
     layers.push(servers::discover(app).unwrap_or_else(empty));
     layers.extend(popups::layers(app));
-    layers.push(voice::user_menu(app).unwrap_or_else(empty));
+    layers.push(
+        voice::user_menu(app)
+            .or_else(|| voice::details_popup(app))
+            .unwrap_or_else(empty),
+    );
     layers.push(voice::incoming_overlay(app).unwrap_or_else(empty));
     layers.push(servers::add_server(app).unwrap_or_else(empty));
     layers.push(servers::folder_dialog(app).unwrap_or_else(empty));
@@ -148,7 +152,7 @@ pub fn view(app: &App) -> El<'_> {
         .into()
 }
 
-/// Base content + discover page + popup slots + voice user menu + incoming
+/// Base content + discover page + popup slots + voice popups + incoming
 /// call + add-server dialog + folder dialog + reactions dialog + message
 /// action dialog + message box dialog +
 /// conversation switcher + settings + server settings + admin dialog +

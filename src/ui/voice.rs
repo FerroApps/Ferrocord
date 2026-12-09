@@ -16,6 +16,8 @@ use crate::net::model::*;
 
 const USER_MENU_W: f32 = 220.0;
 const USER_MENU_H: f32 = 132.0;
+const DETAILS_W: f32 = 280.0;
+const DETAILS_H: f32 = 170.0;
 /// Height one server-moderation row adds to the user menu.
 const MOD_ROW_H: f32 = 40.0;
 
@@ -205,15 +207,17 @@ pub fn connected_panel(app: &App) -> Option<El<'_>> {
         iced::widget::tooltip::Position::Top,
     )
     .gap(6);
-    Some(
-        container(
-            row![column![status, sub].spacing(2).width(Length::Fill), tip]
-                .align_y(Alignment::Center),
-        )
-        .padding(Padding::from([8, 8]).left(12))
+    let info = button(column![status, sub].spacing(2))
+        .padding(0)
         .width(Length::Fill)
-        .style(theme::bg(p.user_panel))
-        .into(),
+        .on_press(vui(VoiceUi::ToggleDetails))
+        .style(button::text);
+    Some(
+        container(row![info, tip].align_y(Alignment::Center))
+            .padding(Padding::from([8, 8]).left(12))
+            .width(Length::Fill)
+            .style(theme::bg(p.user_panel))
+            .into(),
     )
 }
 
@@ -483,6 +487,70 @@ pub fn user_menu(app: &App) -> Option<El<'_>> {
     ))
 }
 
+/// The privacy code in groups of five digits, like the official client.
+fn grouped_code(code: &str) -> String {
+    let chars: Vec<char> = code.chars().collect();
+    chars
+        .chunks(5)
+        .map(|c| c.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Connection details: ping, packet loss and the verification code.
+pub fn details_popup(app: &App) -> Option<El<'_>> {
+    let at = app.voice.details?;
+    let c = app.voice.conn.as_ref()?;
+    let p = app.theme.palette;
+    let line = |label: &'static str, value: String| {
+        row![
+            text(label).size(13).color(p.text_muted).width(Length::Fill),
+            text(value).size(13).color(p.text_normal),
+        ]
+        .spacing(8)
+    };
+    let ms = |v: Option<u64>| v.map_or_else(|| "–".to_owned(), |v| format!("{v} ms"));
+    let mut col = column![
+        text(tr("Connection details"))
+            .size(14)
+            .font(INTER_SEMIBOLD)
+            .color(p.header_text),
+        line(tr("Last ping"), ms(c.ping.map(u64::from))),
+        line(tr("Average ping"), ms(c.average_ping())),
+        line(
+            tr("Incoming packet loss"),
+            format!("{:.1}%", c.stats.loss_percent()),
+        ),
+    ]
+    .spacing(8);
+    match &c.stats.privacy_code {
+        Some(code) if c.e2ee => {
+            col = col
+                .push(text(tr("Voice privacy code")).size(13).color(p.text_muted))
+                .push(text(grouped_code(code)).size(13).color(p.header_text));
+        }
+        _ => {
+            col = col.push(
+                text(tr("This call has no verification code yet."))
+                    .size(13)
+                    .color(p.text_muted),
+            );
+        }
+    }
+    let card: El<'_> = container(col)
+        .width(DETAILS_W)
+        .padding(12)
+        .style(theme::popup(p))
+        .into();
+    let at = input::clamp_popup(at, Size::new(DETAILS_W, DETAILS_H), input::window_size());
+    Some(super::popups::popup_layer(
+        app,
+        card,
+        at,
+        Ui::Voice(VoiceUi::ToggleDetails),
+    ))
+}
+
 /// Call service message ("X started a call that lasted 5 minutes").
 pub fn call_message<'a>(app: &'a App, m: &'a Message, now: u64) -> El<'a> {
     let p = app.theme.palette;
@@ -576,6 +644,11 @@ pub fn panel_buttons(app: &App) -> [(Icon, &'static str, Ui, bool); 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn privacy_code_is_grouped() {
+        assert_eq!(grouped_code("1234567890123"), "12345 67890 123");
+    }
 
     #[test]
     fn quality_thresholds() {

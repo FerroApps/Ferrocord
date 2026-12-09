@@ -972,6 +972,15 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Keybinds", "Atajos de teclado"),
     ("INPUT MODE", "MODO DE ENTRADA"),
+    ("Connection details", "Detalles de la conexión"),
+    ("Last ping", "Último ping"),
+    ("Average ping", "Ping medio"),
+    ("Incoming packet loss", "Paquetes entrantes perdidos"),
+    ("Voice privacy code", "Código de privacidad de voz"),
+    (
+        "This call has no verification code yet.",
+        "Esta llamada todavía no tiene código de verificación.",
+    ),
     ("VOICE PROCESSING", "PROCESADO DE VOZ"),
     ("Noise Suppression", "Supresión de ruido"),
     (

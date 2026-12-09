@@ -18,7 +18,7 @@ use super::keys::{Poller, Shortcut};
 use super::mixer::{FRAME_LEN, FRAME_SAMPLES, Vad, apply_gain, finish, level_db, mix_into};
 use super::rtp::{Cipher, OPUS_PAYLOAD_TYPE, RtpHeader, opus_header};
 use super::session::SharedDave;
-use super::{VoiceControl, VoiceEvent};
+use super::{Stats, VoiceControl, VoiceEvent};
 
 /// Speakers tracked at once (oldest evicted).
 const MAX_STREAMS: usize = 64;
@@ -28,6 +28,8 @@ const SPEAKING_HOLD: u64 = 12;
 const TRAILING_SILENCE: u8 = 5;
 /// Largest Opus packet we produce or accept.
 const MAX_OPUS: usize = 1275;
+/// Ticks between two [`VoiceEvent::Stats`] (2 s).
+const STATS_EVERY: u64 = 100;
 
 /// What one engine step produced.
 #[derive(Debug, Default)]
@@ -75,6 +77,9 @@ pub struct Engine {
     self_speaking: bool,
     frame: Vec<f32>,
     e2ee: bool,
+    /// Incoming frames played and concealed.
+    received: u64,
+    lost: u64,
 }
 
 impl Engine {
@@ -116,6 +121,8 @@ impl Engine {
             self_speaking: false,
             frame: vec![0.0; FRAME_LEN],
             e2ee: false,
+            received: 0,
+            lost: 0,
         })
     }
 
@@ -259,8 +266,14 @@ impl Engine {
         for s in self.streams.values_mut() {
             let gain = s.user.map_or(1.0, |u| self.control.gain(u));
             let got = match s.jitter.pop() {
-                Pop::Frame(f) => s.decoder.decode_float(&f, &mut pcm, false).ok(),
-                Pop::Lost => s.decoder.decode_float(&[], &mut pcm, false).ok(),
+                Pop::Frame(f) => {
+                    self.received += 1;
+                    s.decoder.decode_float(&f, &mut pcm, false).ok()
+                }
+                Pop::Lost => {
+                    self.lost += 1;
+                    s.decoder.decode_float(&[], &mut pcm, false).ok()
+                }
                 Pop::Empty => None,
             };
             if let Some(n) = got
@@ -301,6 +314,18 @@ impl Engine {
         if e2ee != self.e2ee {
             self.e2ee = e2ee;
             out.events.push(VoiceEvent::Encryption { e2ee });
+        }
+        if self.tick % STATS_EVERY == 1 {
+            let privacy_code = self
+                .dave
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|d| d.privacy_code()));
+            out.events.push(VoiceEvent::Stats(Stats {
+                received: self.received,
+                lost: self.lost,
+                privacy_code,
+            }));
         }
         out
     }
@@ -416,6 +441,8 @@ mod tests {
             events.extend(out_b.events);
         }
         assert_eq!(speaking_flags, vec![1]);
+        assert!(events.iter().any(|e| matches!(e, VoiceEvent::Stats(_))));
+        assert!(b.received >= 40 && b.lost == 0, "{} {}", b.received, b.lost);
         let played = played_b.lock().unwrap().clone();
         assert!(played.len() >= FRAME_LEN * 40, "{}", played.len());
         let tail = &played[played.len() - FRAME_LEN * 10..];

@@ -27,6 +27,8 @@ pub enum VoiceEvent {
     Connected { e2ee: bool },
     /// Voice gateway round trip in ms.
     Ping(u32),
+    /// Periodic numbers for the connection details popup.
+    Stats(Stats),
     /// A user (possibly ourselves) started or stopped speaking.
     Speaking { user: u64, speaking: bool },
     /// A global shortcut was pressed (Windows).
@@ -38,6 +40,29 @@ pub enum VoiceEvent {
     /// The connection ended. `rejoin`: the session is gone and the app
     /// should ask the main gateway for a new voice server.
     Ended { reason: String, rejoin: bool },
+}
+
+/// What the media engine measured since it connected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Audio frames played from other people.
+    pub received: u64,
+    /// Frames that never arrived and were concealed.
+    pub lost: u64,
+    /// DAVE voice privacy code, while the call is end-to-end encrypted.
+    pub privacy_code: Option<String>,
+}
+
+impl Stats {
+    /// Share of the incoming audio that was lost, in percent.
+    pub fn loss_percent(&self) -> f32 {
+        let total = self.received + self.lost;
+        if total == 0 {
+            0.0
+        } else {
+            self.lost as f32 * 100.0 / total as f32
+        }
+    }
 }
 
 /// Settings shared between the app and the running engine (lock-free

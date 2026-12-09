@@ -20,7 +20,7 @@ use crate::net::voice::audio::DeviceChoice;
 use crate::net::voice::conn::VoiceConfig;
 use crate::net::voice::keys::{Combo, GLOBAL_KEYS, KeyInput, Shortcut, Shortcuts};
 use crate::net::voice::session::Identity;
-use crate::net::voice::{VoiceControl, VoiceEvent};
+use crate::net::voice::{Stats, VoiceControl, VoiceEvent};
 
 /// Voice states remembered at most (all servers plus calls).
 const MAX_MEMBERS: usize = 20_000;
@@ -65,6 +65,8 @@ pub enum VoiceUi {
     NoiseSuppression(bool),
     AutoGain(bool),
     AutoSensitivity(bool),
+    /// Open or close the connection details popup.
+    ToggleDetails,
     /// The built-in Ctrl+Shift+M / Ctrl+Shift+D of the focused window.
     DefaultShortcut(Shortcut),
 }
@@ -96,6 +98,10 @@ pub struct Connection {
     session_id: Option<String>,
     server: Option<VoiceServer>,
     pub ping: Option<u32>,
+    /// Sum and count of the pings, for the average.
+    ping_total: u64,
+    ping_count: u64,
+    pub stats: Stats,
     pub e2ee: bool,
     pub since_ms: u64,
     /// Subscription identity; bumped for every (re)connection.
@@ -113,6 +119,10 @@ impl std::fmt::Debug for Connection {
 }
 
 impl Connection {
+    pub fn average_ping(&self) -> Option<u64> {
+        self.ping_total.checked_div(self.ping_count)
+    }
+
     /// Ready to start the voice gateway (both halves arrived).
     fn ready(&self) -> bool {
         self.session_id.is_some() && self.server.as_ref().is_some_and(|s| s.endpoint.is_some())
@@ -251,6 +261,8 @@ pub struct Voice {
     pub prefs: VoicePrefs,
     pub devices: (Vec<String>, Vec<String>),
     pub user_menu: Option<UserMenu>,
+    /// Where the connection details popup is open.
+    pub details: Option<iced::Point>,
     /// The settings page is waiting for a key to bind.
     pub recording: Option<Shortcut>,
     generation: u64,
@@ -351,6 +363,9 @@ impl Voice {
             session_id: None,
             server: None,
             ping: None,
+            ping_total: 0,
+            ping_count: 0,
+            stats: Stats::default(),
             e2ee: false,
             since_ms: now_ms,
             generation: self.generation,
@@ -618,7 +633,12 @@ impl Voice {
                 c.e2ee = *e2ee;
             }
             VoiceEvent::Encryption { e2ee } => c.e2ee = *e2ee,
-            VoiceEvent::Ping(ms) => c.ping = Some(*ms),
+            VoiceEvent::Ping(ms) => {
+                c.ping = Some(*ms);
+                c.ping_total += u64::from(*ms);
+                c.ping_count += 1;
+            }
+            VoiceEvent::Stats(s) => c.stats = s.clone(),
             VoiceEvent::Reconnecting => c.phase = Phase::Reconnecting,
             VoiceEvent::Speaking { user, speaking } => {
                 let user = Snowflake(*user);
@@ -868,6 +888,13 @@ impl App {
                 self.voice.sync_control();
                 return self.save_voice_prefs();
             }
+            VoiceUi::ToggleDetails => {
+                self.voice.details = match self.voice.details {
+                    Some(_) => None,
+                    None => Some(super::input::cursor()),
+                };
+                Vec::new()
+            }
             VoiceUi::DefaultShortcut(which) => self.voice.default_shortcut(which),
             VoiceUi::Key(k) => {
                 let engine_polls = GLOBAL_KEYS
@@ -907,6 +934,11 @@ impl App {
             c.phase = Phase::Connected;
             c.e2ee = true;
             c.ping = Some(38);
+            c.stats = Stats {
+                received: 1480,
+                lost: 3,
+                privacy_code: Some("123450987612345098761234509876".into()),
+            };
             let vs = VoiceState {
                 guild_id: c.guild,
                 channel_id: Some(c.channel),
@@ -1163,7 +1195,16 @@ mod tests {
         assert_eq!(c.phase, Phase::Connecting);
         assert_eq!(v.channel_members(VC).len(), 1);
         v.on_voice_event(&VoiceEvent::Connected { e2ee: true }, Some(ME));
+        v.on_voice_event(&VoiceEvent::Ping(20), Some(ME));
         v.on_voice_event(&VoiceEvent::Ping(40), Some(ME));
+        assert_eq!(v.conn.as_ref().unwrap().average_ping(), Some(30));
+        let stats = Stats {
+            received: 99,
+            lost: 1,
+            privacy_code: None,
+        };
+        v.on_voice_event(&VoiceEvent::Stats(stats), Some(ME));
+        assert_eq!(v.conn.as_ref().unwrap().stats.loss_percent(), 1.0);
         let c = v.conn.clone().unwrap();
         assert_eq!(
             (c.phase, c.ping, c.e2ee),
