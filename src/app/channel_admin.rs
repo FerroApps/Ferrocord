@@ -389,7 +389,7 @@ pub struct DeleteConfirm {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChannelDialog {
     Create(CreateForm),
-    Edit(EditForm),
+    Edit(Box<EditForm>),
     Delete(DeleteConfirm),
 }
 
@@ -616,7 +616,8 @@ impl App {
                 };
                 let parent = listed_parent(&self.chat, ch);
                 let voice = is_voice(ch.kind);
-                self.channel_dialog = Some(ChannelDialog::Edit(EditForm::new(ch, parent)));
+                let form = EditForm::new(ch, parent);
+                self.channel_dialog = Some(ChannelDialog::Edit(Box::new(form)));
                 if voice {
                     self.load_voice_regions()
                 } else {

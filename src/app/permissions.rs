@@ -182,9 +182,12 @@ pub fn editable() -> Vec<(&'static str, Vec<PermissionInfo>)> {
     ]
 }
 
+/// A heading and its (bit, name) permissions.
+pub type OverwriteGroup = (&'static str, Vec<(u64, &'static str)>);
+
 /// The permissions a channel overwrite offers, grouped, for a channel of
 /// `kind` (a category offers both the text and the voice ones).
-pub fn overwrite_groups(kind: ChannelKind) -> Vec<(&'static str, Vec<(u64, &'static str)>)> {
+pub fn overwrite_groups(kind: ChannelKind) -> Vec<OverwriteGroup> {
     let general = (
         tr("General"),
         vec![
