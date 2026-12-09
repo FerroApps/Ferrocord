@@ -1278,6 +1278,20 @@ fn notifications(app: &App) -> El<'_> {
             tr("Flash the taskbar entry when you get a mention while Ferrocord is in the background."),
             local.taskbar_flash,
             su(SettingsUi::Local(LocalChange::TaskbarFlash(!local.taskbar_flash))),
+        ))
+        .push(toggle(
+            app,
+            tr("Reactions in direct messages"),
+            tr("Notify when somebody reacts to your message."),
+            local.notify_reactions,
+            su(SettingsUi::Local(LocalChange::NotifyReactions(!local.notify_reactions))),
+        ))
+        .push(toggle(
+            app,
+            tr("Read notifications aloud"),
+            tr("Uses your system's voice."),
+            local.notify_read_aloud,
+            su(SettingsUi::Local(LocalChange::NotifyReadAloud(!local.notify_read_aloud))),
         ));
     if !app.cfg.notification_preview {
         col = col.push(note(

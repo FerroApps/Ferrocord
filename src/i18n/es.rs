@@ -2533,4 +2533,21 @@ pub static ES: &[(&str, &str)] = &[
         "Preview formatting as you type",
         "Previsualizar el formato al escribir",
     ),
+    (
+        "Reacted {emoji} to your message",
+        "Ha reaccionado {emoji} a tu mensaje",
+    ),
+    (
+        "Reactions in direct messages",
+        "Reacciones en mensajes directos",
+    ),
+    (
+        "Notify when somebody reacts to your message.",
+        "Avisar cuando alguien reaccione a tu mensaje.",
+    ),
+    (
+        "Read notifications aloud",
+        "Leer las notificaciones en voz alta",
+    ),
+    ("Uses your system's voice.", "Usa la voz de tu sistema."),
 ];

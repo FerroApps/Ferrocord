@@ -2188,7 +2188,13 @@ impl App {
         }
         let plugin_before = self.plugin_update_before(&ev);
         let ctx = self.ctx();
-        let effects = self.chat.apply_event(&ev, &ctx);
+        let mut effects = self.chat.apply_event(&ev, &ctx);
+        if let Event::Reaction(r) = &ev
+            && self.settings.local.notify_reactions
+            && let Some(n) = self.chat.reaction_notification(r, &ctx)
+        {
+            effects.push(Effect::Notify(n));
+        }
         if let Event::ChannelUpsert(c, _) = &ev
             && self.threads.pending_open == Some(c.id)
         {
@@ -2248,6 +2254,13 @@ impl App {
             match fx {
                 Effect::Notify(_) if self.prefs.muted => {}
                 Effect::Notify(n) => {
+                    if self.settings.local.notify_read_aloud && !self.cfg.mock {
+                        let said = format!("{}. {}", n.title, n.body);
+                        let rate = self.settings.local.tts_rate;
+                        tasks.push(Task::perform(speech::speak(said, rate), |_| {
+                            Message::Done(Done::Ignored)
+                        }));
+                    }
                     tasks.push(notify(n, self.cfg.mock, self.settings.local.notify_sound));
                     tasks.push(self.flash_taskbar());
                 }

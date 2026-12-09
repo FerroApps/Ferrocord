@@ -179,6 +179,10 @@ pub struct LocalSettings {
     pub typing_suggestions: bool,
     /// Show markdown formatting in the message box.
     pub markdown_preview: bool,
+    /// Notify reactions to your messages in direct messages.
+    pub notify_reactions: bool,
+    /// Read desktop notifications aloud.
+    pub notify_read_aloud: bool,
 }
 
 impl Default for LocalSettings {
@@ -199,6 +203,8 @@ impl Default for LocalSettings {
             tts_rate: 100,
             typing_suggestions: true,
             markdown_preview: true,
+            notify_reactions: false,
+            notify_read_aloud: false,
         }
     }
 }
@@ -247,6 +253,8 @@ pub enum LocalChange {
     TtsRate(u8),
     TypingSuggestions(bool),
     MarkdownPreview(bool),
+    NotifyReactions(bool),
+    NotifyReadAloud(bool),
 }
 
 impl LocalSettings {
@@ -267,6 +275,8 @@ impl LocalSettings {
             LocalChange::TtsRate(v) => self.tts_rate = v,
             LocalChange::TypingSuggestions(v) => self.typing_suggestions = v,
             LocalChange::MarkdownPreview(v) => self.markdown_preview = v,
+            LocalChange::NotifyReactions(v) => self.notify_reactions = v,
+            LocalChange::NotifyReadAloud(v) => self.notify_read_aloud = v,
         }
         *self = self.clone().clamped();
     }
