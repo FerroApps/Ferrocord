@@ -948,7 +948,7 @@ the owner). The optional reason goes in `X-Audit-Log-Reason`
 | Kick | Kick Members | `DELETE /guilds/{id}/members/{user}`. |
 | Ban (delete none / 1 h / 24 h / 7 days of messages) | Ban Members | `PUT /guilds/{id}/bans/{user} {delete_message_seconds}`. |
 
-Not implemented yet: channel permission overwrites editing, role
+Not implemented yet: role
 reordering, hoist/mentionable switches, drag-and-drop channel reordering,
 unban list, emoji/sticker uploads, audit log, ownership transfer.
 
