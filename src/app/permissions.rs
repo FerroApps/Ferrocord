@@ -14,9 +14,11 @@ pub const MANAGE_GUILD: u64 = 1 << 5;
 pub const VIEW_CHANNEL: u64 = 1 << 10;
 pub const SEND_MESSAGES: u64 = 1 << 11;
 pub const MANAGE_MESSAGES: u64 = 1 << 13;
+pub const MENTION_EVERYONE: u64 = 1 << 17;
 pub const MANAGE_ROLES: u64 = 1 << 28;
 pub const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
 pub const MODERATE_MEMBERS: u64 = 1 << 40;
+pub const SEND_POLLS: u64 = 1 << 49;
 pub const PIN_MESSAGES: u64 = 1 << 51;
 
 /// One editable permission: (bit, name, description).

@@ -6,6 +6,7 @@ pub mod anim;
 mod background;
 pub mod channel_admin;
 pub mod clipboard;
+pub mod compose;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
@@ -138,7 +139,11 @@ pub struct App {
     pub chat: ChatState,
     pub view: View,
     pub composer: composer::Composer,
+    pub compose: compose::ComposeState,
+    /// When the user last wrote in each slow-mode channel.
+    last_sent: std::collections::HashMap<ChannelId, u64>,
     drafts: composer::Drafts,
+    draft_generation: u64,
     last_typing_sent: HashMap<ChannelId, u64>,
     pub collapsed: HashSet<ChannelId>,
     pub revealed_spoilers: HashSet<MessageId>,
@@ -164,6 +169,8 @@ pub struct App {
     pub emoji_picker: Option<OpenPicker>,
     /// Recently used emoji (picker section, quick reactions).
     pub recent_emoji: emoji::Recent,
+    pub skin_tone: u8,
+    pub favorites: emoji::Favorites,
     pub gif_picker: Option<gifs::GifPicker>,
     /// Decoded GIF picker stills, keyed by the GIF's page URL (own small
     /// LRU so they never push avatars and messages out).
@@ -330,6 +337,19 @@ impl App {
 
         let prefs = Prefs::load(&store);
         let recent_emoji = emoji::Recent::load(&store);
+        let favorites = emoji::Favorites::load(&store);
+        let skin_tone = store
+            .meta(emoji::TONE_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let drafts = store
+            .meta(composer::DRAFTS_KEY)
+            .ok()
+            .flatten()
+            .map(|j| composer::Drafts::from_json(&j))
+            .unwrap_or_default();
         let local_settings = settings::LocalSettings::load(&store);
         // The UI language is known before the first view is built.
         crate::i18n::apply(local_settings.language);
@@ -354,7 +374,10 @@ impl App {
             chat: ChatState::default(),
             view: View::Home(None),
             composer: composer::Composer::new(),
-            drafts: composer::Drafts::default(),
+            compose: Default::default(),
+            last_sent: Default::default(),
+            drafts,
+            draft_generation: 0,
             last_typing_sent: HashMap::new(),
             collapsed: HashSet::new(),
             revealed_spoilers: HashSet::new(),
@@ -371,6 +394,8 @@ impl App {
             ctx_menu: None,
             emoji_picker: None,
             recent_emoji,
+            skin_tone,
+            favorites,
             gif_picker: None,
             gif_thumbs: images::ImageCache::new(gifs::THUMB_BUDGET),
             gif_favorites: gifs::Favorites::default(),
@@ -489,6 +514,7 @@ impl App {
                         },
                         (_, c) => View::Home(c.filter(|c| app.chat.channels.contains_key(c))),
                     };
+                    app.restore_draft();
                 }
                 Err(e) => tracing::warn!(error = %e, "could not read cache snapshot"),
             }
@@ -771,6 +797,7 @@ impl App {
                             path: "/tmp/design-notes.pdf".into(),
                             name: "design-notes.pdf".into(),
                             size: 482_113,
+                            description: None,
                         },
                         false,
                     ));
@@ -1402,16 +1429,23 @@ impl App {
             }
             Ui::ComposerChanged(s) => {
                 self.composer.set_text(&s);
-                self.after_composer_edit()
+                self.refresh_suggestions();
+                Task::batch([self.after_composer_edit(), self.schedule_draft_save()])
             }
             Ui::ComposerAction(a) => {
-                if self.composer.perform(a) {
-                    self.after_composer_edit()
+                let edited = self.composer.perform(a);
+                self.refresh_suggestions();
+                if edited {
+                    Task::batch([self.after_composer_edit(), self.schedule_draft_save()])
                 } else {
                     Task::none()
                 }
             }
-            Ui::Send => self.send(),
+            Ui::Send => {
+                let task = self.send();
+                self.persist_drafts();
+                task
+            }
             Ui::Scrolled(vp) => {
                 let from_top = vp.absolute_offset_reversed().y;
                 if from_top < 400.0 {
@@ -1434,6 +1468,7 @@ impl App {
                 Task::none()
             }
             Ui::Msg(m) => self.update_msg(m),
+            Ui::Compose(m) => self.update_compose(m),
             Ui::SuppressEmbeds(m) => self.suppress_embeds(m),
             Ui::CancelLink => {
                 self.pending_link = None;
@@ -1553,19 +1588,16 @@ impl App {
         if let Some(prev) = prev {
             self.chat.trim_inactive(prev);
             // Keep the unsent text of the channel we leave.
-            self.drafts.save(prev, self.composer.text());
+            self.drafts
+                .save(prev, self.composer.text(), self.compose.picks.clone());
         }
         self.view = view;
         self.composer.clear();
+        self.compose = Default::default();
         self.reactions.dialog = None;
         self.reactions.hovered = None;
-        let next = match view {
-            View::Home(c) => c,
-            View::Guild { channel, .. } => channel,
-        };
-        if let Some(t) = next.and_then(|c| self.drafts.take(c)) {
-            self.composer.set_text(&t);
-        }
+        self.restore_draft();
+        self.persist_drafts();
         self.reset_channel_ui();
         let members = self.sync_members();
         let (g, c) = match view {
@@ -1717,6 +1749,7 @@ impl App {
     }
 
     fn send(&mut self) -> Task<Message> {
+        self.compose.close();
         let mut content = self.composer.text().trim().to_owned();
         if self
             .settings
@@ -1728,36 +1761,81 @@ impl App {
         let Some(c) = self.open_channel() else {
             return Task::none();
         };
-        if content.chars().count() > 2000 {
-            self.toast = Some(tr("Messages can be at most 2000 characters.").into());
+        let limit = compose::message_limit(self.chat.premium_type);
+        if content.chars().count() > limit {
+            self.toast = Some(trf(
+                tr("Messages can be at most {count} characters."),
+                &[("count", &limit)],
+            ));
             return Task::none();
+        }
+        let wait = self.slowmode_wait(c);
+        if wait > 0 && (!content.is_empty() || !self.draft.is_empty()) {
+            self.toast = Some(trf(
+                tr("Slow mode: wait {seconds} s before writing again."),
+                &[("seconds", &wait)],
+            ));
+            return Task::none();
+        }
+        // Names picked from the autocomplete become mentions and links.
+        content = compose::apply_picks(&content, &self.compose.picks);
+        let mut tts = false;
+        if self.draft.is_empty() {
+            // A transform plugin sees the text as typed and may rewrite
+            // it (or not) itself: text built-ins would preempt it.
+            let running = self.plugins.is_running();
+            let plugin_text = running && self.plugins.has_transform();
+            // A plugin command of the same name wins over the built-in.
+            let plugin_command = running
+                && content
+                    .strip_prefix('/')
+                    .and_then(|s| s.split_whitespace().next())
+                    .is_some_and(|n| self.plugins.command(n).is_some());
+            match compose::command(&content).filter(|_| !plugin_command) {
+                Some(compose::Command::Text(t)) if !plugin_text => content = t,
+                Some(compose::Command::Text(_)) => {}
+                Some(compose::Command::Tts(t)) => {
+                    content = t;
+                    tts = true;
+                }
+                Some(compose::Command::Nick(n)) => return self.change_nick(c, n),
+                None => {}
+            }
         }
         // Emoji written in the message count as used (also in a caption).
         self.note_emoji(emoji::used_in(&content));
         if !self.draft.is_empty() {
+            self.note_sent(c);
             // Files go as a multipart upload; the text is the caption.
             return self.start_upload(c, content);
         }
         if content.is_empty() {
             return Task::none();
         }
-        if let Some(t) = self.plugin_intercept_send(c, &content) {
+        // The transform path cannot carry the TTS flag.
+        if !tts && let Some(t) = self.plugin_intercept_send(c, &content) {
             return t;
         }
         self.composer.clear();
-        self.send_text(c, content)
+        self.compose.picks.clear();
+        self.send_text_tts(c, content, tts)
     }
 
     /// Sends `content` to `c` as a text message (optimistic echo, then
     /// REST), as a reply if one is being composed.
     pub(crate) fn send_text(&mut self, c: ChannelId, content: String) -> Task<Message> {
+        self.send_text_tts(c, content, false)
+    }
+
+    fn send_text_tts(&mut self, c: ChannelId, content: String, tts: bool) -> Task<Message> {
+        self.note_sent(c);
         let now = now_ms();
         let nonce = Snowflake::from_timestamp_ms(now, fastrand::u64(0..4096)).to_string();
         let reply = self.reply_target(c);
         self.reply = None;
         let Some(pending) = self.chat.push_pending(
             c,
-            content.clone(),
+            crate::net::rest::split_silent(&content).0.to_owned(),
             nonce.clone(),
             now,
             reply.map(|r| r.message),
@@ -1781,7 +1859,13 @@ impl App {
         let rest = self.rest.clone();
         let n2 = nonce.clone();
         Task::perform(
-            async move { rest.send_message(c, &content, &nonce, reply).await },
+            async move {
+                if tts {
+                    rest.send_tts_message(c, &content, &nonce, reply).await
+                } else {
+                    rest.send_message(c, &content, &nonce, reply).await
+                }
+            },
             move |r| {
                 Message::Done(Done::Sent {
                     channel: c,
@@ -1826,6 +1910,9 @@ impl App {
         self.connection = ConnectionState::Disconnected;
         self.chat = ChatState::default();
         self.view = View::Home(None);
+        self.drafts = Default::default();
+        self.composer.clear();
+        self.compose = Default::default();
         self.qr = None;
         self.web_login = None;
         if self.cfg.mock {
@@ -2374,6 +2461,7 @@ impl App {
                 result,
             } => self.on_unpinned(channel, message, result),
             Done::Msg(d) => self.on_msg_done(d),
+            Done::Compose(d) => self.on_compose_done(d),
             Done::Invite { generation, result } => self.on_invite(generation, result),
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),
@@ -2661,6 +2749,13 @@ impl App {
         }
         if let Some(open) = &self.emoji_picker {
             let access = self.nitro_access();
+            if open.picker.section == emoji::Section::Favorites {
+                for item in self.favorites.shown(&self.chat.guilds, &access) {
+                    if let emoji::RecentItem::Custom(_, e, _) = item {
+                        urls.push(emoji_url(&self.cfg.cdn_url, e.id));
+                    }
+                }
+            }
             for (_, e, _) in emoji::shown_custom(&open.picker, &self.chat.guilds, &access) {
                 urls.push(emoji_url(&self.cfg.cdn_url, e.id));
             }
@@ -2893,7 +2988,10 @@ impl App {
                 .map(|e| Message::Done(Done::WebLogin(e))),
             );
         }
-        if !self.chat.typing.is_empty() {
+        let slowed = self
+            .open_channel()
+            .is_some_and(|c| self.slowmode_wait(c) > 0);
+        if !self.chat.typing.is_empty() || slowed {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Ui(Ui::Tick)));
         }
         if let Some(v) = self.voice_subscription() {

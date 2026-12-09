@@ -422,7 +422,7 @@ fn message<'a>(
         body = body.push(f);
     }
     if let Some(poll) = m.poll() {
-        body = body.push(super::poll::view(app, poll, now));
+        body = body.push(super::poll::view(app, m.id, poll, now));
     }
     for a in &m.attachments {
         body = body.push(attachment(app, a));
@@ -1413,17 +1413,29 @@ fn file_card<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
 }
 
 fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
-    let mut col = column![].padding(Padding::from([0, 16]));
-    if let Some(r) = reply_bar(app, c) {
-        col = col.push(r);
-    }
-    if !app.draft.is_empty() {
-        col = col.push(draft_strip(app));
-    }
-    for u in app.uploads.iter().filter(|u| u.channel == c.id) {
-        col = col.push(upload_strip(app, u));
-    }
-    col = col.push(composer_bar(app, c));
+    // Every row keeps its slot, shown or not: a row appearing above the
+    // message box must not move it in the widget tree, or the editor would
+    // lose focus while typing.
+    let drafts = (!app.draft.is_empty()).then(|| draft_strip(app));
+    let uploads = column(
+        app.uploads
+            .iter()
+            .filter(|u| u.channel == c.id)
+            .map(|u| upload_strip(app, u)),
+    );
+    let slot = |row: Option<El<'a>>| row.unwrap_or_else(super::empty);
+    let col = column![
+        slot(reply_bar(app, c)),
+        slot(drafts),
+        uploads,
+        slot(super::compose::plus_menu(app, c.id)),
+        slot(super::compose::suggestions(app)),
+        slot(super::compose::format_bar(app)),
+        slot(super::compose::counter(app)),
+        slot(super::compose::slowmode(app, c.id)),
+        composer_bar(app, c),
+    ]
+    .padding(Padding::from([0, 16]));
     column![col, typing(app, c)].into()
 }
 
@@ -1452,14 +1464,13 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     // Enter sends, Shift+Enter breaks the line; the box grows with its text
     // up to half of the window and then scrolls.
     let empty = app.composer.is_empty();
+    let completing = !app.compose.suggestions.is_empty();
     let (min_h, max_h) = composer::text_height_limits(crate::app::input::window_size().height);
     let input = text_editor(app.composer.content())
         .id(composer_id())
         .placeholder(placeholder)
         .on_action(|a| Message::Ui(Ui::ComposerAction(a)))
-        .key_binding(move |kp| {
-            composer::key_binding(kp, empty, Ui::Send, Some(Ui::EditLast)).map(bind)
-        })
+        .key_binding(move |kp| composer::composer_binding(kp, empty, completing).map(bind))
         .size(16)
         .line_height(iced::widget::text::LineHeight::Absolute(
             composer::LINE_HEIGHT.into(),
@@ -1468,7 +1479,8 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         .padding(Padding::from([composer::PADDING_Y, 0.0]))
         .min_height(min_h)
         .max_height(max_h)
-        .style(theme::editor(p, p.composer_bg));
+        .style(theme::editor(p, p.composer_bg))
+        .highlight_with::<super::compose_preview::Preview>((), super::compose_preview::format);
     // Tools are centred on the first line and stay level with the last
     // line of a tall box.
     let tools_end = |e: El<'a>| -> El<'a> {
@@ -1480,8 +1492,16 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     };
     container(
         row![
-            tools_end(tool(Icon::CirclePlus, Some(Ui::PickFiles))),
+            tools_end(tool(
+                Icon::CirclePlus,
+                Some(crate::app::compose::ComposeUi::TogglePlus.into())
+            )),
             input,
+            // Nitro gifts are bought on Discord's own page, never here.
+            tools_end(tool(
+                Icon::Gift,
+                Some(Ui::ConfirmLink("https://discord.com/nitro".to_owned()))
+            )),
             tools_end(tool(Icon::Gif, Some(Ui::OpenGifPicker))),
             tools_end(tool(Icon::Sticker, Some(Ui::OpenStickerPicker))),
             tools_end(tool(
@@ -1584,6 +1604,10 @@ fn draft_strip<'a>(app: &'a App) -> El<'a> {
             .padding(4)
             .on_press(ui(Ui::RemoveAttachment(i)))
             .style(theme::icon_button(p));
+        let options = button(icon(Icon::Pencil, 16.0, p.text_secondary))
+            .padding(4)
+            .on_press(ui(crate::app::compose::ComposeUi::OpenFile(i).into()))
+            .style(theme::icon_button(p));
         r = r.push(
             container(
                 column![
@@ -1594,6 +1618,7 @@ fn draft_strip<'a>(app: &'a App) -> El<'a> {
                             .color(p.text_normal)
                             .wrapping(text::Wrapping::None)
                             .width(Length::Fill),
+                        options,
                         remove,
                     ]
                     .align_y(Alignment::Center),

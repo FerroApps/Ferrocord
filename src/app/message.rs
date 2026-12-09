@@ -224,6 +224,7 @@ pub enum Ui {
     Media(super::media_menu::MediaUi),
     /// Message menu and hover toolbar actions.
     Msg(super::message_actions::MsgUi),
+    Compose(super::compose::ComposeUi),
     /// "Select Text" on a message.
     Select(super::text_select::SelectUi),
     /// Channel administration (create, edit, delete, move).
@@ -473,6 +474,7 @@ pub enum Done {
     Created(Result<(GuildId, String), String>),
     Admin(super::guild_admin::AdminDone),
     Msg(super::message_actions::MsgDone),
+    Compose(super::compose::ComposeDone),
     Media(super::media_menu::MediaDone),
     Channel(super::channel_admin::ChannelDone),
     Roles(super::role_admin::RoleDone),
