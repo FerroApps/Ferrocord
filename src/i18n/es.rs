@@ -2242,4 +2242,37 @@ pub static ES: &[(&str, &str)] = &[
         "Could not publish the message: {e}",
         "No se pudo publicar el mensaje: {e}",
     ),
+    ("Accept Friend Request", "Aceptar solicitud de amistad"),
+    ("Cancel Friend Request", "Cancelar solicitud de amistad"),
+    ("Edit Friend Nickname", "Editar apodo del amigo"),
+    ("Unblock", "Desbloquear"),
+    ("Block", "Bloquear"),
+    ("Note", "Nota"),
+    ("Nickname", "Apodo"),
+    ("Server nickname", "Apodo en el servidor"),
+    ("this user", "este usuario"),
+    ("Block {name}", "Bloquear a {name}"),
+    (
+        "Blocked users cannot message you or see your status, and you will not see their messages in shared servers.",
+        "Los usuarios bloqueados no pueden escribirte ni ver tu estado, y no verás sus mensajes en los servidores compartidos.",
+    ),
+    ("Remove '{name}'", "Eliminar a '{name}'"),
+    (
+        "Are you sure you want to permanently remove {name} from your friends?",
+        "¿Seguro que quieres eliminar a {name} de tus amigos de forma permanente?",
+    ),
+    (
+        "Only you can see this note.",
+        "Solo tú puedes ver esta nota.",
+    ),
+    ("Click to add a note", "Haz clic para añadir una nota"),
+    ("Only you see this nickname.", "Solo tú ves este apodo."),
+    (
+        "Leave it empty to use the account name.",
+        "Déjalo vacío para usar el nombre de la cuenta.",
+    ),
+    (
+        "Could not block the user: {e}",
+        "No se pudo bloquear al usuario: {e}",
+    ),
 ];

@@ -37,7 +37,15 @@ impl App {
     pub(super) fn update_context(&mut self, u: Ui) -> Option<Task<Message>> {
         if matches!(
             u,
-            Ui::MuteChannel(..) | Ui::UnmuteChannel(_) | Ui::SetChannelLevel(..)
+            Ui::MuteChannel(..)
+                | Ui::UnmuteChannel(_)
+                | Ui::SetChannelLevel(..)
+                | Ui::Friends(
+                    super::friends::FriendsUi::Message(_)
+                        | super::friends::FriendsUi::Add(_)
+                        | super::friends::FriendsUi::Remove(_)
+                )
+                | Ui::Voice(super::voice::VoiceUi::StartCall(_))
         ) {
             // Picked from a context menu: close it, the usual handler runs.
             self.ctx_menu = None;

@@ -38,6 +38,7 @@ pub mod nitro;
 pub mod notify;
 mod opener;
 pub mod panels;
+pub mod people;
 pub mod permissions;
 pub mod plugins;
 pub mod profile;
@@ -221,6 +222,8 @@ pub struct App {
     pub member_dialog: Option<role_admin::MemberDialog>,
     /// Friends page, Message Requests and the conversation switcher.
     pub friends: friends::FriendsState,
+    /// Remove-friend / block / note / nickname dialog.
+    pub people: people::PeopleState,
     pub discover: Option<servers::DiscoverState>,
     /// Server rail interaction (folders, drag and drop, menus).
     pub rail: rail::RailUi,
@@ -458,6 +461,7 @@ impl App {
             channel_dialog: None,
             member_dialog: None,
             friends: friends::FriendsState::default(),
+            people: people::PeopleState::default(),
             discover: None,
             rail: rail::RailUi::default(),
             pending_select: None,
@@ -1540,6 +1544,7 @@ impl App {
             Ui::Channel(c) => self.update_channel_admin(c),
             Ui::Roles(r) => self.update_roles(r),
             Ui::Friends(f) => self.update_friends(f),
+            Ui::People(p) => self.update_people(p),
             Ui::Media(m) => self.update_media(m),
             Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
@@ -2258,6 +2263,7 @@ impl App {
             Done::Voice(d) => self.on_voice_done(d),
             Done::Settings(d) => self.on_settings_done(*d),
             Done::Friends(d) => self.on_friends_done(*d),
+            Done::People(d) => self.on_people_done(*d),
             Done::ScreenshotReady => iced::window::latest()
                 .and_then(iced::window::screenshot)
                 .map(|s| Message::Done(Done::Screenshot(s))),

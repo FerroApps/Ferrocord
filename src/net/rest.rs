@@ -21,6 +21,7 @@ use crate::error::{Error, Result};
 mod ext;
 mod friends;
 pub mod guild;
+mod people;
 mod settings;
 mod threads;
 pub use settings::ProfileEdit;
