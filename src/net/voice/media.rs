@@ -213,7 +213,8 @@ impl Engine {
                 false
             }
         } else {
-            self.vad.update(level, self.control.threshold_db())
+            let threshold = self.processor.threshold(level, &self.control);
+            self.vad.update(level, threshold)
         };
         let voice = captured && !muted && open;
         if muted {

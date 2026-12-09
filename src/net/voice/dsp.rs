@@ -23,6 +23,15 @@ const AGC_DOWN_DB: f32 = 1.0;
 /// Highest sample after the gain.
 const PEAK: f32 = 0.98;
 
+/// Automatic sensitivity: how far above the noise floor voice starts (dB).
+const SENSE_MARGIN_DB: f32 = 10.0;
+/// Range of the automatic threshold (dB).
+const SENSE_MIN_DB: f32 = -70.0;
+const SENSE_MAX_DB: f32 = -30.0;
+/// How fast the noise floor estimate rises (1 dB/s); it falls at once, so
+/// the pauses in speech keep it down.
+const FLOOR_RISE_DB: f32 = 0.02;
+
 /// Per-stream processing state.
 #[derive(Default)]
 pub struct Processor {
@@ -30,6 +39,8 @@ pub struct Processor {
     denoise: Option<Box<DenoiseState<'static>>>,
     /// Current automatic gain (dB).
     gain_db: f32,
+    /// Estimated background level (dB) for automatic sensitivity.
+    noise_floor: Option<f32>,
 }
 
 impl Processor {
@@ -46,6 +57,25 @@ impl Processor {
         } else {
             self.gain_db = 0.0;
         }
+    }
+
+    /// The voice activity threshold for a frame at `level` dB: the
+    /// slider, or one that follows the background noise. Stored in
+    /// `control` for the settings meter.
+    pub fn threshold(&mut self, level: f32, control: &VoiceControl) -> f32 {
+        let threshold = if control.auto_sensitivity() {
+            let floor = match self.noise_floor {
+                Some(floor) => level.min(floor + FLOOR_RISE_DB),
+                None => level.min(SENSE_MIN_DB + SENSE_MARGIN_DB),
+            };
+            self.noise_floor = Some(floor);
+            (floor + SENSE_MARGIN_DB).clamp(SENSE_MIN_DB, SENSE_MAX_DB)
+        } else {
+            self.noise_floor = None;
+            control.threshold_db()
+        };
+        control.set_active_threshold(threshold);
+        threshold
     }
 
     /// Brings speech towards [`AGC_TARGET_DB`] without ever clipping.
@@ -133,6 +163,26 @@ mod tests {
         control.set_auto_gain(false);
         let out = run(&mut p, &control, 0.02, 1);
         assert!((out + 34.0).abs() < 0.2, "{out}");
+    }
+
+    #[test]
+    fn automatic_sensitivity_follows_the_noise_floor() {
+        let control = VoiceControl::new();
+        let mut p = Processor::default();
+        control.set_threshold_db(-42.0);
+        assert_eq!(p.threshold(-20.0, &control), -42.0);
+        control.set_auto_sensitivity(true);
+        // Speech from the first frame still opens the gate.
+        assert!(p.threshold(-20.0, &control) < -20.0);
+        // A noisy room: the threshold ends just above the noise.
+        let mut t = 0.0;
+        for _ in 0..2000 {
+            t = p.threshold(-48.0, &control);
+        }
+        assert!((t + 38.0).abs() < 0.1, "{t}");
+        assert_eq!(control.active_threshold(), t);
+        // A quieter room is picked up at once, within bounds.
+        assert_eq!(p.threshold(-100.0, &control), SENSE_MIN_DB);
     }
 
     #[test]

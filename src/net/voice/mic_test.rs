@@ -43,7 +43,9 @@ pub fn step(
     }
     apply_gain(frame, control.input_gain());
     processor.process(frame, control);
-    control.set_input_level(level_db(frame));
+    let level = level_db(frame);
+    control.set_input_level(level);
+    processor.threshold(level, control);
     apply_gain(frame, control.output_gain());
     finish(frame);
     io.play(frame);

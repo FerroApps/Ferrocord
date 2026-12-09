@@ -842,7 +842,12 @@ fn voice(app: &App) -> El<'_> {
     let threshold = v.prefs.threshold_db;
     let frac = ((level + 100.0) / 100.0).clamp(0.0, 1.0);
     let filled = ((frac * 1000.0) as u16).max(1);
-    let meter_color = if level >= threshold {
+    let active_threshold = if v.prefs.auto_sensitivity {
+        v.control.active_threshold()
+    } else {
+        threshold
+    };
+    let meter_color = if level >= active_threshold {
         p.success
     } else {
         p.status_idle
@@ -972,17 +977,26 @@ fn input_mode(app: &App, threshold: f32) -> El<'_> {
     let v = &app.voice;
     let vui = |x: VoiceUi| ui(Ui::Voice(x));
     if !v.prefs.push_to_talk {
-        return column![
-            labelled_slider(
+        let auto = v.prefs.auto_sensitivity;
+        let mut col = column![toggle(
+            app,
+            tr("Automatically determine input sensitivity"),
+            "",
+            auto,
+            vui(VoiceUi::AutoSensitivity(!auto)),
+        )]
+        .spacing(20);
+        if !auto {
+            col = col.push(labelled_slider(
                 app,
                 tr("INPUT SENSITIVITY"),
                 format!("{threshold:.0} dB"),
                 slider(-100.0..=0.0, threshold, move |x| vui(VoiceUi::Threshold(x))).step(1.0_f32),
-            ),
-            note(app, tr("Your voice is sent when the bar is green.")),
-        ]
-        .spacing(20)
-        .into();
+            ));
+        }
+        return col
+            .push(note(app, tr("Your voice is sent when the bar is green.")))
+            .into();
     }
     let release = v.prefs.ptt_release_ms;
     column![

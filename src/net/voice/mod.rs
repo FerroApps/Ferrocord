@@ -67,6 +67,9 @@ struct ControlInner {
     shortcuts: Mutex<keys::Shortcuts>,
     noise_suppression: AtomicBool,
     auto_gain: AtomicBool,
+    auto_sensitivity: AtomicBool,
+    /// Threshold in use (dB * 100), for the settings meter.
+    active_threshold: AtomicI32,
     /// The Push to Talk key is down in our own window.
     ptt_held: AtomicBool,
 }
@@ -82,6 +85,7 @@ impl VoiceControl {
         let c = Self::default();
         c.set_threshold_db(-60.0);
         c.set_input_level(mixer::FLOOR_DB);
+        c.set_active_threshold(-60.0);
         c
     }
 
@@ -183,6 +187,20 @@ impl VoiceControl {
     }
     pub fn auto_gain(&self) -> bool {
         self.inner.auto_gain.load(Ordering::Relaxed)
+    }
+    pub fn set_auto_sensitivity(&self, v: bool) {
+        self.inner.auto_sensitivity.store(v, Ordering::Relaxed);
+    }
+    pub fn auto_sensitivity(&self) -> bool {
+        self.inner.auto_sensitivity.load(Ordering::Relaxed)
+    }
+    pub fn set_active_threshold(&self, db: f32) {
+        self.inner
+            .active_threshold
+            .store((db * 100.0) as i32, Ordering::Relaxed);
+    }
+    pub fn active_threshold(&self) -> f32 {
+        self.inner.active_threshold.load(Ordering::Relaxed) as f32 / 100.0
     }
     pub fn set_devices(&self, d: audio::DeviceChoice) {
         if let Ok(mut cur) = self.inner.devices.lock()
