@@ -783,8 +783,8 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Reset", "Restablecer"),
     (
-        "Avatar, banner, profile theme, decorations and effects are not edited here.",
-        "El avatar, el banner, el tema del perfil, las decoraciones y los efectos no se editan aquí.",
+        "Avatar decorations and profile effects are not edited here.",
+        "Las decoraciones de avatar y los efectos de perfil no se editan aquí.",
     ),
     ("Privacy & Safety", "Privacidad y seguridad"),
     (
@@ -2486,4 +2486,27 @@ pub static ES: &[(&str, &str)] = &[
         "Discord did not log the device out ({e}). If it asks for your password or a security code, do it in the official app.",
         "Discord no ha cerrado la sesión del dispositivo ({e}). Si pide tu contraseña o un código de seguridad, hazlo en la app oficial.",
     ),
+    (
+        "Write the colour as #RRGGBB.",
+        "Escribe el color como #RRGGBB.",
+    ),
+    ("Profile updated.", "Perfil actualizado."),
+    (
+        "Could not update your profile: {e}",
+        "No se pudo actualizar tu perfil: {e}",
+    ),
+    ("AVATAR", "AVATAR"),
+    ("Change Avatar", "Cambiar avatar"),
+    ("BANNER COLOR", "COLOR DEL BANNER"),
+    ("Apply", "Aplicar"),
+    ("PROFILE BANNER", "BANNER DEL PERFIL"),
+    ("Change Banner", "Cambiar banner"),
+    ("PROFILE THEME", "TEMA DEL PERFIL"),
+    (
+        "Banners and profile themes need Nitro.",
+        "Los banners y los temas de perfil requieren Nitro.",
+    ),
+    ("SERVER PROFILE", "PERFIL DEL SERVIDOR"),
+    ("Choose a server", "Elige un servidor"),
+    ("NICKNAME", "APODO"),
 ];

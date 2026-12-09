@@ -62,6 +62,8 @@ pub enum Ui {
     RevealSpoiler(MessageId),
     /// Authorized apps and devices (settings).
     Access(super::access::AccessUi),
+    /// Avatar, banner, colours and per-server profile (settings).
+    OwnProfile(super::own_profile::OwnProfileUi),
     /// Uncovers the sensitive media of a message.
     RevealSensitive(MessageId),
     OpenUrl(String),
@@ -412,6 +414,7 @@ pub enum Done {
     /// User Settings tasks.
     Settings(Box<super::settings::SettingsDone>),
     Access(Box<super::access::AccessDone>),
+    OwnProfile(Box<super::own_profile::OwnProfileDone>),
     /// Friends / Message Requests calls.
     Friends(Box<super::friends::FriendsDone>),
     /// Block / note / nickname calls.

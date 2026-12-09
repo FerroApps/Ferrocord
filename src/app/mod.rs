@@ -40,6 +40,7 @@ pub mod new_messages;
 pub mod nitro;
 pub mod notify;
 mod opener;
+pub mod own_profile;
 pub mod panels;
 pub mod people;
 pub mod permissions;
@@ -165,6 +166,8 @@ pub struct App {
     pub revealed_sensitive: HashSet<MessageId>,
     /// Authorized apps and logged-in devices.
     pub access: access::AccessState,
+    /// Pictures, colours and per-server profile (settings).
+    pub own_profile: own_profile::OwnProfileState,
     pub images: images::ImageCache,
     /// Parsed markdown per (message, content hash), so `view()` does not
     /// re-parse every message on every frame.
@@ -445,6 +448,7 @@ impl App {
             revealed_spoilers: HashSet::new(),
             revealed_sensitive: HashSet::new(),
             access: Default::default(),
+            own_profile: Default::default(),
             images: images::ImageCache::default(),
             md_cache: std::cell::RefCell::new(HashMap::new()),
             qr_cache: std::cell::RefCell::new(None),
@@ -1582,6 +1586,7 @@ impl App {
             Ui::Voice(v) => self.update_voice(v),
             Ui::Settings(s) => self.update_settings(s),
             Ui::Access(a) => self.update_access(a),
+            Ui::OwnProfile(p) => self.update_own_profile(p),
             Ui::Admin(a) => self.update_admin(a),
             Ui::Channel(c) => self.update_channel_admin(c),
             Ui::Roles(r) => self.update_roles(r),
@@ -2047,6 +2052,7 @@ impl App {
         self.gateway.set_custom_status(None);
         self.apply_settings();
         self.access = Default::default();
+        self.own_profile = Default::default();
         let me = self.chat.me_id();
         let _ = self.voice.leave(me);
         self.voice = voice::Voice::with_prefs(self.voice.prefs.clone());
@@ -2324,6 +2330,7 @@ impl App {
             Done::Voice(d) => self.on_voice_done(d),
             Done::Settings(d) => self.on_settings_done(*d),
             Done::Access(d) => self.on_access_done(*d),
+            Done::OwnProfile(d) => self.on_own_profile_done(*d),
             Done::Friends(d) => self.on_friends_done(*d),
             Done::People(d) => self.on_people_done(*d),
             Done::Dms(d) => self.on_dms_done(*d),

@@ -491,11 +491,13 @@ fn profiles(app: &App) -> El<'_> {
             .style(theme::rounded_bg(p.bg_elevated, t.metrics.radius_large)),
         );
     }
-    col.push(note(
-        app,
-        tr("Avatar, banner, profile theme, decorations and effects are not edited here."),
-    ))
-    .into()
+    col.push(super::own_profile::pictures(app))
+        .push(super::own_profile::server_profile(app))
+        .push(note(
+            app,
+            tr("Avatar decorations and profile effects are not edited here."),
+        ))
+        .into()
 }
 
 fn privacy(app: &App) -> El<'_> {

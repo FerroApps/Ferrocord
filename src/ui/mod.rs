@@ -23,6 +23,7 @@ pub mod login;
 pub mod markdown;
 pub mod members;
 mod message_actions;
+mod own_profile;
 pub mod people;
 pub mod plugins;
 pub mod poll;
