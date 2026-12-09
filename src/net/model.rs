@@ -208,6 +208,24 @@ pub struct Channel {
     /// Slow mode: seconds between two messages of one person (0: off).
     #[serde(default)]
     pub slowmode: u32,
+    /// Thread state (`None` for everything that is not a thread).
+    #[serde(default)]
+    pub thread: Option<ThreadInfo>,
+}
+
+/// What a thread has on top of a plain channel (`thread_metadata`, owner,
+/// whether the current user joined it).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadInfo {
+    pub archived: bool,
+    pub locked: bool,
+    /// A private thread (type 12).
+    pub private: bool,
+    /// The current user is a member (`member` present in the payload).
+    pub joined: bool,
+    pub owner_id: Option<UserId>,
+    /// Minutes of inactivity before it archives itself.
+    pub auto_archive_minutes: u32,
 }
 
 /// One channel permission overwrite: a role (or `@everyone`, whose id is

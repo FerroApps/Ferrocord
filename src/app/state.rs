@@ -2328,6 +2328,7 @@ mod tests {
             message_request: false,
             spam: false,
             slowmode: 0,
+            thread: None,
         };
         s.apply_event(
             &Event::GuildUpsert {

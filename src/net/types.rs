@@ -298,6 +298,13 @@ pub struct WireChannel {
     pub is_message_request: bool,
     #[serde(default)]
     pub is_spam: bool,
+    #[serde(default)]
+    pub owner_id: Option<Snowflake>,
+    #[serde(default)]
+    pub thread_metadata: Option<WireThreadMetadata>,
+    /// Present when the current user is a member of the thread.
+    #[serde(default)]
+    pub member: Option<serde_json::Value>,
 }
 
 /// `permission_overwrites[]` entry. `type` is 0/1 (older payloads:
@@ -329,6 +336,17 @@ impl From<WireOverwrite> for PermissionOverwrite {
     }
 }
 
+/// `thread_metadata` of a thread channel.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireThreadMetadata {
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub auto_archive_duration: u32,
+}
+
 impl WireChannel {
     /// Converts to a domain channel; recipient users are returned separately
     /// so they can be put in the user cache.
@@ -340,6 +358,17 @@ impl WireChannel {
             }
         }
         let users = self.recipients.into_iter().map(User::from).collect();
+        let thread_info = (self.kind == 11 || self.kind == 12 || self.kind == 10).then(|| {
+            let meta = self.thread_metadata.clone().unwrap_or_default();
+            ThreadInfo {
+                archived: meta.archived,
+                locked: meta.locked,
+                private: self.kind == 12,
+                joined: self.member.is_some(),
+                owner_id: self.owner_id,
+                auto_archive_minutes: meta.auto_archive_duration,
+            }
+        });
         (
             Channel {
                 id: self.id,
@@ -361,6 +390,7 @@ impl WireChannel {
                 message_request: self.is_message_request,
                 spam: self.is_spam,
                 slowmode: self.rate_limit_per_user.unwrap_or(0),
+                thread: thread_info,
             },
             users,
         )
