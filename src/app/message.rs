@@ -48,6 +48,9 @@ pub enum Ui {
     SelectGuild(GuildId),
     SelectChannel(ChannelId),
     ToggleCategory(ChannelId),
+    /// Alt+Left / Alt+Right: back and forward through the visited channels.
+    NavBack,
+    NavForward,
     /// Test/automation hook: replace the composer text.
     ComposerChanged(String),
     /// An editor action in the composer.

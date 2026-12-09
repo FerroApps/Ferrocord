@@ -102,6 +102,9 @@ pub const TOAST_TTL: Duration = Duration::from_secs(5);
 /// Parsed markdown keyed by (message id, content hash).
 type MarkdownCache = HashMap<(MessageId, u64), std::rc::Rc<Vec<markdown::Block>>>;
 
+/// Visited views kept for Alt+Left.
+const NAV_HISTORY: usize = 50;
+
 /// What the main area shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -147,6 +150,10 @@ pub struct App {
     draft_generation: u64,
     last_typing_sent: HashMap<ChannelId, u64>,
     pub collapsed: HashSet<ChannelId>,
+    /// Channels visited before / after the open one (Alt+Left / Alt+Right).
+    nav_back: Vec<View>,
+    nav_forward: Vec<View>,
+    nav_walking: bool,
     pub revealed_spoilers: HashSet<MessageId>,
     pub images: images::ImageCache,
     /// Parsed markdown per (message, content hash), so `view()` does not
@@ -391,6 +398,9 @@ impl App {
             draft_generation: 0,
             last_typing_sent: HashMap::new(),
             collapsed,
+            nav_back: Vec::new(),
+            nav_forward: Vec::new(),
+            nav_walking: false,
             revealed_spoilers: HashSet::new(),
             images: images::ImageCache::default(),
             md_cache: std::cell::RefCell::new(HashMap::new()),
@@ -1433,6 +1443,8 @@ impl App {
                 }
                 self.switch_view(view)
             }
+            Ui::NavBack => self.navigate(true),
+            Ui::NavForward => self.navigate(false),
             Ui::ToggleCategory(c) => {
                 if !self.collapsed.remove(&c) {
                     self.collapsed.insert(c);
@@ -1597,7 +1609,52 @@ impl App {
         })
     }
 
+    /// Alt+Left (`back`) / Alt+Right through the visited views; views whose
+    /// channel is gone are skipped.
+    fn navigate(&mut self, back: bool) -> Task<Message> {
+        loop {
+            let next = if back {
+                self.nav_back.pop()
+            } else {
+                self.nav_forward.pop()
+            };
+            let Some(next) = next else {
+                return Task::none();
+            };
+            if !self.view_exists(next) {
+                continue;
+            }
+            if back {
+                self.nav_forward.push(self.view);
+            } else {
+                self.nav_back.push(self.view);
+            }
+            self.nav_walking = true;
+            let task = self.switch_view(next);
+            self.nav_walking = false;
+            return task;
+        }
+    }
+
+    /// Whether the guild / channel of `v` is still known.
+    fn view_exists(&self, v: View) -> bool {
+        match v {
+            View::Home(c) => c.is_none_or(|c| self.chat.channels.contains_key(&c)),
+            View::Guild { guild, channel } => {
+                self.chat.guild(guild).is_some()
+                    && channel.is_none_or(|c| self.chat.channels.contains_key(&c))
+            }
+        }
+    }
+
     fn switch_view(&mut self, view: View) -> Task<Message> {
+        if !self.nav_walking && self.view != view {
+            self.nav_back.push(self.view);
+            if self.nav_back.len() > NAV_HISTORY {
+                self.nav_back.remove(0);
+            }
+            self.nav_forward.clear();
+        }
         let prev = self.open_channel();
         if let Some(prev) = prev {
             self.chat.trim_inactive(prev);
@@ -3058,6 +3115,17 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
             key: K::Named(Named::Escape),
             ..
         }) => Some(Message::Ui(Ui::Escape)),
+        // Alt+Left / Alt+Right: back / forward through the visited channels.
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowLeft),
+            modifiers,
+            ..
+        }) if modifiers.alt() => Some(Message::Ui(Ui::NavBack)),
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowRight),
+            modifiers,
+            ..
+        }) if modifiers.alt() => Some(Message::Ui(Ui::NavForward)),
         iced::Event::Keyboard(Key::KeyPressed {
             key: K::Named(Named::ArrowUp),
             ..
