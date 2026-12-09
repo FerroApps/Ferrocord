@@ -794,6 +794,16 @@ fn appearance(app: &App) -> El<'_> {
             })
             .on_release(su(SettingsUi::SaveLocal)),
         ))
+        .push(labelled_slider(
+            app,
+            tr("SPACE BETWEEN MESSAGE GROUPS"),
+            format!("{}px", local.group_spacing),
+            slider(0..=24u8, local.group_spacing, |v| {
+                su(SettingsUi::LocalPreview(LocalChange::GroupSpacing(v)))
+            })
+            .step(4u8)
+            .on_release(su(SettingsUi::SaveLocal)),
+        ))
         .push(heading(app, tr("TIME FORMAT")))
         .push(radios(
             app,

@@ -2510,4 +2510,8 @@ pub static ES: &[(&str, &str)] = &[
     ("Choose a server", "Elige un servidor"),
     ("NICKNAME", "APODO"),
     ("ACCENT COLOR", "COLOR DE ACENTO"),
+    (
+        "SPACE BETWEEN MESSAGE GROUPS",
+        "ESPACIO ENTRE GRUPOS DE MENSAJES",
+    ),
 ];

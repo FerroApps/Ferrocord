@@ -593,9 +593,10 @@ fn message<'a>(
         .padding(Padding::from([2, 0]).right(48));
         let preview = preview.map(|pv| reply_header(app, c, m, &pv));
         let header = preview.or_else(|| command_header(app, c, m));
+        let gap = f32::from(app.settings.local.group_spacing);
         match header {
-            Some(header) => column![container(header).padding(Padding::ZERO.top(16)), main].into(),
-            None => container(main).padding(Padding::ZERO.top(16)).into(),
+            Some(header) => column![container(header).padding(Padding::ZERO.top(gap)), main].into(),
+            None => container(main).padding(Padding::ZERO.top(gap)).into(),
         }
     };
 

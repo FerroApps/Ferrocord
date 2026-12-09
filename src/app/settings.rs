@@ -167,6 +167,8 @@ pub struct LocalSettings {
     pub language: crate::i18n::LangPref,
     /// Accent colour (RGB); `None` is Discord's blurple.
     pub accent: Option<u32>,
+    /// Space above a new message group in the cozy layout, px (0..=24).
+    pub group_spacing: u8,
 }
 
 impl Default for LocalSettings {
@@ -181,6 +183,7 @@ impl Default for LocalSettings {
             notify_preview: true,
             language: crate::i18n::LangPref::System,
             accent: None,
+            group_spacing: 16,
         }
     }
 }
@@ -205,6 +208,7 @@ impl LocalSettings {
         self.zoom = self.zoom.clamp(50, 200);
         self.saturation = self.saturation.min(100);
         self.accent = self.accent.map(|c| c.min(0xFF_FFFF));
+        self.group_spacing = self.group_spacing.min(24);
         self
     }
 }
@@ -221,6 +225,7 @@ pub enum LocalChange {
     NotifyPreview(bool),
     Language(crate::i18n::LangPref),
     Accent(Option<u32>),
+    GroupSpacing(u8),
 }
 
 impl LocalSettings {
@@ -235,6 +240,7 @@ impl LocalSettings {
             LocalChange::NotifyPreview(v) => self.notify_preview = v,
             LocalChange::Language(v) => self.language = v,
             LocalChange::Accent(v) => self.accent = v,
+            LocalChange::GroupSpacing(v) => self.group_spacing = v,
         }
         *self = self.clone().clamped();
     }
