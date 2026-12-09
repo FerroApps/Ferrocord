@@ -2408,4 +2408,19 @@ pub static ES: &[(&str, &str)] = &[
         "Could not change the group icon: {e}",
         "No se pudo cambiar el icono del grupo: {e}",
     ),
+    ("Previous or next channel", "Canal anterior o siguiente"),
+    (
+        "Previous or next unread channel",
+        "Canal sin leer anterior o siguiente",
+    ),
+    ("Previous or next server", "Servidor anterior o siguiente"),
+    ("Open the emoji picker", "Abrir el selector de emojis"),
+    ("Open the GIF picker", "Abrir el selector de GIF"),
+    ("Pinned messages", "Mensajes fijados"),
+    ("Open the inbox", "Abrir la bandeja de entrada"),
+    ("Show these shortcuts", "Mostrar estos atajos"),
+    (
+        "Mark the channel as read (nothing else open)",
+        "Marcar el canal como leído (sin nada más abierto)",
+    ),
 ];

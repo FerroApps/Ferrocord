@@ -21,6 +21,7 @@ pub mod gif_anim;
 pub mod gifs;
 pub mod guild_admin;
 pub mod highlight;
+pub mod hotkeys;
 pub mod images;
 pub mod input;
 pub mod jump;
@@ -1489,6 +1490,7 @@ impl App {
             }
             Ui::NavBack => self.navigate(true),
             Ui::NavForward => self.navigate(false),
+            Ui::Hotkey(h) => self.on_hotkey(h),
             Ui::ToggleCategory(c) => {
                 if !self.collapsed.remove(&c) {
                     self.collapsed.insert(c);
@@ -3181,6 +3183,15 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
             modifiers,
             ..
         }) if modifiers.alt() => Some(Message::Ui(Ui::NavForward)),
+        iced::Event::Keyboard(Key::KeyPressed {
+            key,
+            modified_key,
+            modifiers,
+            repeat: false,
+            ..
+        }) if hotkeys::from_key(&key, &modified_key, modifiers).is_some() => {
+            hotkeys::from_key(&key, &modified_key, modifiers).map(|h| Message::Ui(Ui::Hotkey(h)))
+        }
         iced::Event::Keyboard(Key::KeyPressed {
             key: K::Named(Named::ArrowUp),
             ..

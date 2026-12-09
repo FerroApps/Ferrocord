@@ -1169,7 +1169,7 @@ fn notifications(app: &App) -> El<'_> {
 }
 
 /// The shortcuts Ferrocord handles (not editable).
-fn keybinds_list() -> [(&'static str, &'static str); 9] {
+fn keybinds_list() -> [(&'static str, &'static str); 19] {
     [
         ("Enter", tr("Send the message")),
         ("Shift + Enter", tr("New line in the message")),
@@ -1180,6 +1180,19 @@ fn keybinds_list() -> [(&'static str, &'static str); 9] {
         ),
         ("Ctrl + V", tr("Paste text, images or files")),
         ("Ctrl + K", tr("Find or start a conversation")),
+        ("Alt + Up / Down", tr("Previous or next channel")),
+        (
+            "Alt + Shift + Up / Down",
+            tr("Previous or next unread channel"),
+        ),
+        ("Ctrl + Alt + Up / Down", tr("Previous or next server")),
+        ("Ctrl + E", tr("Open the emoji picker")),
+        ("Ctrl + G", tr("Open the GIF picker")),
+        ("Ctrl + P", tr("Pinned messages")),
+        ("Ctrl + I", tr("Open the inbox")),
+        ("Ctrl + F", tr("Search")),
+        ("Ctrl + /", tr("Show these shortcuts")),
+        ("Escape", tr("Mark the channel as read (nothing else open)")),
         ("Ctrl + Shift + M", tr("Mute or unmute your microphone")),
         ("Ctrl + Shift + D", tr("Deafen or undeafen")),
         (
