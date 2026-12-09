@@ -1,24 +1,26 @@
 //! The tabs of Edit Channel beyond the overview, and their confirmations.
 
-use iced::widget::{Space, button, column, container, pick_list, row, scrollable, text};
+use iced::widget::{
+    Space, button, column, container, pick_list, row, scrollable, text, text_input,
+};
 use iced::{Alignment, Length, Padding};
 
 use super::channel_admin::title_row;
 use super::icons::{Icon, icon};
 use super::servers::{card, error_line, label, primary, secondary};
 use super::settings::{note, toggle};
-use super::theme::{self, INTER_MEDIUM};
+use super::theme::{self, INTER, INTER_MEDIUM};
 use super::{El, ui};
 use crate::app::channel_admin::{ChannelUi, EditForm};
 use crate::app::channel_settings::{
-    ChannelTab, Confirm, Fetch, InviteUi, PermChange, PermUi, TargetChoice, Tri, addable_targets,
-    category_of, dirty, listed_targets, locks_out, same_overwrites, tri,
+    ChannelTab, Confirm, Fetch, HookUi, InviteUi, PermChange, PermUi, TargetChoice, Tri,
+    addable_targets, category_of, dirty, listed_targets, locks_out, same_overwrites, tri,
 };
 use crate::app::permissions::{self, CREATE_INSTANT_INVITE, VIEW_CHANNEL};
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
-use crate::net::rest::channel_settings::Invite;
+use crate::net::rest::channel_settings::{Invite, Webhook};
 use crate::net::rest::guild::invite_url;
 
 /// Height the scrolling part of a tab may take.
@@ -46,6 +48,7 @@ pub(super) fn tab_bar<'a>(app: &'a App, f: &'a EditForm) -> Option<El<'a>> {
             ChannelTab::Overview => tr("Overview"),
             ChannelTab::Permissions => tr("Permissions"),
             ChannelTab::Invites => tr("Invites"),
+            ChannelTab::Integrations => tr("Integrations"),
         };
         r = r.push(
             button(text(name).size(t.metrics.font_s).font(INTER_MEDIUM))
@@ -118,6 +121,34 @@ pub(super) fn confirm<'a>(app: &'a App, f: &'a EditForm, what: &'a Confirm) -> E
             tr("Revoke"),
             None,
         ),
+        Confirm::DeleteHook(id) => {
+            let hook = match &f.hooks {
+                Fetch::Ready(list) => list.iter().find(|h| h.id == *id),
+                _ => None,
+            };
+            let name = hook.map_or_else(String::new, |h| h.name.clone());
+            if hook.is_some_and(|h| h.follower) {
+                (
+                    tr("Unfollow Channel"),
+                    trf(
+                        tr("Stop receiving the announcements of {name} here?"),
+                        &[("name", &name)],
+                    ),
+                    tr("Unfollow"),
+                    None,
+                )
+            } else {
+                (
+                    tr("Delete Webhook"),
+                    trf(
+                        tr("Delete the webhook {name}? Anything posting with its URL stops working."),
+                        &[("name", &name)],
+                    ),
+                    tr("Delete Webhook"),
+                    None,
+                )
+            }
+        }
     };
     let mut col = column![
         title_row(app, title.to_owned(), None),
@@ -402,6 +433,117 @@ pub(super) fn invites_page<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
                 app,
                 tr("Create Invite"),
                 (can_create && !f.busy).then_some(Ui::Channel(ChannelUi::Invite(InviteUi::Create))),
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(12)
+    .into()
+}
+
+fn hu(u: HookUi) -> Message {
+    cu(ChannelUi::Hook(u))
+}
+
+/// One webhook, or one followed channel.
+fn hook_row<'a>(app: &'a App, f: &'a EditForm, h: &'a Webhook) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let msg = |u: HookUi| (!f.busy).then(|| hu(u));
+    if let Some((id, name)) = &f.renaming
+        && *id == h.id
+    {
+        return row![
+            text_input(tr("Webhook name"), name)
+                .on_input(|s| hu(HookUi::Rename(s)))
+                .on_submit(hu(HookUi::SaveName))
+                .size(t.metrics.font_s)
+                .font(INTER)
+                .padding(8)
+                .style(theme::input(p, p.bg_app)),
+            row_button(app, Icon::Check, msg(HookUi::SaveName)),
+            row_button(app, Icon::X, msg(HookUi::Edit(None))),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into();
+    }
+    let mut info = column![
+        text(h.name.clone())
+            .size(t.metrics.font_s)
+            .color(p.text_normal)
+    ]
+    .spacing(2)
+    .width(Length::Fill);
+    if let Some(s) = &h.source {
+        info = info.push(note(app, s.clone()));
+    }
+    let mut r = row![info].spacing(8).align_y(Alignment::Center);
+    if h.token.is_some() {
+        r = r.push(row_button(app, Icon::Link, msg(HookUi::CopyUrl(h.id))));
+    }
+    if !h.follower {
+        r = r.push(row_button(app, Icon::Pencil, msg(HookUi::Edit(Some(h.id)))));
+    }
+    r.push(row_button(app, Icon::Trash, msg(HookUi::AskDelete(h.id))))
+        .into()
+}
+
+pub(super) fn integrations_page<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let mut list = column![].spacing(8);
+    match &f.hooks {
+        Fetch::Idle => {}
+        Fetch::Loading => list = list.push(note(app, tr("Loading…"))),
+        Fetch::Ready(hooks) => {
+            for (follower, title, empty) in [
+                (false, tr("Webhooks"), tr("This channel has no webhooks.")),
+                (
+                    true,
+                    tr("Followed Channels"),
+                    tr("This channel follows no other channel."),
+                ),
+            ] {
+                list = list.push(label(app, title));
+                let mut any = false;
+                for h in hooks.iter().filter(|h| h.follower == follower) {
+                    any = true;
+                    list = list.push(hook_row(app, f, h));
+                }
+                if !any {
+                    list = list.push(note(app, empty));
+                }
+            }
+        }
+    }
+    let ready = matches!(f.hooks, Fetch::Ready(_));
+    let can_create = ready && !f.busy && !f.new_hook.trim().is_empty();
+    column![
+        container(scrollable(
+            container(list)
+                .width(Length::Fill)
+                .padding(Padding::default().right(12))
+        ))
+        .max_height(TAB_HEIGHT),
+        error_line(app, &f.error),
+        note(
+            app,
+            tr("Anyone with a webhook URL can post in this channel.")
+        ),
+        row![
+            text_input(tr("Webhook name"), &f.new_hook)
+                .on_input(|s| hu(HookUi::NewName(s)))
+                .on_submit(hu(HookUi::Create))
+                .size(t.metrics.font_s)
+                .font(INTER)
+                .padding(10)
+                .style(theme::input(p, p.bg_app)),
+            primary(
+                app,
+                tr("Create Webhook"),
+                can_create.then_some(Ui::Channel(ChannelUi::Hook(HookUi::Create))),
             ),
         ]
         .spacing(8)

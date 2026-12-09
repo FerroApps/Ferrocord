@@ -7,7 +7,7 @@
 use iced::Task;
 
 use super::channel_settings::{
-    ChannelTab, Confirm, Fetch, InviteDone, InviteUi, PermChange, PermUi,
+    ChannelTab, Confirm, Fetch, HookDone, HookUi, InviteDone, InviteUi, PermChange, PermUi,
 };
 use super::guild_admin::admin_error_text;
 use super::permissions::MANAGE_CHANNELS;
@@ -16,7 +16,7 @@ use super::{App, Done, Message, View};
 use crate::i18n::{tr, trf};
 use crate::net::Event;
 use crate::net::model::*;
-use crate::net::rest::channel_settings::Invite;
+use crate::net::rest::channel_settings::{Invite, Webhook};
 use crate::net::rest::guild::{ChannelEdit, NewChannel, NewKind};
 
 /// Longest channel name Discord accepts.
@@ -59,6 +59,7 @@ pub enum ChannelUi {
     Tab(ChannelTab),
     Perm(PermUi),
     Invite(InviteUi),
+    Hook(HookUi),
     /// Answers the question of [`Confirm`].
     Confirm,
     CancelConfirm,
@@ -182,6 +183,10 @@ pub enum ChannelDone {
         channel: ChannelId,
         done: InviteDone,
     },
+    Webhooks {
+        channel: ChannelId,
+        done: HookDone,
+    },
 }
 
 /// An entry of the category picker.
@@ -258,6 +263,11 @@ pub struct EditForm {
     /// Permissions tab: the selected role's or member's overwrite as edited.
     pub draft: Option<PermissionOverwrite>,
     pub invites: Fetch<Invite>,
+    pub hooks: Fetch<Webhook>,
+    /// The name of the webhook being typed.
+    pub new_hook: String,
+    /// The webhook being renamed and its new name.
+    pub renaming: Option<(Snowflake, String)>,
     /// A question to answer before something destructive is sent.
     pub confirm: Option<Confirm>,
     pub busy: bool,
@@ -283,6 +293,9 @@ impl EditForm {
             tab: ChannelTab::Overview,
             draft: None,
             invites: Fetch::Idle,
+            hooks: Fetch::Idle,
+            new_hook: String::new(),
+            renaming: None,
             confirm: None,
             busy: false,
             error: None,
@@ -619,6 +632,7 @@ impl App {
             ChannelUi::Tab(tab) => self.set_channel_tab(tab),
             ChannelUi::Perm(u) => self.update_channel_perms(u),
             ChannelUi::Invite(u) => self.update_channel_invites(u),
+            ChannelUi::Hook(u) => self.update_channel_webhooks(u),
             ChannelUi::Confirm => self.confirm_channel_change(),
             ChannelUi::CancelConfirm => {
                 if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut() {
@@ -954,6 +968,10 @@ impl App {
             }
             ChannelDone::Invites { channel, done } => {
                 self.on_invite_done(channel, done);
+                Task::none()
+            }
+            ChannelDone::Webhooks { channel, done } => {
+                self.on_hook_done(channel, done);
                 Task::none()
             }
         }

@@ -232,6 +232,10 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             let page = super::channel_settings::invites_page(app, f);
             return card(app, col.push(page), 560.0);
         }
+        ChannelTab::Integrations => {
+            let page = super::channel_settings::integrations_page(app, f);
+            return card(app, col.push(page), 560.0);
+        }
     }
     col = col.push(
         column![

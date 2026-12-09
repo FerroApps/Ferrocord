@@ -1,11 +1,13 @@
-//! Calls behind the tabs of Edit Channel: permission overwrites and invites.
-//! Bodies are built and answers parsed by the pure helpers at the bottom
-//! (unit-tested).
+//! Calls behind the tabs of Edit Channel: permission overwrites, invites and
+//! webhooks. Bodies are built and answers parsed by the pure helpers at the
+//! bottom (unit-tested). A webhook's token is only ever read to build the URL
+//! the user copies: no request here puts it in a path, and nothing logs it.
 
 use serde_json::{Value, json};
 
 use super::{Method, RestClient};
-use crate::error::Result;
+use crate::auth::secrets::Secret;
+use crate::error::{Error, Result};
 use crate::net::model::*;
 
 impl RestClient {
@@ -43,6 +45,45 @@ impl RestClient {
     /// `DELETE /invites/{code}` — revokes an invite.
     pub async fn revoke_invite(&self, code: &InviteCode) -> Result<()> {
         self.request(Method::DELETE, &format!("/invites/{}", code.0), None)
+            .await
+            .map(|_| ())
+    }
+
+    /// `GET /channels/{c}/webhooks`: the channel's webhooks and the
+    /// channels it follows.
+    pub async fn channel_webhooks(&self, channel: ChannelId) -> Result<Vec<Webhook>> {
+        let v = self
+            .request(Method::GET, &format!("/channels/{channel}/webhooks"), None)
+            .await?;
+        Ok(parse_webhooks(&v))
+    }
+
+    /// `POST /channels/{c}/webhooks`.
+    pub async fn create_webhook(&self, channel: ChannelId, name: &str) -> Result<Webhook> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/webhooks"),
+                Some(json!({ "name": name })),
+            )
+            .await?;
+        parse_webhook(&v).ok_or_else(|| Error::Protocol("webhook answer without a webhook".into()))
+    }
+
+    /// `PATCH /webhooks/{id}` — renames a webhook.
+    pub async fn rename_webhook(&self, id: Snowflake, name: &str) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/webhooks/{id}"),
+            Some(json!({ "name": name })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `DELETE /webhooks/{id}` — deletes a webhook, or stops following.
+    pub async fn delete_webhook(&self, id: Snowflake) -> Result<()> {
+        self.request(Method::DELETE, &format!("/webhooks/{id}"), None)
             .await
             .map(|_| ())
     }
@@ -131,6 +172,77 @@ pub fn parse_invites(v: &Value) -> Vec<Invite> {
         .collect()
 }
 
+/// `type` of a webhook that brings another channel's announcements.
+const FOLLOWER: u64 = 2;
+/// Most webhooks kept from one answer.
+const WEBHOOKS_MAX: usize = 100;
+
+/// One webhook of a channel.
+#[derive(Clone, PartialEq)]
+pub struct Webhook {
+    pub id: Snowflake,
+    pub name: String,
+    /// A followed announcement channel rather than a webhook with a URL.
+    pub follower: bool,
+    /// Where a followed channel is, as "server #channel".
+    pub source: Option<String>,
+    /// Anybody holding it can post in the channel.
+    pub token: Option<Secret>,
+}
+
+impl std::fmt::Debug for Webhook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Webhook")
+            .field("id", &self.id)
+            .field("follower", &self.follower)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Webhook {
+    /// The URL to post with. `None` without a token (followed channels,
+    /// application webhooks, or no right to see it).
+    pub fn url(&self) -> Option<Secret> {
+        let token = self.token.as_ref()?;
+        Some(Secret::new(format!(
+            "https://discord.com/api/webhooks/{}/{}",
+            self.id,
+            token.expose()
+        )))
+    }
+}
+
+pub fn parse_webhook(v: &Value) -> Option<Webhook> {
+    let id = Snowflake(v["id"].as_str()?.parse().ok()?);
+    let follower = v["type"].as_u64() == Some(FOLLOWER);
+    let source = match (
+        v["source_guild"]["name"].as_str(),
+        v["source_channel"]["name"].as_str(),
+    ) {
+        (Some(g), Some(c)) => Some(format!("{g} #{c}")),
+        _ => None,
+    };
+    Some(Webhook {
+        id,
+        name: v["name"].as_str().unwrap_or_default().to_owned(),
+        follower,
+        source,
+        token: v["token"]
+            .as_str()
+            .filter(|t| !t.is_empty() && !follower)
+            .map(Secret::new),
+    })
+}
+
+pub fn parse_webhooks(v: &Value) -> Vec<Webhook> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(parse_webhook)
+        .take(WEBHOOKS_MAX)
+        .collect()
+}
+
 /// One overwrite as sent: `type` 0 = role, 1 = member, bits as strings.
 pub fn overwrite_body(o: &PermissionOverwrite) -> Value {
     json!({
@@ -168,6 +280,28 @@ mod tests {
         assert!(!format!("{list:?}").contains("abc-1"));
         assert!(!format!("{:?}", list[0].code).contains("abc"));
         assert!(parse_invites(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn webhooks_keep_their_token_out_of_logs() {
+        let v = json!([
+            {"id": "7", "type": 1, "name": "CI", "token": "s3cr3t"},
+            {"id": "8", "type": 2, "name": "News", "token": "zzz",
+             "source_guild": {"name": "Rust"}, "source_channel": {"name": "news"}},
+            {"name": "no id"},
+        ]);
+        let list = parse_webhooks(&v);
+        assert_eq!(list.len(), 2);
+        let url = list[0].url().map(|u| u.expose().to_owned());
+        assert_eq!(
+            url.as_deref(),
+            Some("https://discord.com/api/webhooks/7/s3cr3t")
+        );
+        assert!(!format!("{list:?}").contains("s3cr3t"));
+        assert!(!format!("{:?}", list[0].url()).contains("s3cr3t"));
+        assert!(list[1].follower);
+        assert_eq!(list[1].source.as_deref(), Some("Rust #news"));
+        assert!(list[1].url().is_none());
     }
 
     #[test]

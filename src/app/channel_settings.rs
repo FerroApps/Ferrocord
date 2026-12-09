@@ -1,6 +1,8 @@
 //! The tabs of Edit Channel beyond the overview. Permissions: the channel's
 //! overwrites per role and member, the private switch and "sync with
 //! category". Invites: the channel's invites, a new one, copy and revoke.
+//! Integrations: webhooks (create, rename, copy URL, delete) and followed
+//! channels. A webhook URL is a secret: it only ever goes to the clipboard.
 //! Lists are fetched only when their tab is opened. Nothing is changed
 //! without an explicit press, and anything destructive (or that removes the
 //! user's own access) asks first. As in the official client, only
@@ -11,14 +13,14 @@ use iced::Task;
 use super::channel_admin::{ChannelDialog, ChannelDone, EditForm};
 use super::guild_admin::admin_error_text;
 use super::permissions::{
-    self, CREATE_INSTANT_INVITE, MANAGE_CHANNELS, MANAGE_ROLES, VIEW_CHANNEL,
+    self, CREATE_INSTANT_INVITE, MANAGE_CHANNELS, MANAGE_ROLES, MANAGE_WEBHOOKS, VIEW_CHANNEL,
 };
 use super::state::ChatState;
 use super::{App, Done, Message};
 use crate::i18n::tr;
 use crate::net::Event;
 use crate::net::model::*;
-use crate::net::rest::channel_settings::{Invite, InviteCode};
+use crate::net::rest::channel_settings::{Invite, InviteCode, Webhook};
 use crate::net::rest::guild::invite_url;
 
 /// A list a tab shows, fetched when the tab is opened.
@@ -48,6 +50,39 @@ pub enum InviteDone {
     },
 }
 
+/// Longest webhook name Discord accepts.
+pub const HOOK_NAME_MAX: usize = 80;
+
+/// UI events of the Integrations tab.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HookUi {
+    /// The name of the webhook to create.
+    NewName(String),
+    Create,
+    /// Starts renaming a webhook (`None` cancels).
+    Edit(Option<Snowflake>),
+    Rename(String),
+    SaveName,
+    CopyUrl(Snowflake),
+    AskDelete(Snowflake),
+}
+
+/// Answers of the Integrations tab's calls.
+#[derive(Debug, Clone)]
+pub enum HookDone {
+    List(Result<Vec<Webhook>, String>),
+    Created(Result<Webhook, String>),
+    Renamed {
+        id: Snowflake,
+        name: String,
+        result: Result<(), String>,
+    },
+    Deleted {
+        id: Snowflake,
+        result: Result<(), String>,
+    },
+}
+
 /// Pages of the Edit Channel dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChannelTab {
@@ -55,6 +90,7 @@ pub enum ChannelTab {
     Overview,
     Permissions,
     Invites,
+    Integrations,
 }
 
 /// The state of one permission in an overwrite.
@@ -90,6 +126,8 @@ pub enum Confirm {
     Lockout(PermChange),
     /// Revoking an invite.
     Revoke(InviteCode),
+    /// Deleting a webhook, or unfollowing a channel.
+    DeleteHook(Snowflake),
 }
 
 /// A change to a channel's overwrites.
@@ -334,6 +372,9 @@ impl App {
         if bits & MANAGE_CHANNELS != 0 && !category {
             tabs.push(ChannelTab::Invites);
         }
+        if bits & MANAGE_WEBHOOKS != 0 && !category {
+            tabs.push(ChannelTab::Integrations);
+        }
         tabs
     }
 
@@ -369,6 +410,10 @@ impl App {
             if tab == ChannelTab::Invites && f.invites == Fetch::Idle {
                 f.invites = Fetch::Loading;
                 return self.load_invites(c, false);
+            }
+            if tab == ChannelTab::Integrations && f.hooks == Fetch::Idle {
+                f.hooks = Fetch::Loading;
+                return self.load_webhooks(c);
             }
         }
         Task::none()
@@ -597,6 +642,7 @@ impl App {
             }
             Confirm::Lockout(change) => self.send_perm_change(c, change),
             Confirm::Revoke(code) => self.revoke_invite(c, code),
+            Confirm::DeleteHook(id) => self.delete_webhook(c, id),
         }
     }
 
@@ -666,6 +712,205 @@ impl App {
             }
         }
     }
+}
+
+fn hook_message(channel: ChannelId, done: HookDone) -> Message {
+    Message::Done(Done::Channel(ChannelDone::Webhooks { channel, done }))
+}
+
+impl App {
+    fn load_webhooks(&self, c: ChannelId) -> Task<Message> {
+        if self.cfg.mock {
+            return Task::done(hook_message(c, HookDone::List(Ok(mock_webhooks()))));
+        }
+        let rest = self.rest.clone();
+        Task::perform(async move { rest.channel_webhooks(c).await }, move |r| {
+            hook_message(c, HookDone::List(r.map_err(|e| admin_error_text(&e))))
+        })
+    }
+
+    pub(super) fn update_channel_webhooks(&mut self, u: HookUi) -> Task<Message> {
+        let Some(c) = self
+            .edit_form()
+            .filter(|f| f.tab == ChannelTab::Integrations)
+            .map(|f| f.channel)
+        else {
+            return Task::none();
+        };
+        if self.chat.channel_permissions(c) & MANAGE_WEBHOOKS == 0 {
+            return Task::none();
+        }
+        let mock = self.cfg.mock;
+        let rest = self.rest.clone();
+        let Some(f) = self.edit_form() else {
+            return Task::none();
+        };
+        match u {
+            HookUi::NewName(s) => {
+                f.new_hook = s.chars().take(HOOK_NAME_MAX).collect();
+                f.error = None;
+            }
+            HookUi::Create => {
+                let name = f.new_hook.trim().to_owned();
+                if !name.is_empty() && !f.busy {
+                    f.busy = true;
+                    f.error = None;
+                    if mock {
+                        let hook = mock_webhook(crate::mock::now_ms(), &name);
+                        return Task::done(hook_message(c, HookDone::Created(Ok(hook))));
+                    }
+                    return Task::perform(
+                        async move { rest.create_webhook(c, &name).await },
+                        move |r| {
+                            hook_message(c, HookDone::Created(r.map_err(|e| admin_error_text(&e))))
+                        },
+                    );
+                }
+            }
+            HookUi::Edit(id) => {
+                f.renaming = match (&f.hooks, id) {
+                    (Fetch::Ready(list), Some(id)) => list
+                        .iter()
+                        .find(|h| h.id == id)
+                        .map(|h| (id, h.name.clone())),
+                    _ => None,
+                };
+                f.error = None;
+            }
+            HookUi::Rename(s) => {
+                if let Some((_, name)) = f.renaming.as_mut() {
+                    *name = s.chars().take(HOOK_NAME_MAX).collect();
+                }
+            }
+            HookUi::SaveName => {
+                let Some((id, name)) = f.renaming.as_ref() else {
+                    return Task::none();
+                };
+                let (id, name) = (*id, name.trim().to_owned());
+                if !name.is_empty() && !f.busy {
+                    f.busy = true;
+                    f.error = None;
+                    let sent = name.clone();
+                    let done = move |result| {
+                        hook_message(
+                            c,
+                            HookDone::Renamed {
+                                id,
+                                name: name.clone(),
+                                result,
+                            },
+                        )
+                    };
+                    if mock {
+                        return Task::done(done(Ok(())));
+                    }
+                    return Task::perform(
+                        async move { rest.rename_webhook(id, &sent).await },
+                        move |r| done(r.map_err(|e| admin_error_text(&e))),
+                    );
+                }
+            }
+            HookUi::CopyUrl(id) => {
+                let url = match &f.hooks {
+                    Fetch::Ready(list) => list.iter().find(|h| h.id == id).and_then(Webhook::url),
+                    _ => None,
+                };
+                if let Some(url) = url {
+                    self.toast = Some(tr("Webhook URL copied. Keep it secret.").to_owned());
+                    return iced::clipboard::write(url.expose().to_owned());
+                }
+            }
+            HookUi::AskDelete(id) => {
+                if !f.busy {
+                    self.ask_confirm(Confirm::DeleteHook(id));
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn delete_webhook(&mut self, c: ChannelId, id: Snowflake) -> Task<Message> {
+        if self.chat.channel_permissions(c) & MANAGE_WEBHOOKS == 0 {
+            return Task::none();
+        }
+        let Some(f) = self.edit_form() else {
+            return Task::none();
+        };
+        f.busy = true;
+        f.error = None;
+        let done = move |result| hook_message(c, HookDone::Deleted { id, result });
+        if self.cfg.mock {
+            return Task::done(done(Ok(())));
+        }
+        let rest = self.rest.clone();
+        Task::perform(async move { rest.delete_webhook(id).await }, move |r| {
+            done(r.map_err(|e| admin_error_text(&e)))
+        })
+    }
+
+    pub(super) fn on_hook_done(&mut self, channel: ChannelId, done: HookDone) {
+        let Some(f) = self.edit_form().filter(|f| f.channel == channel) else {
+            return;
+        };
+        f.busy = false;
+        match done {
+            HookDone::List(Ok(list)) => f.hooks = Fetch::Ready(list),
+            HookDone::List(Err(e)) => {
+                f.hooks = Fetch::Idle;
+                f.error = Some(e);
+            }
+            HookDone::Created(Ok(hook)) => {
+                f.new_hook.clear();
+                if let Fetch::Ready(list) = &mut f.hooks {
+                    list.push(hook);
+                }
+            }
+            HookDone::Created(Err(e)) => f.error = Some(e),
+            HookDone::Renamed { id, name, result } => match result {
+                Ok(()) => {
+                    f.renaming = None;
+                    if let Fetch::Ready(list) = &mut f.hooks
+                        && let Some(h) = list.iter_mut().find(|h| h.id == id)
+                    {
+                        h.name = name;
+                    }
+                }
+                Err(e) => f.error = Some(e),
+            },
+            HookDone::Deleted { id, result } => match result {
+                Ok(()) => {
+                    if let Fetch::Ready(list) = &mut f.hooks {
+                        list.retain(|h| h.id != id);
+                    }
+                }
+                Err(e) => f.error = Some(e),
+            },
+        }
+    }
+}
+
+/// A made-up webhook for `--mock`.
+fn mock_webhook(id: u64, name: &str) -> Webhook {
+    Webhook {
+        id: Snowflake(id),
+        name: name.to_owned(),
+        follower: false,
+        source: None,
+        token: Some(crate::auth::secrets::Secret::new("mock-token")),
+    }
+}
+
+/// The webhooks `--mock` shows.
+fn mock_webhooks() -> Vec<Webhook> {
+    vec![
+        mock_webhook(7001, "Build Bot"),
+        Webhook {
+            follower: true,
+            source: Some("Rust Programming #announcements".to_owned()),
+            token: None,
+            ..mock_webhook(7002, "Rust news")
+        },
+    ]
 }
 
 /// The invites `--mock` shows.
@@ -841,6 +1086,46 @@ mod tests {
         };
         assert!(list.iter().all(|i| i.code != code));
         assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn webhooks_create_rename_and_delete_after_asking() {
+        let mut a = app();
+        let hook = |a: &mut App, u: HookUi| cu(a, ChannelUi::Hook(u));
+        cu(&mut a, ChannelUi::Tab(ChannelTab::Integrations));
+        a.on_hook_done(HELP, HookDone::List(Ok(mock_webhooks())));
+        // An empty name sends nothing.
+        hook(&mut a, HookUi::Create);
+        assert!(!form(&a).busy);
+        hook(&mut a, HookUi::NewName("CI".into()));
+        hook(&mut a, HookUi::Create);
+        assert!(form(&a).busy);
+        a.on_hook_done(HELP, HookDone::Created(Ok(mock_webhook(7003, "CI"))));
+        assert!(form(&a).new_hook.is_empty());
+        let id = Snowflake(7001);
+        hook(&mut a, HookUi::Edit(Some(id)));
+        hook(&mut a, HookUi::Rename("Builds".into()));
+        assert_eq!(form(&a).renaming, Some((id, "Builds".into())));
+        hook(&mut a, HookUi::SaveName);
+        a.on_hook_done(
+            HELP,
+            HookDone::Renamed {
+                id,
+                name: "Builds".into(),
+                result: Ok(()),
+            },
+        );
+        hook(&mut a, HookUi::AskDelete(id));
+        assert_eq!(form(&a).confirm, Some(Confirm::DeleteHook(id)));
+        assert!(!form(&a).busy);
+        cu(&mut a, ChannelUi::Confirm);
+        assert!(form(&a).busy);
+        a.on_hook_done(HELP, HookDone::Deleted { id, result: Ok(()) });
+        let Fetch::Ready(list) = &form(&a).hooks else {
+            panic!("no list");
+        };
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().all(|h| h.id != id));
     }
 
     #[test]

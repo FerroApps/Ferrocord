@@ -2633,4 +2633,36 @@ pub static ES: &[(&str, &str)] = &[
         "New invites last 7 days with no use limit.",
         "Las invitaciones nuevas duran 7 días sin límite de usos.",
     ),
+    (
+        "Webhook URL copied. Keep it secret.",
+        "URL del webhook copiada. Mantenla en secreto.",
+    ),
+    ("Integrations", "Integraciones"),
+    ("Unfollow Channel", "Dejar de seguir el canal"),
+    (
+        "Stop receiving the announcements of {name} here?",
+        "¿Dejar de recibir aquí los anuncios de {name}?",
+    ),
+    ("Unfollow", "Dejar de seguir"),
+    ("Delete Webhook", "Eliminar webhook"),
+    (
+        "Delete the webhook {name}? Anything posting with its URL stops working.",
+        "¿Eliminar el webhook {name}? Todo lo que publique con su URL dejará de funcionar.",
+    ),
+    ("Webhook name", "Nombre del webhook"),
+    ("Webhooks", "Webhooks"),
+    (
+        "This channel has no webhooks.",
+        "Este canal no tiene webhooks.",
+    ),
+    ("Followed Channels", "Canales seguidos"),
+    (
+        "This channel follows no other channel.",
+        "Este canal no sigue ningún otro canal.",
+    ),
+    (
+        "Anyone with a webhook URL can post in this channel.",
+        "Cualquiera con la URL de un webhook puede publicar en este canal.",
+    ),
+    ("Create Webhook", "Crear webhook"),
 ];
