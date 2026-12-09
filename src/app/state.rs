@@ -607,7 +607,15 @@ impl ChatState {
                 for u in users {
                     self.users.insert(u.id, u.clone());
                 }
-                self.channels.insert(c.id, (**c).clone());
+                let mut c = (**c).clone();
+                // THREAD_UPDATE carries no `member`: keep what we knew.
+                if let (Some(new), Some(old)) = (
+                    c.thread.as_mut(),
+                    self.channels.get(&c.id).and_then(|o| o.thread),
+                ) {
+                    new.joined |= old.joined;
+                }
+                self.channels.insert(c.id, c);
                 self.ensure_recipient_users();
             }
             Event::ChannelRecipient {
@@ -1521,6 +1529,40 @@ impl ChatState {
         out
     }
 
+    /// Threads to list under `parent` in the sidebar: not archived and
+    /// joined, unread or the open one, newest first (like the official
+    /// client, which hides threads you never joined).
+    pub fn sidebar_threads(&self, parent: ChannelId, open: Option<ChannelId>) -> Vec<&Channel> {
+        let mut v: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|t| t.parent_id == Some(parent))
+            .filter(|t| {
+                t.thread.is_some_and(|i| {
+                    !i.archived && (i.joined || self.is_unread(t.id) || open == Some(t.id))
+                }) || (open == Some(t.id) && t.thread.is_some())
+            })
+            .collect();
+        v.sort_by_key(|t| std::cmp::Reverse(t.id));
+        v
+    }
+
+    /// Every thread of `parent` the client knows, active ones first.
+    pub fn threads_of(&self, parent: ChannelId) -> Vec<&Channel> {
+        let mut v: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|t| t.parent_id == Some(parent) && t.thread.is_some())
+            .collect();
+        v.sort_by_key(|t| {
+            (
+                t.thread.is_some_and(|i| i.archived),
+                std::cmp::Reverse(t.id),
+            )
+        });
+        v
+    }
+
     /// First text channel of a guild (default selection).
     pub fn default_channel(&self, g: GuildId) -> Option<ChannelId> {
         self.channel_tree(g)
@@ -2328,6 +2370,7 @@ mod tests {
             message_request: false,
             spam: false,
             slowmode: 0,
+            thread: None,
         };
         s.apply_event(
             &Event::GuildUpsert {

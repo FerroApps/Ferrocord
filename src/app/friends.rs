@@ -552,6 +552,7 @@ impl App {
                 message_request: false,
                 spam: false,
                 slowmode: 0,
+                thread: None,
             };
             return Task::done(msg(FriendsDone::DmOpened {
                 user,
@@ -804,6 +805,7 @@ mod tests {
                 message_request: false,
                 spam: false,
                 slowmode: 0,
+                thread: None,
             },
         );
         let g = Guild {
@@ -834,6 +836,7 @@ mod tests {
                 message_request: false,
                 spam: false,
                 slowmode: 0,
+                thread: None,
             },
         );
         // Empty query: recent DMs only.
@@ -881,6 +884,7 @@ mod tests {
                     message_request: req,
                     spam,
                     slowmode: 0,
+                    thread: None,
                 },
             );
         }
