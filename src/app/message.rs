@@ -51,6 +51,8 @@ pub enum Ui {
     /// Alt+Left / Alt+Right: back and forward through the visited channels.
     NavBack,
     NavForward,
+    /// A navigation or panel keyboard shortcut.
+    Hotkey(super::hotkeys::Hotkey),
     /// Test/automation hook: replace the composer text.
     ComposerChanged(String),
     /// An editor action in the composer.
@@ -58,6 +60,12 @@ pub enum Ui {
     Send,
     Scrolled(Viewport),
     RevealSpoiler(MessageId),
+    /// Authorized apps and devices (settings).
+    Access(super::access::AccessUi),
+    /// Avatar, banner, colours and per-server profile (settings).
+    OwnProfile(super::own_profile::OwnProfileUi),
+    /// Uncovers the sensitive media of a message.
+    RevealSensitive(MessageId),
     OpenUrl(String),
     // -- video player
     /// Play a video attachment or embed (downloads it first).
@@ -405,6 +413,8 @@ pub enum Done {
     ClearHighlight(MessageId),
     /// User Settings tasks.
     Settings(Box<super::settings::SettingsDone>),
+    Access(Box<super::access::AccessDone>),
+    OwnProfile(Box<super::own_profile::OwnProfileDone>),
     /// Friends / Message Requests calls.
     Friends(Box<super::friends::FriendsDone>),
     /// Block / note / nickname calls.

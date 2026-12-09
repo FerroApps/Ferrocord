@@ -654,7 +654,7 @@ impl App {
     /// Rebuilds the suggestions after the text or the cursor changed.
     pub(super) fn refresh_suggestions(&mut self) {
         let found = match (self.composer_token(), self.open_chan()) {
-            (Some(t), Some(c)) => match t.trigger {
+            (Some(t), Some(c)) if self.settings.local.typing_suggestions => match t.trigger {
                 Trigger::Mention => self.mention_suggestions(c, &t.query),
                 Trigger::Channel => self.channel_suggestions(c, &t.query),
                 Trigger::Emoji => self.emoji_suggestions(&t.query),

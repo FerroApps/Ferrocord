@@ -783,8 +783,8 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Reset", "Restablecer"),
     (
-        "Avatar, banner, profile theme, decorations and effects are not edited here.",
-        "El avatar, el banner, el tema del perfil, las decoraciones y los efectos no se editan aquí.",
+        "Avatar decorations and profile effects are not edited here.",
+        "Las decoraciones de avatar y los efectos de perfil no se editan aquí.",
     ),
     ("Privacy & Safety", "Privacidad y seguridad"),
     (
@@ -2407,5 +2407,155 @@ pub static ES: &[(&str, &str)] = &[
     (
         "Could not change the group icon: {e}",
         "No se pudo cambiar el icono del grupo: {e}",
+    ),
+    ("Previous or next channel", "Canal anterior o siguiente"),
+    (
+        "Previous or next unread channel",
+        "Canal sin leer anterior o siguiente",
+    ),
+    ("Previous or next server", "Servidor anterior o siguiente"),
+    ("Open the emoji picker", "Abrir el selector de emojis"),
+    ("Open the GIF picker", "Abrir el selector de GIF"),
+    ("Pinned messages", "Mensajes fijados"),
+    ("Open the inbox", "Abrir la bandeja de entrada"),
+    ("Show these shortcuts", "Mostrar estos atajos"),
+    (
+        "Mark the channel as read (nothing else open)",
+        "Marcar el canal como leído (sin nada más abierto)",
+    ),
+    (
+        "Sensitive content. Click to show.",
+        "Contenido sensible. Haz clic para verlo.",
+    ),
+    (
+        "Sensitive content blocked by your filters.",
+        "Contenido sensible bloqueado por tus filtros.",
+    ),
+    ("SENSITIVE MEDIA FILTERS", "FILTROS DE CONTENIDO SENSIBLE"),
+    (
+        "What to do with images and videos Discord marks as sensitive.",
+        "Qué hacer con las imágenes y vídeos que Discord marca como sensibles.",
+    ),
+    (
+        "Direct messages from friends",
+        "Mensajes directos de amigos",
+    ),
+    (
+        "Direct messages from others",
+        "Mensajes directos de otras personas",
+    ),
+    ("Messages in servers", "Mensajes en servidores"),
+    ("Show", "Mostrar"),
+    ("Blur", "Difuminar"),
+    ("Authorized Apps", "Apps autorizadas"),
+    ("Devices", "Dispositivos"),
+    (
+        "Remove {name}'s access to your account?",
+        "¿Quitar a {name} el acceso a tu cuenta?",
+    ),
+    (
+        "Log this device out of your account?",
+        "¿Cerrar la sesión de tu cuenta en este dispositivo?",
+    ),
+    (
+        "Log {n} devices out of your account?",
+        "¿Cerrar la sesión de tu cuenta en {n} dispositivos?",
+    ),
+    ("Confirm", "Confirmar"),
+    (
+        "No app has access to your account.",
+        "Ninguna app tiene acceso a tu cuenta.",
+    ),
+    ("Deauthorize", "Quitar acceso"),
+    (
+        "Ferrocord cannot tell which entry is this device: logging it out would close this app's session.",
+        "Ferrocord no puede saber cuál de estas entradas es este dispositivo: cerrarla cerraría la sesión de esta app.",
+    ),
+    ("Unknown device", "Dispositivo desconocido"),
+    ("Last used: {when}", "Último uso: {when}"),
+    ("This device", "Este dispositivo"),
+    (
+        "Log out all other devices",
+        "Cerrar sesión en los demás dispositivos",
+    ),
+    (
+        "Could not remove the app: {e}",
+        "No se pudo quitar la app: {e}",
+    ),
+    (
+        "Discord did not log the device out ({e}). If it asks for your password or a security code, do it in the official app.",
+        "Discord no ha cerrado la sesión del dispositivo ({e}). Si pide tu contraseña o un código de seguridad, hazlo en la app oficial.",
+    ),
+    (
+        "Write the colour as #RRGGBB.",
+        "Escribe el color como #RRGGBB.",
+    ),
+    ("Profile updated.", "Perfil actualizado."),
+    (
+        "Could not update your profile: {e}",
+        "No se pudo actualizar tu perfil: {e}",
+    ),
+    ("AVATAR", "AVATAR"),
+    ("Change Avatar", "Cambiar avatar"),
+    ("BANNER COLOR", "COLOR DEL BANNER"),
+    ("Apply", "Aplicar"),
+    ("PROFILE BANNER", "BANNER DEL PERFIL"),
+    ("Change Banner", "Cambiar banner"),
+    ("PROFILE THEME", "TEMA DEL PERFIL"),
+    (
+        "Banners and profile themes need Nitro.",
+        "Los banners y los temas de perfil requieren Nitro.",
+    ),
+    ("SERVER PROFILE", "PERFIL DEL SERVIDOR"),
+    ("Choose a server", "Elige un servidor"),
+    ("NICKNAME", "APODO"),
+    ("ACCENT COLOR", "COLOR DE ACENTO"),
+    (
+        "SPACE BETWEEN MESSAGE GROUPS",
+        "ESPACIO ENTRE GRUPOS DE MENSAJES",
+    ),
+    (
+        "Show role colors in names",
+        "Mostrar los colores de rol en los nombres",
+    ),
+    ("Always underline links", "Subrayar siempre los enlaces"),
+    ("TEXT-TO-SPEECH SPEED", "VELOCIDAD DE TEXTO A VOZ"),
+    ("MESSAGE BOX", "CAJA DE MENSAJE"),
+    (
+        "Show suggestions while typing",
+        "Mostrar sugerencias al escribir",
+    ),
+    (
+        "Mentions, channels, emoji and commands.",
+        "Menciones, canales, emojis y comandos.",
+    ),
+    (
+        "Preview formatting as you type",
+        "Previsualizar el formato al escribir",
+    ),
+    (
+        "Reacted {emoji} to your message",
+        "Ha reaccionado {emoji} a tu mensaje",
+    ),
+    (
+        "Reactions in direct messages",
+        "Reacciones en mensajes directos",
+    ),
+    (
+        "Notify when somebody reacts to your message.",
+        "Avisar cuando alguien reaccione a tu mensaje.",
+    ),
+    (
+        "Read notifications aloud",
+        "Leer las notificaciones en voz alta",
+    ),
+    ("Uses your system's voice.", "Usa la voz de tu sistema."),
+    (
+        "Windows refused the change (error {code})",
+        "Windows rechazó el cambio (error {code})",
+    ),
+    (
+        "Starts Ferrocord when you sign in to Windows.",
+        "Inicia Ferrocord al iniciar sesión en Windows.",
     ),
 ];

@@ -659,7 +659,8 @@ impl App {
         if self.cfg.mock {
             return stop;
         }
-        let (task, handle) = Task::perform(speech::speak(said), |r| {
+        let rate = self.settings.local.tts_rate;
+        let (task, handle) = Task::perform(speech::speak(said, rate), |r| {
             Message::Done(Done::Msg(MsgDone::Spoken(r.is_ok())))
         })
         .abortable();

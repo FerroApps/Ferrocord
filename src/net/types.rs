@@ -627,6 +627,8 @@ pub struct WireAttachment {
     pub duration_secs: Option<f64>,
     #[serde(default)]
     pub waveform: Option<String>,
+    #[serde(default)]
+    pub flags: Option<u64>,
 }
 
 impl From<WireAttachment> for Attachment {
@@ -646,6 +648,7 @@ impl From<WireAttachment> for Attachment {
                 .filter(|s| s.is_finite() && *s > 0.0)
                 .map(|s| (s * 1000.0) as u64),
             waveform: w.waveform.filter(|s| !s.is_empty() && s.len() <= 1024),
+            flags: w.flags.unwrap_or(0),
         }
     }
 }
@@ -1408,6 +1411,8 @@ pub struct WireReady {
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
+    pub auth_session_id_hash: String,
+    #[serde(default)]
     pub resume_gateway_url: Option<String>,
     #[serde(default, deserialize_with = "lenient_slots")]
     pub guilds: Vec<Option<WireGuild>>,
@@ -1573,6 +1578,7 @@ impl WireReady {
         ReadyData {
             me: Some(me),
             session_id: self.session_id,
+            auth_session_id_hash: self.auth_session_id_hash,
             resume_gateway_url: self.resume_gateway_url,
             guilds,
             channels,

@@ -145,6 +145,7 @@ mod tests {
             placeholder: None,
             duration_ms: None,
             waveform: None,
+            flags: 0,
         };
         let msg = |id: u64, list: Vec<Attachment>| {
             let mut m = crate::mock::text_message(Snowflake(1), Snowflake(id), User::default(), "");

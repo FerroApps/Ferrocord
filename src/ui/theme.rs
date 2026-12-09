@@ -304,12 +304,25 @@ impl FerroTheme {
 
     /// The theme picked in Appearance, with the Accessibility saturation.
     pub fn from_settings(theme: crate::net::user_settings::Theme, saturation: f32) -> Self {
+        Self::with_accent(theme, saturation, None)
+    }
+
+    /// [`from_settings`](Self::from_settings) with the chosen accent colour.
+    pub fn with_accent(
+        theme: crate::net::user_settings::Theme,
+        saturation: f32,
+        accent: Option<u32>,
+    ) -> Self {
         use crate::net::user_settings::Theme as T;
         let (palette, dark) = match theme {
             T::Dark => (Palette::DARK, true),
             T::Light => (Palette::LIGHT, false),
             T::Darker => (Palette::ASH, true),
             T::Midnight => (Palette::ONYX, true),
+        };
+        let palette = Palette {
+            accent: accent.map_or(palette.accent, from_int),
+            ..palette
         };
         Self {
             palette: palette.saturated(saturation),

@@ -1244,6 +1244,48 @@ impl ChatState {
         MentionKind::None
     }
 
+    /// A notification for somebody else's reaction to your own message in a
+    /// direct message. Only messages already loaded are known to be yours.
+    pub fn reaction_notification(&self, ev: &ReactionEvent, ctx: &Ctx) -> Option<Notification> {
+        let ReactionEvent::Add {
+            channel_id,
+            message_id,
+            user_id,
+            emoji,
+            ..
+        } = ev
+        else {
+            return None;
+        };
+        let me = self.me_id()?;
+        let viewing = ctx.open_channel == Some(*channel_id) && ctx.window_focused;
+        if *user_id == me
+            || viewing
+            || !self.is_private(*channel_id)
+            || self.is_channel_muted(*channel_id)
+        {
+            return None;
+        }
+        let message = self.messages.get(channel_id)?.get(*message_id)?;
+        if message.author.id != me {
+            return None;
+        }
+        let title = self.name_in(None, *user_id).unwrap_or("Ferrocord");
+        let emoji = match emoji.id {
+            Some(_) => format!(":{}:", emoji.name),
+            None => emoji.name.clone(),
+        };
+        Some(Notification {
+            title: title.to_owned(),
+            body: trf(
+                tr("Reacted {emoji} to your message"),
+                &[("emoji", &emoji as &dyn std::fmt::Display)],
+            ),
+            channel_id: *channel_id,
+            guild_id: None,
+        })
+    }
+
     fn notification_for(&self, m: &Message, ctx: &Ctx) -> Notification {
         let author = self.author_name(m.guild_id, m).to_owned();
         let title = match self.channels.get(&m.channel_id) {

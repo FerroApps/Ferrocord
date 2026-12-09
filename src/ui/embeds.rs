@@ -222,6 +222,12 @@ fn link_span<'a>(label: String, url: Option<&str>, size: f32, font: Font, color:
 
 fn group_view<'a>(app: &'a App, m: &'a model::Message, g: &Group<'a>) -> El<'a> {
     let e = g.embed;
+    if e.flags & model::EXPLICIT_MEDIA_FLAG != 0 {
+        let own = Some(m.author.id) == app.chat.me_id();
+        if let Some(cover) = super::chat::sensitive_cover(app, m.id, Some(m.channel_id), own) {
+            return cover;
+        }
+    }
     let mut plan = embeds::plan(g);
     let spoiler = e
         .url
