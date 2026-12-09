@@ -264,7 +264,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
                     Icon::BellOff,
                     trf(
                         tr("Mute {what} {when}"),
-                        &[("what", &what), ("when", d.label())],
+                        &[("what", &what), ("when", &d.label())],
                     ),
                     Ui::MuteChannel(c, d),
                 ));
@@ -287,7 +287,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
                 }
                 rows.push(Row::item(
                     Icon::Bell,
-                    trf(tr("Notifications: {level}"), &[("level", level.label())]),
+                    trf(tr("Notifications: {level}"), &[("level", &level.label())]),
                     Ui::SetChannelLevel(c, level),
                 ));
             }
@@ -344,7 +344,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
                     Icon::BellOff,
                     trf(
                         tr("Mute {what} {when}"),
-                        &[("what", &what), ("when", d.label())],
+                        &[("what", &what), ("when", &d.label())],
                     ),
                     Ui::MuteChannel(c, d),
                 ));
@@ -526,7 +526,7 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
                 Icon::BellOff,
                 trf(
                     tr("Mute {what} {when}"),
-                    &[("what", &what), ("when", d.label())],
+                    &[("what", &what), ("when", &d.label())],
                 ),
                 Ui::MuteGuildFor(g, d),
             ));
