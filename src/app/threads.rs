@@ -117,7 +117,7 @@ impl App {
     pub fn age_gated(&self, c: &Channel) -> bool {
         let root = c
             .thread
-            .and_then(|_| c.parent_id)
+            .and(c.parent_id)
             .and_then(|p| self.chat.channels.get(&p))
             .unwrap_or(c);
         root.nsfw && !self.threads.age_ok.contains(&root.id)

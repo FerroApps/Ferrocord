@@ -1766,74 +1766,6 @@ fn typing<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         .into()
 }
 
-#[cfg(test)]
-mod layout_tests {
-    use super::*;
-    use iced::advanced::layout::Limits;
-    use iced::advanced::renderer::Headless;
-    use iced::advanced::widget::Tree;
-    use iced::{Pixels, Size};
-
-    fn height_of(mut el: El<'_>) -> f32 {
-        let renderer = futures::executor::block_on(<iced::Renderer as Headless>::new(
-            INTER,
-            Pixels(16.0),
-            Some("tiny-skia"),
-        ))
-        .expect("tiny-skia renderer");
-        let mut tree = Tree::new(el.as_widget());
-        el.as_widget_mut()
-            .layout(
-                &mut tree,
-                &renderer,
-                &Limits::new(Size::ZERO, Size::new(800.0, 5000.0)),
-            )
-            .size()
-            .height
-    }
-
-    fn app_and_channel() -> (App, Channel) {
-        let app = App::boot(crate::config::Config::for_tests()).0;
-        let c = app
-            .chat
-            .channels
-            .get(&crate::mock::CH_GENERAL)
-            .cloned()
-            .expect("mock channel");
-        (app, c)
-    }
-
-    #[test]
-    fn empty_composer_is_one_official_line_tall() {
-        let (app, c) = app_and_channel();
-        assert!(app.composer.is_empty());
-        // 22 px line + 11 px above and below, like the official client;
-        // it used to be 68 px (min height + padding counted twice).
-        let h = height_of(composer_bar(&app, &c));
-        assert!((h - 44.0).abs() < 0.5, "composer height {h}");
-    }
-
-    #[test]
-    fn composer_grows_one_line_at_a_time() {
-        let (mut app, c) = app_and_channel();
-        app.composer.set_text("one\ntwo");
-        let two = height_of(composer_bar(&app, &c));
-        assert!((two - 66.0).abs() < 0.5, "two lines: {two}");
-        app.composer.set_text("one\ntwo\nthree");
-        let three = height_of(composer_bar(&app, &c));
-        assert!((three - 88.0).abs() < 0.5, "three lines: {three}");
-    }
-
-    #[test]
-    fn composer_limits_exclude_the_padding() {
-        let (min, max) = composer::text_height_limits(800.0);
-        assert_eq!(min, composer::LINE_HEIGHT);
-        assert_eq!(max + 2.0 * composer::PADDING_Y, 400.0);
-        // Tiny windows still get one line.
-        assert!(composer::text_height_limits(10.0).1 >= composer::LINE_HEIGHT);
-    }
-}
-
 /// Actions on the open thread under the header: join / leave, archive,
 /// lock, rename, delete. Rename and delete confirm inside the bar.
 fn thread_bar<'a>(app: &'a App, c: &'a Channel) -> Option<El<'a>> {
@@ -1969,4 +1901,72 @@ fn age_gate<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     )
     .center(Length::Fill)
     .into()
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use iced::advanced::layout::Limits;
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::Tree;
+    use iced::{Pixels, Size};
+
+    fn height_of(mut el: El<'_>) -> f32 {
+        let renderer = futures::executor::block_on(<iced::Renderer as Headless>::new(
+            INTER,
+            Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("tiny-skia renderer");
+        let mut tree = Tree::new(el.as_widget());
+        el.as_widget_mut()
+            .layout(
+                &mut tree,
+                &renderer,
+                &Limits::new(Size::ZERO, Size::new(800.0, 5000.0)),
+            )
+            .size()
+            .height
+    }
+
+    fn app_and_channel() -> (App, Channel) {
+        let app = App::boot(crate::config::Config::for_tests()).0;
+        let c = app
+            .chat
+            .channels
+            .get(&crate::mock::CH_GENERAL)
+            .cloned()
+            .expect("mock channel");
+        (app, c)
+    }
+
+    #[test]
+    fn empty_composer_is_one_official_line_tall() {
+        let (app, c) = app_and_channel();
+        assert!(app.composer.is_empty());
+        // 22 px line + 11 px above and below, like the official client;
+        // it used to be 68 px (min height + padding counted twice).
+        let h = height_of(composer_bar(&app, &c));
+        assert!((h - 44.0).abs() < 0.5, "composer height {h}");
+    }
+
+    #[test]
+    fn composer_grows_one_line_at_a_time() {
+        let (mut app, c) = app_and_channel();
+        app.composer.set_text("one\ntwo");
+        let two = height_of(composer_bar(&app, &c));
+        assert!((two - 66.0).abs() < 0.5, "two lines: {two}");
+        app.composer.set_text("one\ntwo\nthree");
+        let three = height_of(composer_bar(&app, &c));
+        assert!((three - 88.0).abs() < 0.5, "three lines: {three}");
+    }
+
+    #[test]
+    fn composer_limits_exclude_the_padding() {
+        let (min, max) = composer::text_height_limits(800.0);
+        assert_eq!(min, composer::LINE_HEIGHT);
+        assert_eq!(max + 2.0 * composer::PADDING_Y, 400.0);
+        // Tiny windows still get one line.
+        assert!(composer::text_height_limits(10.0).1 >= composer::LINE_HEIGHT);
+    }
 }
