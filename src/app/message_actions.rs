@@ -16,6 +16,8 @@ use crate::net::model::*;
 #[derive(Debug, Clone)]
 pub enum MsgUi {
     Pin(MessageId),
+    /// "Publish" a message of an announcement channel to its followers.
+    Publish(MessageId),
     MarkUnread(MessageId),
     /// A quick reaction picked in the message menu.
     React(MessageId, Emoji),
@@ -54,6 +56,7 @@ pub enum MsgUi {
 #[derive(Debug, Clone)]
 pub enum MsgDone {
     Pinned(Result<(), String>),
+    Published(Result<(), String>),
     Spoken(bool),
     Forwarded(ChannelId, Result<(), String>),
     ThreadCreated(GuildId, Result<ChannelId, String>),
@@ -182,6 +185,8 @@ pub struct ThreadDraft {
 
 /// Longest thread name Discord accepts, in characters.
 const THREAD_NAME_MAX: usize = 100;
+/// `flags` bit of a message already published to the followers.
+const CROSSPOSTED: u64 = 1;
 /// Suggested names are the start of the message.
 const THREAD_NAME_SUGGESTED: usize = 40;
 
@@ -268,6 +273,7 @@ impl App {
     pub(super) fn update_msg(&mut self, u: MsgUi) -> Task<Message> {
         match u {
             MsgUi::Pin(m) => self.pin(m),
+            MsgUi::Publish(m) => self.publish(m),
             MsgUi::MarkUnread(m) => self.mark_unread(m),
             MsgUi::React(m, emoji) => {
                 self.menu = None;
@@ -336,6 +342,10 @@ impl App {
             MsgDone::Pinned(Err(e)) => {
                 self.toast = Some(trf(tr("Could not pin the message: {e}"), &[("e", &e)]));
             }
+            MsgDone::Published(Ok(())) => self.toast = Some(tr("Message published.").into()),
+            MsgDone::Published(Err(e)) => {
+                self.toast = Some(trf(tr("Could not publish the message: {e}"), &[("e", &e)]));
+            }
             MsgDone::Spoken(ok) => {
                 self.msg.speaking = None;
                 if !ok {
@@ -379,6 +389,44 @@ impl App {
         let c = self.open_chan()?;
         let msg = self.chat.message(c, m).filter(|m| is_regular(m))?;
         Some((c, msg))
+    }
+
+    /// Whether `msg` of announcement channel `c` can be published: the
+    /// author, or a moderator, and only once.
+    pub fn can_publish(&self, c: ChannelId, msg: &crate::net::model::Message) -> bool {
+        let announcement = self
+            .chat
+            .channels
+            .get(&c)
+            .is_some_and(|ch| ch.kind == ChannelKind::Announcement);
+        announcement
+            && !msg.pending
+            && !msg.failed
+            && msg.flags & CROSSPOSTED == 0
+            && (Some(msg.author.id) == self.chat.me_id() || self.chat.can_manage_messages(c))
+    }
+
+    fn publish(&mut self, m: MessageId) -> Task<Message> {
+        self.menu = None;
+        let Some((c, _)) = self.acting_on(m) else {
+            return Task::none();
+        };
+        let allowed = self
+            .chat
+            .message(c, m)
+            .is_some_and(|msg| self.can_publish(c, msg));
+        if !allowed {
+            return Task::none();
+        }
+        if self.cfg.mock {
+            return self.on_msg_done(MsgDone::Published(Ok(())));
+        }
+        let rest = self.rest.clone();
+        Task::perform(async move { rest.crosspost(c, m).await }, |r| {
+            Message::Done(Done::Msg(MsgDone::Published(
+                r.map_err(|e| e.user_message()),
+            )))
+        })
     }
 
     fn pin(&mut self, m: MessageId) -> Task<Message> {

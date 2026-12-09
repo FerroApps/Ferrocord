@@ -2220,4 +2220,10 @@ pub static ES: &[(&str, &str)] = &[
         "This channel may contain content that is not suitable for everyone. Continue only if you are of legal age.",
         "Este canal puede contener contenido no apto para todos. Continúa solo si eres mayor de edad.",
     ),
+    ("Publish", "Publicar"),
+    ("Message published.", "Mensaje publicado."),
+    (
+        "Could not publish the message: {e}",
+        "No se pudo publicar el mensaje: {e}",
+    ),
 ];

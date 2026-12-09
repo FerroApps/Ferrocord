@@ -676,6 +676,14 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
             danger: false,
         });
     }
+    if app.can_publish(c, msg) {
+        v.push(Item {
+            icon: Icon::Megaphone,
+            label: tr("Publish"),
+            action: MsgUi::Publish(m).into(),
+            danger: false,
+        });
+    }
     if regular && app.chat.can_pin(c) {
         v.push(Item {
             icon: Icon::Pin,
