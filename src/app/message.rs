@@ -182,6 +182,10 @@ pub enum Ui {
     SearchChanged(String),
     SubmitSearch,
     SearchPage(bool),
+    /// Search result tab (messages, media, links, files).
+    SearchTab(super::search::SearchTab),
+    /// Search order: `true` = oldest first.
+    SearchSort(bool),
     CloseSearch,
     /// A notification was clicked.
     OpenChannel(ChannelId),
