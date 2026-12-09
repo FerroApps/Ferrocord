@@ -60,6 +60,8 @@ pub struct Engine {
     dave: SharedDave,
     control: VoiceControl,
     encoder: opus::Encoder,
+    /// Bitrate the encoder is set to.
+    bitrate: i32,
     streams: HashMap<u32, Stream>,
     users: HashMap<u32, u64>,
     seq: u16,
@@ -94,8 +96,9 @@ impl Engine {
         let mut encoder =
             opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Voip)
                 .map_err(|e| e.to_string())?;
-        // Discord's default voice bitrate (64 kb/s) with in-band FEC.
-        let _ = encoder.set_bitrate(opus::Bitrate::Bits(64_000));
+        // The channel's bitrate (64 kb/s by default) with in-band FEC.
+        let bitrate = control.bitrate();
+        let _ = encoder.set_bitrate(opus::Bitrate::Bits(bitrate));
         let _ = encoder.set_inband_fec(true);
         let _ = encoder.set_packet_loss_perc(5);
         Ok(Self {
@@ -106,6 +109,7 @@ impl Engine {
             dave,
             control,
             encoder,
+            bitrate,
             streams: HashMap::new(),
             users: HashMap::new(),
             seq: fastrand::u16(..),
@@ -227,6 +231,10 @@ impl Engine {
         if muted {
             self.vad.reset();
             self.ptt_left = 0;
+        }
+        if self.control.bitrate() != self.bitrate {
+            self.bitrate = self.control.bitrate();
+            let _ = self.encoder.set_bitrate(opus::Bitrate::Bits(self.bitrate));
         }
         if voice {
             if !self.talking {

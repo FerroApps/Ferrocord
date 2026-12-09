@@ -84,6 +84,43 @@ fn state_icons<'a>(app: &App, v: &VoiceState) -> El<'a> {
     r.into()
 }
 
+/// The line under a voice channel with its text status; in the channel we
+/// are in, clicking it edits the status.
+pub fn channel_status<'a>(app: &'a App, channel: ChannelId) -> Option<El<'a>> {
+    let p = app.theme.palette;
+    let status = app.voice.statuses.get(&channel);
+    let editable = app.can_set_voice_status(channel);
+    let indent = Padding::ZERO.left(36).right(8).bottom(2);
+    if let Some((c, draft)) = &app.voice.status_draft
+        && *c == channel
+        && editable
+    {
+        let input = iced::widget::text_input(tr("Set a channel status"), draft)
+            .on_input(|s| vui(VoiceUi::StatusInput(s)))
+            .on_submit(vui(VoiceUi::SubmitStatus))
+            .size(12)
+            .padding(4)
+            .style(theme::input(p, p.bg_app));
+        return Some(container(input).padding(indent).into());
+    }
+    if status.is_none() && !editable {
+        return None;
+    }
+    let shown = status.map_or_else(|| tr("Set a channel status"), String::as_str);
+    let line = text(super::ellipsize(shown, 170.0, 12.0, false))
+        .size(12)
+        .color(p.text_muted)
+        .wrapping(text::Wrapping::None);
+    let mut b = button(line)
+        .padding(Padding::from([2, 4]))
+        .width(Length::Fill)
+        .style(theme::list_row(p, false));
+    if editable {
+        b = b.on_press(vui(VoiceUi::EditStatus(channel)));
+    }
+    Some(container(b).padding(indent).into())
+}
+
 /// Users connected to a voice channel, listed under it in the sidebar.
 pub fn channel_members<'a>(app: &'a App, channel: ChannelId) -> Option<El<'a>> {
     let p = app.theme.palette;

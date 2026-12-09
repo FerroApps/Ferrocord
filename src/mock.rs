@@ -128,6 +128,7 @@ fn ch(
         message_request: false,
         spam: false,
         slowmode: 0,
+        voice: Default::default(),
         thread: None,
     }
 }

@@ -92,6 +92,8 @@ struct ControlInner {
     shortcuts: Mutex<keys::Shortcuts>,
     noise_suppression: AtomicBool,
     auto_gain: AtomicBool,
+    /// Channel bitrate in bits per second (0: the default).
+    bitrate: AtomicI32,
     auto_sensitivity: AtomicBool,
     /// Threshold in use (dB * 100), for the settings meter.
     active_threshold: AtomicI32,
@@ -227,6 +229,21 @@ impl VoiceControl {
     pub fn active_threshold(&self) -> f32 {
         self.inner.active_threshold.load(Ordering::Relaxed) as f32 / 100.0
     }
+    /// The joined channel's bitrate; 0 or unknown means 64 kb/s.
+    pub fn set_bitrate(&self, bits: u32) {
+        let bits = if bits == 0 {
+            64_000
+        } else {
+            bits.clamp(8_000, 384_000)
+        };
+        self.inner.bitrate.store(bits as i32, Ordering::Relaxed);
+    }
+    pub fn bitrate(&self) -> i32 {
+        match self.inner.bitrate.load(Ordering::Relaxed) {
+            0 => 64_000,
+            b => b,
+        }
+    }
     pub fn set_devices(&self, d: audio::DeviceChoice) {
         if let Ok(mut cur) = self.inner.devices.lock()
             && *cur != d
@@ -266,6 +283,13 @@ mod tests {
         assert_eq!(c.gain(5), 2.0);
         c.set_user(5, 1.0, false);
         assert_eq!(c.gain(5), 1.0);
+        assert_eq!(c.bitrate(), 64_000);
+        c.set_bitrate(96_000);
+        assert_eq!(c.bitrate(), 96_000);
+        c.set_bitrate(1_000_000);
+        assert_eq!(c.bitrate(), 384_000);
+        c.set_bitrate(0);
+        assert_eq!(c.bitrate(), 64_000);
         let g = c.device_generation();
         c.set_devices(audio::DeviceChoice {
             input: Some("USB".into()),

@@ -164,6 +164,14 @@ fn channel_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
     if mentions > 0 {
         r = r.push(mention_badge(&p, mentions, p.bg_sidebar));
     }
+    if c.kind == ChannelKind::Voice && c.voice.user_limit > 0 {
+        let inside = app.voice.channel_members(c.id).len();
+        r = r.push(
+            iced::widget::text(format!("{inside}/{}", c.voice.user_limit))
+                .size(12)
+                .color(p.text_muted),
+        );
+    }
     let btn = button(r)
         .padding(Padding::from([6, 8]))
         .width(Length::Fill)
@@ -321,6 +329,9 @@ fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
                     continue;
                 }
                 col = col.push(channel_row(app, c, selected));
+                if let Some(s) = super::voice::channel_status(app, c.id) {
+                    col = col.push(s);
+                }
                 if let Some(m) = super::voice::channel_members(app, c.id) {
                     col = col.push(m);
                 }
@@ -332,6 +343,9 @@ fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
                     continue;
                 }
                 col = col.push(channel_row(app, c, open == Some(c.id)));
+                if let Some(s) = super::voice::channel_status(app, c.id) {
+                    col = col.push(s);
+                }
                 if let Some(m) = super::voice::channel_members(app, c.id) {
                     col = col.push(m);
                 }

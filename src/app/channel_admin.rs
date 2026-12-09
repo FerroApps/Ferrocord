@@ -40,6 +40,10 @@ pub enum ChannelUi {
     EditTopic(String),
     EditNsfw(bool),
     EditParent(ParentChoice),
+    /// Voice channels: bitrate in kb/s.
+    EditBitrate(u32),
+    EditUserLimit(u32),
+    EditRegion(RegionChoice),
     SubmitEdit,
     AskDelete(ChannelId),
     ConfirmDelete,
@@ -48,9 +52,61 @@ pub enum ChannelUi {
     Close,
 }
 
+/// An entry of the voice region picker (`None`: automatic).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionChoice {
+    pub id: Option<String>,
+    pub name: String,
+}
+
+impl std::fmt::Display for RegionChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// The region picker: "Automatic", the offered regions and the channel's
+/// current one if it is not among them.
+pub fn region_choices(regions: &[VoiceRegion], current: Option<&str>) -> Vec<RegionChoice> {
+    let mut v = vec![RegionChoice {
+        id: None,
+        name: tr("Automatic").into(),
+    }];
+    v.extend(
+        regions
+            .iter()
+            .filter(|r| !r.deprecated || current == Some(r.id.as_str()))
+            .map(|r| RegionChoice {
+                id: Some(r.id.clone()),
+                name: r.name.clone(),
+            }),
+    );
+    if let Some(c) = current
+        && !v.iter().any(|r| r.id.as_deref() == Some(c))
+    {
+        v.push(RegionChoice {
+            id: Some(c.to_owned()),
+            name: c.to_owned(),
+        });
+    }
+    v
+}
+
+/// Highest bitrate (kb/s) a server's boost level allows.
+pub fn max_bitrate_kbps(kind: ChannelKind, premium_tier: u8) -> u32 {
+    match (kind, premium_tier) {
+        (ChannelKind::Stage, _) => 64,
+        (_, 0) => 96,
+        (_, 1) => 128,
+        (_, 2) => 256,
+        _ => 384,
+    }
+}
+
 /// Answers of the channel REST calls.
 #[derive(Debug, Clone)]
 pub enum ChannelDone {
+    Regions(Result<Vec<VoiceRegion>, String>),
     Created {
         guild: GuildId,
         result: Result<Channel, String>,
@@ -137,6 +193,8 @@ pub struct EditForm {
     pub parent: Option<ChannelId>,
     /// Values when the dialog opened.
     original: (String, String, bool, Option<ChannelId>),
+    pub voice: VoiceChannelSettings,
+    original_voice: VoiceChannelSettings,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -153,6 +211,8 @@ impl EditForm {
             nsfw: c.nsfw,
             parent,
             original: (name, topic, c.nsfw, parent),
+            voice: c.voice.clone(),
+            original_voice: c.voice.clone(),
             busy: false,
             error: None,
         }
@@ -176,6 +236,12 @@ impl EditForm {
                 .then(|| self.topic.trim().to_owned()),
             nsfw: (self.has_topic() && self.nsfw != *nsfw).then_some(self.nsfw),
             parent: (!self.is_category() && self.parent != *parent).then_some(self.parent),
+            bitrate: (self.voice.bitrate != self.original_voice.bitrate)
+                .then_some(self.voice.bitrate),
+            user_limit: (self.voice.user_limit != self.original_voice.user_limit)
+                .then_some(self.voice.user_limit),
+            region: (self.voice.region != self.original_voice.region)
+                .then(|| self.voice.region.clone()),
         }
     }
 
@@ -387,7 +453,36 @@ impl App {
                     return Task::none();
                 };
                 let parent = listed_parent(&self.chat, ch);
+                let voice = is_voice(ch.kind);
                 self.channel_dialog = Some(ChannelDialog::Edit(EditForm::new(ch, parent)));
+                if voice {
+                    self.load_voice_regions()
+                } else {
+                    Task::none()
+                }
+            }
+            ChannelUi::EditBitrate(kbps) => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && is_voice(f.kind)
+                {
+                    f.voice.bitrate = kbps.clamp(8, 384) * 1000;
+                }
+                Task::none()
+            }
+            ChannelUi::EditUserLimit(n) => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && f.kind == ChannelKind::Voice
+                {
+                    f.voice.user_limit = n.min(99);
+                }
+                Task::none()
+            }
+            ChannelUi::EditRegion(r) => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && is_voice(f.kind)
+                {
+                    f.voice.region = r.id;
+                }
                 Task::none()
             }
             ChannelUi::EditName(s) => {
@@ -452,6 +547,29 @@ impl App {
         }
     }
 
+    /// Fetches the voice regions once, for the region picker.
+    fn load_voice_regions(&mut self) -> Task<Message> {
+        if !self.voice_regions.is_empty() {
+            return Task::none();
+        }
+        if self.cfg.mock {
+            self.voice_regions = [("rotterdam", "Rotterdam"), ("us-east", "US East")]
+                .map(|(id, name)| VoiceRegion {
+                    id: id.into(),
+                    name: name.into(),
+                    deprecated: false,
+                })
+                .into();
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        Task::perform(async move { rest.voice_regions().await }, |r| {
+            Message::Done(Done::Channel(ChannelDone::Regions(
+                r.map_err(|e| admin_error_text(&e)),
+            )))
+        })
+    }
+
     fn submit_create_channel(&mut self) -> Task<Message> {
         let Some(ChannelDialog::Create(f)) = self.channel_dialog.as_mut() else {
             return Task::none();
@@ -479,6 +597,7 @@ impl App {
                 message_request: false,
                 spam: false,
                 slowmode: 0,
+                voice: Default::default(),
                 thread: None,
             };
             return Task::done(Message::Done(Done::Channel(ChannelDone::Created {
@@ -607,6 +726,14 @@ impl App {
 
     pub(super) fn on_channel_done(&mut self, d: ChannelDone) -> Task<Message> {
         match d {
+            ChannelDone::Regions(result) => {
+                match result {
+                    Ok(r) => self.voice_regions = r.into_iter().take(100).collect(),
+                    // The picker then offers "Automatic" and the current one.
+                    Err(e) => tracing::debug!(error = %e, "voice regions failed"),
+                }
+                Task::none()
+            }
             ChannelDone::Created { guild, result } => match result {
                 Ok(ch) => {
                     self.channel_dialog = None;
@@ -653,6 +780,15 @@ impl App {
                             }
                             if let Some(p) = edit.parent {
                                 ch.parent_id = p;
+                            }
+                            if let Some(b) = edit.bitrate {
+                                ch.voice.bitrate = b;
+                            }
+                            if let Some(l) = edit.user_limit {
+                                ch.voice.user_limit = l;
+                            }
+                            if let Some(r) = edit.region {
+                                ch.voice.region = r;
                             }
                             let ctx = self.ctx();
                             let _ = self
@@ -838,6 +974,7 @@ mod tests {
             message_request: false,
             spam: false,
             slowmode: 0,
+            voice: Default::default(),
             thread: None,
         };
         let _ = a.on_channel_done(ChannelDone::Created {

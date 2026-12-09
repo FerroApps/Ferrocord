@@ -219,6 +219,8 @@ pub struct App {
     pub admin: guild_admin::Admin,
     /// Create / edit / delete channel dialog.
     pub channel_dialog: Option<channel_admin::ChannelDialog>,
+    /// Voice server regions, fetched when first needed.
+    pub voice_regions: Vec<crate::net::model::VoiceRegion>,
     /// Member roles / moderation dialog.
     pub member_dialog: Option<role_admin::MemberDialog>,
     /// Friends page, Message Requests and the conversation switcher.
@@ -477,6 +479,7 @@ impl App {
             server_dialog: None,
             admin: guild_admin::Admin::default(),
             channel_dialog: None,
+            voice_regions: Vec::new(),
             member_dialog: None,
             friends: friends::FriendsState::default(),
             people: people::PeopleState {

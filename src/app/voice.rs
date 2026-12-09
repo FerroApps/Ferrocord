@@ -24,6 +24,8 @@ use crate::net::voice::{Stats, VoiceControl, VoiceEvent};
 
 /// Voice states remembered at most (all servers plus calls).
 const MAX_MEMBERS: usize = 20_000;
+/// Longest voice channel status Discord accepts.
+pub const STATUS_MAX: usize = 500;
 /// SQLite `meta` key of the voice settings (kept on logout like `pref.*`).
 pub const PREF_KEY: &str = "pref.voice";
 
@@ -65,6 +67,10 @@ pub enum VoiceUi {
     NoiseSuppression(bool),
     AutoGain(bool),
     AutoSensitivity(bool),
+    /// Edit the text status of the channel we are in.
+    EditStatus(ChannelId),
+    StatusInput(String),
+    SubmitStatus,
     /// Open or close the connection details popup.
     ToggleDetails,
     /// The built-in Ctrl+Shift+M / Ctrl+Shift+D of the focused window.
@@ -77,6 +83,12 @@ pub enum VoiceDone {
     Devices(Vec<String>, Vec<String>),
     Rang(Result<(), String>),
     Declined(Result<(), String>),
+    /// A channel status change; on failure `previous` comes back.
+    StatusSet {
+        channel: ChannelId,
+        previous: Option<String>,
+        result: Result<(), String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +273,10 @@ pub struct Voice {
     pub prefs: VoicePrefs,
     pub devices: (Vec<String>, Vec<String>),
     pub user_menu: Option<UserMenu>,
+    /// Text statuses of voice channels, as the gateway reports them.
+    pub statuses: HashMap<ChannelId, String>,
+    /// The channel status being typed.
+    pub status_draft: Option<(ChannelId, String)>,
     /// Where the connection details popup is open.
     pub details: Option<iced::Point>,
     /// The settings page is waiting for a key to bind.
@@ -493,6 +509,19 @@ impl Voice {
             || (self.conn.is_some() && self.prefs.push_to_talk)
     }
 
+    pub fn set_status(&mut self, channel: ChannelId, status: Option<String>) {
+        match status {
+            Some(s) if self.statuses.len() < 10_000 || self.statuses.contains_key(&channel) => {
+                self.statuses
+                    .insert(channel, s.chars().take(STATUS_MAX).collect());
+            }
+            Some(_) => {}
+            None => {
+                self.statuses.remove(&channel);
+            }
+        }
+    }
+
     fn call_rings_me(&self, call: &CallState, me: UserId) -> bool {
         call.ringing.contains(&me)
             && !self.declined.contains(&call.channel_id)
@@ -506,6 +535,7 @@ impl Voice {
             Event::Ready(r) => {
                 self.members.clear();
                 self.calls.clear();
+                self.statuses.clear();
                 for v in r.voice_states.iter().take(MAX_MEMBERS) {
                     self.members.insert(v.user_id, v.clone());
                 }
@@ -559,6 +589,9 @@ impl Voice {
                     }
                     self.maybe_connect();
                 }
+            }
+            Event::VoiceChannelStatus { channel_id, status } => {
+                self.set_status(*channel_id, status.clone());
             }
             Event::VoiceServer(s) => {
                 if let Some(c) = &mut self.conn {
@@ -739,6 +772,7 @@ impl App {
                     return Task::none();
                 }
                 let guild = c.guild_id;
+                self.voice.control.set_bitrate(c.voice.bitrate);
                 let fx = self.voice.join(guild, ch, now);
                 self.mock_voice_join();
                 fx
@@ -760,6 +794,7 @@ impl App {
                     self.profiles.popout = None;
                     self.anim.close_popout();
                 }
+                self.voice.control.set_bitrate(0);
                 let already = self.voice.active_call(ch);
                 let mut fx = self.voice.join(None, ch, now);
                 // Joining an ongoing call does not ring again.
@@ -770,6 +805,7 @@ impl App {
                 fx
             }
             VoiceUi::AcceptCall(ch) => {
+                self.voice.control.set_bitrate(0);
                 let fx = self.voice.accept(ch, now);
                 self.mock_voice_join();
                 let mut t = vec![self.switch_view(super::View::Home(Some(ch)))];
@@ -889,6 +925,21 @@ impl App {
                 self.voice.sync_control();
                 return self.save_voice_prefs();
             }
+            VoiceUi::EditStatus(ch) => {
+                if !self.can_set_voice_status(ch) {
+                    return Task::none();
+                }
+                let current = self.voice.statuses.get(&ch).cloned().unwrap_or_default();
+                self.voice.status_draft = Some((ch, current));
+                Vec::new()
+            }
+            VoiceUi::StatusInput(s) => {
+                if let Some((_, draft)) = &mut self.voice.status_draft {
+                    *draft = s.chars().take(STATUS_MAX).collect();
+                }
+                Vec::new()
+            }
+            VoiceUi::SubmitStatus => return self.submit_voice_status(),
             VoiceUi::ToggleDetails => {
                 self.voice.details = match self.voice.details {
                     Some(_) => None,
@@ -921,6 +972,55 @@ impl App {
         } else {
             t
         }
+    }
+
+    /// Whether we may set the status of `channel`: a voice channel we are
+    /// connected to, with Set Voice Channel Status or Manage Channels.
+    pub fn can_set_voice_status(&self, channel: ChannelId) -> bool {
+        use super::permissions::{MANAGE_CHANNELS, SET_VOICE_CHANNEL_STATUS};
+        self.voice.connected_channel() == Some(channel)
+            && self
+                .chat
+                .channels
+                .get(&channel)
+                .is_some_and(|c| c.kind == ChannelKind::Voice)
+            && self.chat.channel_permissions(channel) & (SET_VOICE_CHANNEL_STATUS | MANAGE_CHANNELS)
+                != 0
+    }
+
+    /// Shows the new status at once and sends it.
+    fn submit_voice_status(&mut self) -> Task<Message> {
+        let Some((channel, draft)) = self.voice.status_draft.take() else {
+            return Task::none();
+        };
+        if !self.can_set_voice_status(channel) {
+            return Task::none();
+        }
+        let status = draft.trim().to_owned();
+        let previous = self.voice.statuses.get(&channel).cloned();
+        if previous.as_deref().unwrap_or_default() == status {
+            return Task::none();
+        }
+        self.voice
+            .set_status(channel, (!status.is_empty()).then(|| status.clone()));
+        if self.cfg.mock {
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        Task::perform(
+            async move {
+                rest.set_voice_status(channel, &status)
+                    .await
+                    .map_err(|e| e.user_message())
+            },
+            move |result| {
+                Message::Done(Done::Voice(VoiceDone::StatusSet {
+                    channel,
+                    previous: previous.clone(),
+                    result,
+                }))
+            },
+        )
     }
 
     /// In mock mode there is no server: pretend the join succeeded.
@@ -1023,6 +1123,18 @@ impl App {
                 self.toast = Some(trf(tr("Could not ring: {e}"), &[("e", &e)]))
             }
             VoiceDone::Declined(Err(e)) => tracing::debug!(error = %e, "stop ringing failed"),
+            VoiceDone::StatusSet {
+                channel,
+                previous,
+                result: Err(e),
+            } => {
+                self.voice.set_status(channel, previous);
+                self.toast = Some(trf(
+                    tr("Could not set the channel status: {e}"),
+                    &[("e", &e)],
+                ));
+            }
+            VoiceDone::StatusSet { result: Ok(()), .. } => {}
             VoiceDone::Rang(Ok(())) | VoiceDone::Declined(Ok(())) => {}
         }
         Task::none()
@@ -1433,6 +1545,19 @@ mod tests {
         let fx = v.on_voice_event(&VoiceEvent::Shortcut(Shortcut::ToggleDeafen), Some(ME));
         assert!(v.self_deaf);
         assert!(matches!(fx[0], VoiceEffect::Gateway(_)));
+    }
+
+    #[test]
+    fn channel_status_follows_the_gateway() {
+        let mut v = Voice::with_prefs(VoicePrefs::default());
+        let ev = |status: Option<&str>| Event::VoiceChannelStatus {
+            channel_id: VC,
+            status: status.map(str::to_owned),
+        };
+        v.apply(&ev(Some("Chess")), Some(ME));
+        assert_eq!(v.statuses.get(&VC).map(String::as_str), Some("Chess"));
+        v.apply(&ev(None), Some(ME));
+        assert!(v.statuses.is_empty());
     }
 
     #[test]
