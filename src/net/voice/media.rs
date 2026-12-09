@@ -12,6 +12,7 @@ use davey::OPUS_SILENCE_PACKET;
 
 use super::audio::AudioIo;
 use super::dave::DaveOut;
+use super::dsp::Processor;
 use super::jitter::{JitterBuffer, Pop};
 use super::keys::{Poller, Shortcut};
 use super::mixer::{FRAME_LEN, FRAME_SAMPLES, Vad, apply_gain, finish, level_db, mix_into};
@@ -62,6 +63,7 @@ pub struct Engine {
     seq: u16,
     ts: u32,
     vad: Vad,
+    processor: Processor,
     poller: Poller,
     /// Key state source for global shortcuts.
     keys: fn(u16) -> bool,
@@ -104,6 +106,7 @@ impl Engine {
             seq: fastrand::u16(..),
             ts: fastrand::u32(..),
             vad: Vad::new(),
+            processor: Processor::default(),
             poller: Poller::default(),
             keys: super::keys::key_down,
             ptt_left: 0,
@@ -181,6 +184,7 @@ impl Engine {
         let captured = io.capture(&mut frame);
         if captured {
             apply_gain(&mut frame, self.control.input_gain());
+            self.processor.process(&mut frame, &self.control);
         }
         let level = if captured {
             level_db(&frame)

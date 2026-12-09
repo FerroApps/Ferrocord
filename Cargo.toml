@@ -91,6 +91,9 @@ raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # Voice: Discord's mandatory audio/video E2EE (DAVE, MLS via OpenMLS), pure Rust.
 davey = "0.2"
+# Voice noise suppression (`net/voice/dsp.rs`): RNNoise in pure Rust, no
+# default features (those are its command line tool).
+nnnoiseless = { version = "0.5", default-features = false }
 # Voice transport encryption modes Discord requires (aead_aes256_gcm_rtpsize,
 # aead_xchacha20_poly1305_rtpsize); same `aead` 0.5 generation davey uses.
 aes-gcm = "0.10"

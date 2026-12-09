@@ -949,6 +949,14 @@ fn voice(app: &App) -> El<'_> {
             |on| ui(Ui::Voice(VoiceUi::PushToTalk(on))),
         ))
         .push(input_mode(app, threshold))
+        .push(heading(app, tr("VOICE PROCESSING")))
+        .push(toggle(
+            app,
+            tr("Noise Suppression"),
+            tr("Removes background noise from your microphone."),
+            v.prefs.noise_suppression,
+            vui(VoiceUi::NoiseSuppression(!v.prefs.noise_suppression)),
+        ))
         .into()
 }
 

@@ -7,6 +7,7 @@
 pub mod audio;
 pub mod conn;
 pub mod dave;
+pub mod dsp;
 pub mod jitter;
 pub mod keys;
 pub mod media;
@@ -64,6 +65,7 @@ struct ControlInner {
     device_generation: AtomicU64,
     devices: Mutex<audio::DeviceChoice>,
     shortcuts: Mutex<keys::Shortcuts>,
+    noise_suppression: AtomicBool,
     /// The Push to Talk key is down in our own window.
     ptt_held: AtomicBool,
 }
@@ -168,6 +170,12 @@ impl VoiceControl {
     }
     pub fn ptt_held(&self) -> bool {
         self.inner.ptt_held.load(Ordering::Relaxed)
+    }
+    pub fn set_noise_suppression(&self, v: bool) {
+        self.inner.noise_suppression.store(v, Ordering::Relaxed);
+    }
+    pub fn noise_suppression(&self) -> bool {
+        self.inner.noise_suppression.load(Ordering::Relaxed)
     }
     pub fn set_devices(&self, d: audio::DeviceChoice) {
         if let Ok(mut cur) = self.inner.devices.lock()

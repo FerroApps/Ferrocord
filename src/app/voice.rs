@@ -62,6 +62,7 @@ pub enum VoiceUi {
     ClearShortcut(Shortcut),
     /// A bindable key in our window.
     Key(KeyInput),
+    NoiseSuppression(bool),
     /// The built-in Ctrl+Shift+M / Ctrl+Shift+D of the focused window.
     DefaultShortcut(Shortcut),
 }
@@ -149,6 +150,9 @@ pub struct VoicePrefs {
     pub mute_keys: Option<Combo>,
     #[serde(default)]
     pub deafen_keys: Option<Combo>,
+    /// Remove background noise from the microphone.
+    #[serde(default)]
+    pub noise_suppression: bool,
 }
 
 fn default_release() -> u32 {
@@ -197,6 +201,7 @@ impl Default for VoicePrefs {
             ptt_release_ms: default_release(),
             mute_keys: None,
             deafen_keys: None,
+            noise_suppression: false,
         }
     }
 }
@@ -261,6 +266,7 @@ impl Voice {
         c.set_self_deaf(self.self_deaf);
         c.set_threshold_db(self.prefs.threshold_db);
         c.set_volumes(self.prefs.input_volume, self.prefs.output_volume);
+        c.set_noise_suppression(self.prefs.noise_suppression);
         c.set_shortcuts(Shortcuts {
             ptt: self.prefs.push_to_talk,
             ptt_key: self.prefs.ptt_keys.as_ref().map(Combo::bind),
@@ -833,6 +839,11 @@ impl App {
             }
             VoiceUi::ClearShortcut(which) => {
                 self.voice.set_keys(which, None);
+                return self.save_voice_prefs();
+            }
+            VoiceUi::NoiseSuppression(on) => {
+                self.voice.prefs.noise_suppression = on;
+                self.voice.sync_control();
                 return self.save_voice_prefs();
             }
             VoiceUi::DefaultShortcut(which) => self.voice.default_shortcut(which),

@@ -972,6 +972,12 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Keybinds", "Atajos de teclado"),
     ("INPUT MODE", "MODO DE ENTRADA"),
+    ("VOICE PROCESSING", "PROCESADO DE VOZ"),
+    ("Noise Suppression", "Supresión de ruido"),
+    (
+        "Removes background noise from your microphone.",
+        "Elimina el ruido de fondo de tu micrófono.",
+    ),
     ("Voice Activity", "Actividad de voz"),
     ("Push to Talk", "Pulsar para hablar"),
     ("Push to Talk shortcut", "Atajo para pulsar y hablar"),
