@@ -2243,6 +2243,7 @@ pub static ES: &[(&str, &str)] = &[
         "No se pudo publicar el mensaje: {e}",
     ),
     ("Accept Friend Request", "Aceptar solicitud de amistad"),
+    ("CONNECTIONS", "CONEXIONES"),
     ("Cancel Friend Request", "Cancelar solicitud de amistad"),
     ("Edit Friend Nickname", "Editar apodo del amigo"),
     ("Unblock", "Desbloquear"),
