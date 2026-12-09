@@ -355,6 +355,7 @@ impl Voice {
             return Vec::new();
         }
         self.speaking.clear();
+        self.details = None;
         self.generation += 1;
         self.conn = Some(Connection {
             guild,
