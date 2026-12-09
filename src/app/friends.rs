@@ -30,11 +30,18 @@ pub enum FriendsTab {
     All,
     Implicit,
     Pending,
+    Blocked,
     AddFriend,
 }
 
 impl FriendsTab {
-    pub const LIST: [FriendsTab; 4] = [Self::Online, Self::All, Self::Implicit, Self::Pending];
+    pub const LIST: [FriendsTab; 5] = [
+        Self::Online,
+        Self::All,
+        Self::Implicit,
+        Self::Pending,
+        Self::Blocked,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -42,6 +49,7 @@ impl FriendsTab {
             Self::All => tr("All"),
             Self::Implicit => tr("Implicit"),
             Self::Pending => tr("Pending"),
+            Self::Blocked => tr("Blocked"),
             Self::AddFriend => tr("Add Friend"),
         }
     }
@@ -199,6 +207,7 @@ pub fn rows(chat: &super::state::ChatState, tab: FriendsTab, query: &str) -> Vec
             r.kind,
             RelationshipKind::Incoming | RelationshipKind::Outgoing
         ),
+        FriendsTab::Blocked => r.kind == RelationshipKind::Blocked,
         FriendsTab::AddFriend => false,
     };
     let mut v: Vec<FriendRow> = chat
@@ -797,6 +806,7 @@ mod tests {
         assert_eq!(names(rows(&c, FriendsTab::Implicit, "")), ["eve"]);
         // Incoming first, then outgoing; blocked users never show.
         assert_eq!(names(rows(&c, FriendsTab::Pending, "")), ["carol", "dave"]);
+        assert_eq!(names(rows(&c, FriendsTab::Blocked, "")), ["mallory"]);
         assert_eq!(names(rows(&c, FriendsTab::All, "ALI")), ["alice"]);
         assert_eq!(incoming_count(&c), 1);
     }

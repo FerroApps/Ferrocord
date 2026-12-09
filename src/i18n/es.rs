@@ -1223,6 +1223,8 @@ pub static ES: &[(&str, &str)] = &[
     ("All", "Todos"),
     ("All friends", "Todos los amigos"),
     ("Implicit", "Implícitos"),
+    ("Blocked", "Bloqueados"),
+    ("You have not blocked anyone.", "No has bloqueado a nadie."),
     ("Pending", "Pendientes"),
     (
         "Nobody here matches that search.",
