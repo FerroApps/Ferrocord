@@ -393,6 +393,18 @@ pub enum ChannelDialog {
     Delete(DeleteConfirm),
 }
 
+/// Why a channel could not be created. A server without Community gets a
+/// plain 400 for the kinds that need it, so say so.
+fn create_error_text(kind: NewKind, e: &crate::error::Error) -> String {
+    match e {
+        crate::error::Error::Http { status: 400, .. } if kind.needs_community() => {
+            tr("Discord refused. Announcement, forum and stage channels need a Community server.")
+                .to_owned()
+        }
+        other => admin_error_text(other),
+    }
+}
+
 fn archive_or_fallback(minutes: u32) -> u32 {
     if ARCHIVE_MINUTES.contains(&minutes) {
         minutes
@@ -416,7 +428,10 @@ pub fn text_channel_input(s: &str) -> String {
 }
 
 fn takes_text_names(kind: ChannelKind) -> bool {
-    matches!(kind, ChannelKind::Text | ChannelKind::Announcement)
+    matches!(
+        kind,
+        ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Forum
+    )
 }
 
 /// The category `c` is listed under (a parent that is not a known
@@ -567,7 +582,7 @@ impl App {
                     && k != NewKind::Category
                 {
                     f.kind = k;
-                    if k == NewKind::Text {
+                    if k.text_name() {
                         f.name = text_channel_input(&f.name);
                     }
                 }
@@ -575,7 +590,7 @@ impl App {
             }
             ChannelUi::CreateName(s) => {
                 if let Some(ChannelDialog::Create(f)) = self.channel_dialog.as_mut() {
-                    f.name = if f.kind == NewKind::Text {
+                    f.name = if f.kind.text_name() {
                         text_channel_input(&s)
                     } else {
                         s.chars().take(NAME_MAX).collect()
@@ -788,12 +803,13 @@ impl App {
             })));
         }
         let rest = self.rest.clone();
+        let kind = req.kind;
         Task::perform(
             async move { rest.create_channel(guild, &req).await },
             move |r| {
                 Message::Done(Done::Channel(ChannelDone::Created {
                     guild,
-                    result: r.map_err(|e| admin_error_text(&e)),
+                    result: r.map_err(|e| create_error_text(kind, &e)),
                 }))
             },
         )
@@ -1304,6 +1320,38 @@ mod tests {
             result: Ok(()),
         });
         assert_eq!(a.thread_archive_minutes(c), 1440);
+    }
+
+    #[test]
+    fn announcement_forum_and_stage_can_be_created() {
+        for (kind, name, made) in [
+            (NewKind::Announcement, "big-news", ChannelKind::Announcement),
+            (NewKind::Forum, "big-news", ChannelKind::Forum),
+            (NewKind::Stage, "Big News", ChannelKind::Stage),
+        ] {
+            let mut a = app();
+            cu(
+                &mut a,
+                ChannelUi::OpenCreate {
+                    guild: G,
+                    parent: None,
+                    category: false,
+                },
+            );
+            cu(&mut a, ChannelUi::CreateKind(kind));
+            cu(&mut a, ChannelUi::CreateName("Big News".into()));
+            let Some(ChannelDialog::Create(f)) = &a.channel_dialog else {
+                panic!("no dialog");
+            };
+            assert_eq!(f.name, name);
+            assert_eq!(ChannelKind::from_wire(f.request().kind.wire()), made);
+        }
+        let refused = crate::error::Error::Http {
+            status: 400,
+            message: "Invalid Form Body".into(),
+        };
+        assert!(create_error_text(NewKind::Forum, &refused).contains("Community"));
+        assert!(!create_error_text(NewKind::Text, &refused).contains("Community"));
     }
 
     #[test]

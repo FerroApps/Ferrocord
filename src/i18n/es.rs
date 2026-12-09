@@ -2674,4 +2674,15 @@ pub static ES: &[(&str, &str)] = &[
         "New threads are archived after this time without activity.",
         "Los hilos nuevos se archivan tras este tiempo sin actividad.",
     ),
+    (
+        "Discord refused. Announcement, forum and stage channels need a Community server.",
+        "Discord lo ha rechazado. Los canales de anuncios, foro y escenario necesitan un servidor Comunidad.",
+    ),
+    ("Announcement", "Anuncios"),
+    ("Forum", "Foro"),
+    ("Stage", "Escenario"),
+    (
+        "Announcement, forum and stage channels need a Community server.",
+        "Los canales de anuncios, foro y escenario necesitan un servidor Comunidad.",
+    ),
 ];

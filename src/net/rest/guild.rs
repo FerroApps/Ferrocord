@@ -250,6 +250,9 @@ impl GuildEdit {
 pub enum NewKind {
     Text,
     Voice,
+    Announcement,
+    Stage,
+    Forum,
     Category,
 }
 
@@ -259,7 +262,20 @@ impl NewKind {
             Self::Text => 0,
             Self::Voice => 2,
             Self::Category => 4,
+            Self::Announcement => 5,
+            Self::Stage => 13,
+            Self::Forum => 15,
         }
+    }
+
+    /// Whether names are stored like text channel names (lower case, dashes).
+    pub fn text_name(self) -> bool {
+        matches!(self, Self::Text | Self::Announcement | Self::Forum)
+    }
+
+    /// Kinds Discord only lets a Community server have.
+    pub fn needs_community(self) -> bool {
+        matches!(self, Self::Announcement | Self::Stage | Self::Forum)
     }
 }
 
@@ -638,6 +654,15 @@ mod tests {
             json!({"name": "Stuff", "type": 4, "permission_overwrites": []})
         );
         assert!(!format!("{n:?}").contains("Stuff"));
+        for (kind, wire) in [
+            (NewKind::Announcement, 5),
+            (NewKind::Stage, 13),
+            (NewKind::Forum, 15),
+        ] {
+            assert_eq!(kind.wire(), wire);
+            assert!(kind.needs_community());
+        }
+        assert!(!NewKind::Text.needs_community() && !NewKind::Voice.needs_community());
         assert_eq!(ChannelEdit::default().body(), json!({}));
         let e = ChannelEdit {
             name: Some("a".into()),

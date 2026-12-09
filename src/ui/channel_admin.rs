@@ -88,6 +88,7 @@ fn kind_icon(kind: ChannelKind) -> Icon {
     match kind {
         ChannelKind::Voice | ChannelKind::Stage => Icon::Volume2,
         ChannelKind::Announcement => Icon::Megaphone,
+        ChannelKind::Forum => Icon::MessageSquareText,
         ChannelKind::Category => Icon::Folder,
         _ => Icon::Hash,
     }
@@ -138,6 +139,13 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
                 label(app, tr("Channel Type")),
                 choice(NewKind::Text, tr("Text"), Icon::Hash),
                 choice(NewKind::Voice, tr("Voice"), Icon::Volume2),
+                choice(NewKind::Announcement, tr("Announcement"), Icon::Megaphone),
+                choice(NewKind::Forum, tr("Forum"), Icon::MessageSquareText),
+                choice(NewKind::Stage, tr("Stage"), Icon::Users),
+                note(
+                    app,
+                    tr("Announcement, forum and stage channels need a Community server.")
+                ),
             ]
             .spacing(8),
         );
@@ -156,6 +164,9 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
     let kind = match f.kind {
         NewKind::Text => ChannelKind::Text,
         NewKind::Voice => ChannelKind::Voice,
+        NewKind::Announcement => ChannelKind::Announcement,
+        NewKind::Stage => ChannelKind::Stage,
+        NewKind::Forum => ChannelKind::Forum,
         NewKind::Category => ChannelKind::Category,
     };
     col = col.push(
