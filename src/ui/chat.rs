@@ -915,6 +915,7 @@ fn reply_header<'a>(
                         ..m.clone()
                     },
                 )
+                .filter(|_| app.settings.local.role_colors)
                 .map(theme::from_int)
                 .unwrap_or(p.text_secondary);
             inner = inner.push(avatar(app, a, 16.0)).push(emoji_text(
@@ -1571,7 +1572,14 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         .min_height(min_h)
         .max_height(max_h)
         .style(theme::editor(p, p.composer_bg))
-        .highlight_with::<super::compose_preview::Preview>((), super::compose_preview::format);
+        .highlight_with::<super::compose_preview::Preview>(
+            (),
+            if app.settings.local.markdown_preview {
+                super::compose_preview::format
+            } else {
+                super::compose_preview::plain
+            },
+        );
     // Tools are centred on the first line and stay level with the last
     // line of a tall box.
     let tools_end = |e: El<'a>| -> El<'a> {

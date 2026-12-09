@@ -1182,6 +1182,25 @@ fn chat(app: &App) -> El<'_> {
             tr("When uploaded directly to Discord"),
             tr("Off: attachments show as files you can open."),
         ))
+        .push(heading(app, tr("MESSAGE BOX")))
+        .push(toggle(
+            app,
+            tr("Show suggestions while typing"),
+            tr("Mentions, channels, emoji and commands."),
+            app.settings.local.typing_suggestions,
+            su(SettingsUi::Local(LocalChange::TypingSuggestions(
+                !app.settings.local.typing_suggestions,
+            ))),
+        ))
+        .push(toggle(
+            app,
+            tr("Preview formatting as you type"),
+            "",
+            app.settings.local.markdown_preview,
+            su(SettingsUi::Local(LocalChange::MarkdownPreview(
+                !app.settings.local.markdown_preview,
+            ))),
+        ))
         .push(heading(app, tr("EMBEDS AND LINK PREVIEWS")))
         .push(synced_toggle(
             app,

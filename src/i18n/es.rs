@@ -2520,4 +2520,17 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Always underline links", "Subrayar siempre los enlaces"),
     ("TEXT-TO-SPEECH SPEED", "VELOCIDAD DE TEXTO A VOZ"),
+    ("MESSAGE BOX", "CAJA DE MENSAJE"),
+    (
+        "Show suggestions while typing",
+        "Mostrar sugerencias al escribir",
+    ),
+    (
+        "Mentions, channels, emoji and commands.",
+        "Menciones, canales, emojis y comandos.",
+    ),
+    (
+        "Preview formatting as you type",
+        "Previsualizar el formato al escribir",
+    ),
 ];

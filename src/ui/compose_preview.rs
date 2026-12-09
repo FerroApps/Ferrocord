@@ -28,6 +28,14 @@ pub fn format(kind: &Kind, _theme: &Theme) -> Format<Font> {
     }
 }
 
+/// The format when the preview is turned off: the box's own font.
+pub fn plain(_kind: &Kind, _theme: &Theme) -> Format<Font> {
+    Format {
+        color: None,
+        font: None,
+    }
+}
+
 /// The runs of one line; `fenced` says whether a code block is open before
 /// it and is updated for the next one.
 pub fn runs(line: &str, fenced: &mut bool) -> Vec<(Range<usize>, Kind)> {

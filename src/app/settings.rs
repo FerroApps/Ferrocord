@@ -175,6 +175,10 @@ pub struct LocalSettings {
     pub underline_links: bool,
     /// Text-to-speech speed in percent (50..=200).
     pub tts_rate: u8,
+    /// Offer mentions, channels, emoji and commands while typing.
+    pub typing_suggestions: bool,
+    /// Show markdown formatting in the message box.
+    pub markdown_preview: bool,
 }
 
 impl Default for LocalSettings {
@@ -193,6 +197,8 @@ impl Default for LocalSettings {
             role_colors: true,
             underline_links: false,
             tts_rate: 100,
+            typing_suggestions: true,
+            markdown_preview: true,
         }
     }
 }
@@ -239,6 +245,8 @@ pub enum LocalChange {
     RoleColors(bool),
     UnderlineLinks(bool),
     TtsRate(u8),
+    TypingSuggestions(bool),
+    MarkdownPreview(bool),
 }
 
 impl LocalSettings {
@@ -257,6 +265,8 @@ impl LocalSettings {
             LocalChange::RoleColors(v) => self.role_colors = v,
             LocalChange::UnderlineLinks(v) => self.underline_links = v,
             LocalChange::TtsRate(v) => self.tts_rate = v,
+            LocalChange::TypingSuggestions(v) => self.typing_suggestions = v,
+            LocalChange::MarkdownPreview(v) => self.markdown_preview = v,
         }
         *self = self.clone().clamped();
     }
