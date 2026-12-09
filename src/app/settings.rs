@@ -1004,6 +1004,8 @@ impl App {
 
     /// Leaves the screen: pending writes go now, the mic test stops.
     pub(super) fn close_settings_screen(&mut self) -> Task<Message> {
+        // No page is waiting for a key any more.
+        self.voice.recording = None;
         self.settings.mic_test = None;
         self.flush_settings()
     }
@@ -1013,6 +1015,7 @@ impl App {
         match u {
             SettingsUi::Select(c) => {
                 self.settings.category = Some(c);
+                self.voice.recording = None;
                 let top = iced::widget::operation::scroll_to(
                     content_id(),
                     iced::widget::scrollable::AbsoluteOffset {
