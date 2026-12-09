@@ -3,7 +3,7 @@
 //! the dialog opens.
 
 use iced::widget::{
-    Space, button, column, container, pick_list, radio, row, slider, text, text_input,
+    Space, button, column, container, pick_list, radio, row, scrollable, slider, text, text_input,
 };
 use iced::{Alignment, Length, Padding};
 
@@ -13,8 +13,8 @@ use super::settings::{note, toggle};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::channel_admin::{
-    ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, SlowmodeChoice,
-    max_bitrate_kbps, parent_choices, region_choices, slowmode_choices,
+    ArchiveChoice, ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, SlowmodeChoice,
+    archive_choices, max_bitrate_kbps, parent_choices, region_choices, slowmode_choices,
 };
 use crate::app::channel_settings::ChannelTab;
 use crate::app::{App, Message, Ui};
@@ -237,7 +237,8 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             return card(app, col.push(page), 560.0);
         }
     }
-    col = col.push(
+    let mut fields = column![].spacing(16);
+    fields = fields.push(
         column![
             label(
                 app,
@@ -258,7 +259,7 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
         .spacing(8),
     );
     if f.has_topic() {
-        col = col.push(
+        fields = fields.push(
             column![
                 label(app, tr("Channel Topic")),
                 text_input(tr("Let everyone know how to use this channel!"), &f.topic)
@@ -277,7 +278,7 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
     {
         let choices = parent_choices(&app.chat, g);
         let selected = choices.iter().find(|c| c.id == f.parent).cloned();
-        col = col.push(
+        fields = fields.push(
             column![
                 label(app, tr("Category")),
                 pick_list(choices, selected, |c| cu(ChannelUi::EditParent(c)))
@@ -288,7 +289,7 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
         );
     }
     if f.has_topic() {
-        col = col.push(toggle(
+        fields = fields.push(toggle(
             app,
             tr("Age-Restricted Channel"),
             tr("Users will need to confirm they are of legal age to view the content in this channel."),
@@ -297,7 +298,7 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
         ));
     }
     if f.has_slowmode() {
-        col = col.push(
+        fields = fields.push(
             column![
                 label(app, tr("Slowmode")),
                 pick_list(
@@ -315,9 +316,34 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             .spacing(8),
         );
     }
-    if matches!(f.kind, ChannelKind::Voice | ChannelKind::Stage) {
-        col = col.push(voice_settings(app, f));
+    if f.has_auto_archive() {
+        fields = fields.push(
+            column![
+                label(app, tr("Default Auto-Archive")),
+                pick_list(
+                    archive_choices(),
+                    Some(ArchiveChoice(f.auto_archive)),
+                    |c: ArchiveChoice| cu(ChannelUi::EditAutoArchive(c.0))
+                )
+                .text_size(t.metrics.font_s)
+                .width(Length::Fill),
+                note(
+                    app,
+                    tr("New threads are archived after this time without activity.")
+                ),
+            ]
+            .spacing(8),
+        );
     }
+    if matches!(f.kind, ChannelKind::Voice | ChannelKind::Stage) {
+        fields = fields.push(voice_settings(app, f));
+    }
+    col = col.push(
+        container(scrollable(
+            container(fields).padding(Padding::default().right(12)),
+        ))
+        .max_height(super::channel_settings::TAB_HEIGHT),
+    );
     col = col.push(error_line(app, &f.error));
     col = col.push(
         row![

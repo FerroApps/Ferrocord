@@ -900,7 +900,7 @@ async fn message_menu_calls_use_their_endpoints() {
     rest.forward_message(Snowflake(30), c, Some(Snowflake(5)), m, "1")
         .await
         .unwrap();
-    assert_eq!(rest.create_thread(c, m, "topic").await.unwrap(), m);
+    assert_eq!(rest.create_thread(c, m, "topic", 4320).await.unwrap(), m);
     rest.remove_all_reactions(c, m).await.unwrap();
     rest.remove_emoji_reactions(c, m, &thumbs).await.unwrap();
     rest.remove_user_reaction(c, m, &thumbs, Snowflake(7))

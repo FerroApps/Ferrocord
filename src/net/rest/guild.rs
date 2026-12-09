@@ -313,6 +313,8 @@ pub struct ChannelEdit {
     pub region: Option<Option<String>>,
     /// Text channels: seconds between two messages (0 = off).
     pub slowmode: Option<u32>,
+    /// Minutes of inactivity before new threads archive.
+    pub auto_archive: Option<u32>,
 }
 
 impl std::fmt::Debug for ChannelEdit {
@@ -326,6 +328,7 @@ impl std::fmt::Debug for ChannelEdit {
             .field("user_limit", &self.user_limit)
             .field("region", &self.region)
             .field("slowmode", &self.slowmode)
+            .field("auto_archive", &self.auto_archive)
             .finish()
     }
 }
@@ -364,6 +367,9 @@ impl ChannelEdit {
         }
         if let Some(s) = self.slowmode {
             m.insert("rate_limit_per_user".into(), json!(s));
+        }
+        if let Some(a) = self.auto_archive {
+            m.insert("default_auto_archive_duration".into(), json!(a));
         }
         Value::Object(m)
     }
@@ -664,6 +670,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(e.body(), json!({"rate_limit_per_user": 30}));
+        let e = ChannelEdit {
+            auto_archive: Some(1440),
+            ..Default::default()
+        };
+        assert_eq!(e.body(), json!({"default_auto_archive_duration": 1440}));
         assert_eq!(
             reorder_body(&[(Snowflake(1), 0), (Snowflake(2), 1)]),
             json!([{"id": "1", "position": 0}, {"id": "2", "position": 1}])

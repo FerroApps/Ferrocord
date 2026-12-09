@@ -2665,4 +2665,13 @@ pub static ES: &[(&str, &str)] = &[
         "Cualquiera con la URL de un webhook puede publicar en este canal.",
     ),
     ("Create Webhook", "Crear webhook"),
+    ("1 hour", "1 hora"),
+    ("24 hours", "24 horas"),
+    ("1 week", "1 semana"),
+    ("3 days", "3 días"),
+    ("Default Auto-Archive", "Autoarchivo por defecto"),
+    (
+        "New threads are archived after this time without activity.",
+        "Los hilos nuevos se archivan tras este tiempo sin actividad.",
+    ),
 ];
