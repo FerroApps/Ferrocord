@@ -1649,13 +1649,15 @@ impl App {
             let w = self.chat.messages.get(&channel)?;
             // The arrows never uncover filtered media.
             let covered = self.redaction(Some(channel)) != settings::Redaction::Show;
-            let mut key = lb.key.clone();
+            // Growing offsets, not hops from key to key: the same picture
+            // can appear twice, and hopping would never leave it.
+            let mut offset = delta;
             loop {
-                let a = lightbox::neighbour(&w.messages, &key, delta)?;
+                let a = lightbox::neighbour(&w.messages, &lb.key, offset)?;
                 if !(covered && a.is_explicit()) || delta == 0 {
                     return Some(a);
                 }
-                key = preview_key(a);
+                offset = offset.checked_add(delta)?;
             }
         });
         let Some(a) = found else {
