@@ -2602,4 +2602,13 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Roles and Members", "Roles y miembros"),
     ("Add…", "Añadir…"),
+    ("Off", "Desactivado"),
+    ("{n} h", "{n} h"),
+    ("{n} min", "{n} min"),
+    ("{n} s", "{n} s"),
+    ("Slowmode", "Modo lento"),
+    (
+        "Members can send one message in this time, unless they can bypass it.",
+        "Cada miembro puede enviar un mensaje en este tiempo, salvo que pueda saltárselo.",
+    ),
 ];

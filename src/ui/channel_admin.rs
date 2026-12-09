@@ -13,8 +13,8 @@ use super::settings::{note, toggle};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::channel_admin::{
-    ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, max_bitrate_kbps,
-    parent_choices, region_choices,
+    ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, SlowmodeChoice,
+    max_bitrate_kbps, parent_choices, region_choices, slowmode_choices,
 };
 use crate::app::channel_settings::ChannelTab;
 use crate::app::{App, Message, Ui};
@@ -284,6 +284,25 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             f.nsfw,
             cu(ChannelUi::EditNsfw(!f.nsfw)),
         ));
+    }
+    if f.has_slowmode() {
+        col = col.push(
+            column![
+                label(app, tr("Slowmode")),
+                pick_list(
+                    slowmode_choices(f.slowmode),
+                    Some(SlowmodeChoice(f.slowmode)),
+                    |c: SlowmodeChoice| cu(ChannelUi::EditSlowmode(c.0))
+                )
+                .text_size(t.metrics.font_s)
+                .width(Length::Fill),
+                note(
+                    app,
+                    tr("Members can send one message in this time, unless they can bypass it.")
+                ),
+            ]
+            .spacing(8),
+        );
     }
     if matches!(f.kind, ChannelKind::Voice | ChannelKind::Stage) {
         col = col.push(voice_settings(app, f));

@@ -311,6 +311,8 @@ pub struct ChannelEdit {
     pub user_limit: Option<u32>,
     /// Voice channels: `Some(None)` = automatic region.
     pub region: Option<Option<String>>,
+    /// Text channels: seconds between two messages (0 = off).
+    pub slowmode: Option<u32>,
 }
 
 impl std::fmt::Debug for ChannelEdit {
@@ -323,6 +325,7 @@ impl std::fmt::Debug for ChannelEdit {
             .field("bitrate", &self.bitrate)
             .field("user_limit", &self.user_limit)
             .field("region", &self.region)
+            .field("slowmode", &self.slowmode)
             .finish()
     }
 }
@@ -358,6 +361,9 @@ impl ChannelEdit {
         }
         if let Some(r) = &self.region {
             m.insert("rtc_region".into(), json!(r));
+        }
+        if let Some(s) = self.slowmode {
+            m.insert("rate_limit_per_user".into(), json!(s));
         }
         Value::Object(m)
     }
@@ -653,6 +659,11 @@ mod tests {
             e.body(),
             json!({"bitrate": 96000, "user_limit": 0, "rtc_region": null})
         );
+        let e = ChannelEdit {
+            slowmode: Some(30),
+            ..Default::default()
+        };
+        assert_eq!(e.body(), json!({"rate_limit_per_user": 30}));
         assert_eq!(
             reorder_body(&[(Snowflake(1), 0), (Snowflake(2), 1)]),
             json!([{"id": "1", "position": 0}, {"id": "2", "position": 1}])

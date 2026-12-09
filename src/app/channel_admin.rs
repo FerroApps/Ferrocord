@@ -45,6 +45,8 @@ pub enum ChannelUi {
     EditBitrate(u32),
     EditUserLimit(u32),
     EditRegion(RegionChoice),
+    /// Text channels: seconds between two messages.
+    EditSlowmode(u32),
     SubmitEdit,
     AskDelete(ChannelId),
     ConfirmDelete,
@@ -57,6 +59,41 @@ pub enum ChannelUi {
     Confirm,
     CancelConfirm,
     Close,
+}
+
+/// Slow mode delays the official client offers, in seconds.
+const SLOWMODES: [u32; 14] = [
+    0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600,
+];
+
+/// An entry of the slow mode picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlowmodeChoice(pub u32);
+
+impl std::fmt::Display for SlowmodeChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = self.0;
+        let (n, unit) = if s == 0 {
+            return f.write_str(tr("Off"));
+        } else if s % 3600 == 0 {
+            (s / 3600, tr("{n} h"))
+        } else if s % 60 == 0 {
+            (s / 60, tr("{n} min"))
+        } else {
+            (s, tr("{n} s"))
+        };
+        f.write_str(&trf(unit, &[("n", &n)]))
+    }
+}
+
+/// The slow mode picker, with `current` added if it is not a usual value.
+pub fn slowmode_choices(current: u32) -> Vec<SlowmodeChoice> {
+    let mut v = SLOWMODES.to_vec();
+    if !v.contains(&current) {
+        v.push(current);
+        v.sort_unstable();
+    }
+    v.into_iter().map(SlowmodeChoice).collect()
 }
 
 /// An entry of the voice region picker (`None`: automatic).
@@ -207,6 +244,8 @@ pub struct EditForm {
     original: (String, String, bool, Option<ChannelId>),
     pub voice: VoiceChannelSettings,
     original_voice: VoiceChannelSettings,
+    pub slowmode: u32,
+    original_slowmode: u32,
     pub tab: ChannelTab,
     /// Permissions tab: the selected role's or member's overwrite as edited.
     pub draft: Option<PermissionOverwrite>,
@@ -230,6 +269,8 @@ impl EditForm {
             original: (name, topic, c.nsfw, parent),
             voice: c.voice.clone(),
             original_voice: c.voice.clone(),
+            slowmode: c.slowmode,
+            original_slowmode: c.slowmode,
             tab: ChannelTab::Overview,
             draft: None,
             confirm: None,
@@ -241,6 +282,10 @@ impl EditForm {
     /// Text-like channels have a topic and the NSFW switch.
     pub fn has_topic(&self) -> bool {
         matches!(self.kind, ChannelKind::Text | ChannelKind::Announcement)
+    }
+
+    pub fn has_slowmode(&self) -> bool {
+        self.kind == ChannelKind::Text
     }
 
     pub fn is_category(&self) -> bool {
@@ -262,6 +307,7 @@ impl EditForm {
                 .then_some(self.voice.user_limit),
             region: (self.voice.region != self.original_voice.region)
                 .then(|| self.voice.region.clone()),
+            slowmode: (self.slowmode != self.original_slowmode).then_some(self.slowmode),
         }
     }
 
@@ -502,6 +548,14 @@ impl App {
                     && is_voice(f.kind)
                 {
                     f.voice.region = r.id;
+                }
+                Task::none()
+            }
+            ChannelUi::EditSlowmode(s) => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && f.has_slowmode()
+                {
+                    f.slowmode = s.min(21_600);
                 }
                 Task::none()
             }
@@ -825,6 +879,9 @@ impl App {
                             if let Some(r) = edit.region {
                                 ch.voice.region = r;
                             }
+                            if let Some(s) = edit.slowmode {
+                                ch.slowmode = s;
+                            }
                             let ctx = self.ctx();
                             let _ = self
                                 .chat
@@ -1101,6 +1158,26 @@ mod tests {
         assert!(
             matches!(&a.channel_dialog, Some(ChannelDialog::Edit(f)) if !f.busy && f.error.is_some())
         );
+    }
+
+    #[test]
+    fn slow_mode_is_sent_when_changed() {
+        let mut a = app();
+        cu(&mut a, ChannelUi::OpenEdit(Snowflake(412)));
+        cu(&mut a, ChannelUi::EditSlowmode(30));
+        let Some(ChannelDialog::Edit(f)) = &a.channel_dialog else {
+            panic!("no dialog");
+        };
+        let edit = f.edit();
+        assert_eq!(edit.slowmode, Some(30));
+        let _ = a.on_channel_done(ChannelDone::Edited {
+            channel: Snowflake(412),
+            edit,
+            result: Ok(()),
+        });
+        assert_eq!(a.chat.channels[&Snowflake(412)].slowmode, 30);
+        assert!(slowmode_choices(45).contains(&SlowmodeChoice(45)));
+        assert_eq!(slowmode_choices(0).len(), SLOWMODES.len());
     }
 
     #[test]
