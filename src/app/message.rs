@@ -48,6 +48,9 @@ pub enum Ui {
     SelectGuild(GuildId),
     SelectChannel(ChannelId),
     ToggleCategory(ChannelId),
+    /// Alt+Left / Alt+Right: back and forward through the visited channels.
+    NavBack,
+    NavForward,
     /// Test/automation hook: replace the composer text.
     ComposerChanged(String),
     /// An editor action in the composer.
@@ -214,6 +217,8 @@ pub enum Ui {
     ClosePopover,
     SetChannelLevel(ChannelId, NotifyLevel),
     MuteChannel(ChannelId, MuteDuration),
+    /// Mutes a server for a while (E2); `MuteGuild(g, false)` unmutes.
+    MuteGuildFor(GuildId, MuteDuration),
     UnmuteChannel(ChannelId),
     Unpin(ChannelId, MessageId),
     InboxMore,
@@ -274,6 +279,16 @@ pub enum Ui {
     MarkChannelRead(ChannelId),
     MarkGuildRead(GuildId),
     MuteGuild(GuildId, bool),
+    /// Folds (`true`) or unfolds every category of a server.
+    CollapseCategories(GuildId, bool),
+    /// "Hide Muted Channels" (`true`) / "Show All Channels" of a server.
+    HideMuted(GuildId, bool),
+    /// Role @mentions do not count in this server.
+    SuppressRoles(GuildId, bool),
+    /// Marks every channel under a category as read.
+    MarkCategoryRead(ChannelId),
+    /// Marks every server of a rail folder as read.
+    MarkFolderRead(u64),
     SuppressEveryone(GuildId, bool),
     ToggleFolder(u64),
     CreateFolder(GuildId),

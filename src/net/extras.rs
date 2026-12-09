@@ -209,7 +209,7 @@ impl NotifyLevel {
             Self::Default => tr("Use Category Default"),
             Self::All => tr("All Messages"),
             Self::Mentions => tr("Only @mentions"),
-            Self::Nothing => "Nothing",
+            Self::Nothing => tr("Nothing"),
         }
     }
 }

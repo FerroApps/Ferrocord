@@ -243,6 +243,15 @@ fn push_threads<'a>(
     col
 }
 
+/// "Hide Muted Channels": a muted channel is skipped unless it is the open
+/// one or has an @mention.
+fn hidden_muted(app: &App, g: GuildId, c: &Channel, selected: bool) -> bool {
+    app.hide_muted.contains(&g)
+        && !selected
+        && app.chat.is_channel_muted(c.id)
+        && app.chat.mention_count(c.id) == 0
+}
+
 fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
     let p = app.theme.palette;
     let mut col = column![]
@@ -303,6 +312,9 @@ fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
             col = col.push(header);
             for c in kids {
                 let selected = open == Some(c.id);
+                if hidden_muted(app, g, c, selected) {
+                    continue;
+                }
                 // Collapsed categories still show unread and selected channels.
                 if collapsed && !selected && !app.chat.is_unread(c.id) {
                     continue;
@@ -315,6 +327,9 @@ fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
             }
         } else {
             for c in kids {
+                if hidden_muted(app, g, c, open == Some(c.id)) {
+                    continue;
+                }
                 col = col.push(channel_row(app, c, open == Some(c.id)));
                 if let Some(m) = super::voice::channel_members(app, c.id) {
                     col = col.push(m);
