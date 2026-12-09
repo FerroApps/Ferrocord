@@ -62,6 +62,8 @@ pub enum VoiceUi {
     ClearShortcut(Shortcut),
     /// A bindable key in our window.
     Key(KeyInput),
+    /// The built-in Ctrl+Shift+M / Ctrl+Shift+D of the focused window.
+    DefaultShortcut(Shortcut),
 }
 
 /// Task completions for voice.
@@ -424,6 +426,28 @@ impl Voice {
             (false, self.toggle_deafen())
         } else {
             (false, Vec::new())
+        }
+    }
+
+    /// The built-in shortcut: applies only while the user has not bound
+    /// their own for that action (or those keys to something else).
+    pub fn default_shortcut(&mut self, which: Shortcut) -> Vec<VoiceEffect> {
+        let vk = match which {
+            Shortcut::ToggleMute => u16::from(b'M'),
+            Shortcut::ToggleDeafen => u16::from(b'D'),
+            Shortcut::PushToTalk => return Vec::new(),
+        };
+        let taken = [&self.prefs.mute_keys, &self.prefs.deafen_keys]
+            .into_iter()
+            .flatten()
+            .any(|c| c.vk == vk && c.ctrl && c.shift && !c.alt);
+        if self.recording.is_some() || taken || self.prefs.keys(which).is_some() {
+            return Vec::new();
+        }
+        if which == Shortcut::ToggleMute {
+            self.toggle_mute()
+        } else {
+            self.toggle_deafen()
         }
     }
 
@@ -811,6 +835,7 @@ impl App {
                 self.voice.set_keys(which, None);
                 return self.save_voice_prefs();
             }
+            VoiceUi::DefaultShortcut(which) => self.voice.default_shortcut(which),
             VoiceUi::Key(k) => {
                 let engine_polls = GLOBAL_KEYS
                     && !self.cfg.mock
@@ -1306,6 +1331,33 @@ mod tests {
         let old: VoicePrefs = serde_json::from_str("{}").unwrap();
         assert!(!old.push_to_talk);
         assert_eq!(old.ptt_release_ms, 20);
+    }
+
+    #[test]
+    fn mute_and_deafen_shortcuts() {
+        use iced::keyboard::{Modifiers, key::Code};
+        let mut v = Voice::with_prefs(VoicePrefs::default());
+        v.default_shortcut(Shortcut::ToggleMute);
+        assert!(v.self_mute);
+        v.default_shortcut(Shortcut::ToggleDeafen);
+        assert!(v.self_deaf);
+        v.default_shortcut(Shortcut::ToggleDeafen);
+        // A user binding replaces the built-in one.
+        let f8 = KeyInput::key(Code::F8, None, Modifiers::empty(), true, false).unwrap();
+        v.set_keys(Shortcut::ToggleMute, Some(Combo::from_input(&f8)));
+        let before = v.self_mute;
+        v.default_shortcut(Shortcut::ToggleMute);
+        assert_eq!(v.self_mute, before);
+        v.on_key(&f8, false);
+        assert_eq!(v.self_mute, !before);
+        // While the engine polls the keys, the window event is ignored.
+        v.on_key(&f8, true);
+        assert_eq!(v.self_mute, !before);
+        // A shortcut event from the engine toggles during a call.
+        v.join(Some(G), VC, 0);
+        let fx = v.on_voice_event(&VoiceEvent::Shortcut(Shortcut::ToggleDeafen), Some(ME));
+        assert!(v.self_deaf);
+        assert!(matches!(fx[0], VoiceEffect::Gateway(_)));
     }
 
     #[test]

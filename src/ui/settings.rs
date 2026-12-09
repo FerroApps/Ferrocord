@@ -1140,7 +1140,7 @@ fn notifications(app: &App) -> El<'_> {
 }
 
 /// The shortcuts Ferrocord handles (not editable).
-fn keybinds_list() -> [(&'static str, &'static str); 7] {
+fn keybinds_list() -> [(&'static str, &'static str); 9] {
     [
         ("Enter", tr("Send the message")),
         ("Shift + Enter", tr("New line in the message")),
@@ -1151,6 +1151,8 @@ fn keybinds_list() -> [(&'static str, &'static str); 7] {
         ),
         ("Ctrl + V", tr("Paste text, images or files")),
         ("Ctrl + K", tr("Find or start a conversation")),
+        ("Ctrl + Shift + M", tr("Mute or unmute your microphone")),
+        ("Ctrl + Shift + D", tr("Deafen or undeafen")),
         (
             tr("Right click"),
             tr("Context menu of a message, user, channel or server"),
@@ -1185,7 +1187,7 @@ fn keybinds(app: &App) -> El<'_> {
         .push(title(app, tr("Keybinds")))
         .push(note(
             app,
-            tr("Shortcuts work while the Ferrocord window is focused. They cannot be changed yet."),
+            tr("These shortcuts work while the Ferrocord window is focused and cannot be changed."),
         ))
         .push(
             container(table)
@@ -1193,6 +1195,25 @@ fn keybinds(app: &App) -> El<'_> {
                 .width(Length::Fill)
                 .style(theme::settings_card(p)),
         )
+        .push(heading(app, tr("VOICE SHORTCUTS")))
+        .push(note(
+            app,
+            if crate::net::voice::keys::GLOBAL_KEYS {
+                tr("Your own shortcuts also work while another window is focused, during a call.")
+            } else {
+                tr("On this system they only work while the Ferrocord window is focused.")
+            },
+        ))
+        .push(shortcut_row(
+            app,
+            tr("Mute or unmute your microphone"),
+            Shortcut::ToggleMute,
+        ))
+        .push(shortcut_row(
+            app,
+            tr("Deafen or undeafen"),
+            Shortcut::ToggleDeafen,
+        ))
         .into()
 }
 

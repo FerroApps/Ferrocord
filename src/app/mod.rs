@@ -3197,6 +3197,27 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
             key: K::Named(Named::ArrowRight),
             ..
         }) if status == iced::event::Status::Ignored => Some(Message::Ui(Ui::LightboxStep(1))),
+        // Ctrl+Shift+M / Ctrl+Shift+D: mute / deafen.
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Character(c),
+            modifiers,
+            repeat: false,
+            ..
+        }) if modifiers.command() && modifiers.shift() && c.as_str().eq_ignore_ascii_case("m") => {
+            Some(Message::Ui(Ui::Voice(voice::VoiceUi::DefaultShortcut(
+                crate::net::voice::keys::Shortcut::ToggleMute,
+            ))))
+        }
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Character(c),
+            modifiers,
+            repeat: false,
+            ..
+        }) if modifiers.command() && modifiers.shift() && c.as_str().eq_ignore_ascii_case("d") => {
+            Some(Message::Ui(Ui::Voice(voice::VoiceUi::DefaultShortcut(
+                crate::net::voice::keys::Shortcut::ToggleDeafen,
+            ))))
+        }
         // Ctrl+K: "Find or start a conversation".
         iced::Event::Keyboard(Key::KeyPressed {
             key: K::Character(c),

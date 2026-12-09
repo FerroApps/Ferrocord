@@ -990,8 +990,22 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Record", "Grabar"),
     (
-        "Shortcuts work while the Ferrocord window is focused. They cannot be changed yet.",
-        "Los atajos funcionan con la ventana de Ferrocord en primer plano. Todavía no se pueden cambiar.",
+        "These shortcuts work while the Ferrocord window is focused and cannot be changed.",
+        "Estos atajos funcionan con la ventana de Ferrocord en primer plano y no se pueden cambiar.",
+    ),
+    (
+        "Mute or unmute your microphone",
+        "Silenciar o activar tu micrófono",
+    ),
+    ("Deafen or undeafen", "Ensordecer o dejar de ensordecer"),
+    ("VOICE SHORTCUTS", "ATAJOS DE VOZ"),
+    (
+        "Your own shortcuts also work while another window is focused, during a call.",
+        "Tus atajos también funcionan con otra ventana activa, durante una llamada.",
+    ),
+    (
+        "On this system they only work while the Ferrocord window is focused.",
+        "En este sistema solo funcionan con la ventana de Ferrocord activa.",
     ),
     ("Language", "Idioma"),
     ("APP LANGUAGE", "IDIOMA DE LA APLICACIÓN"),
