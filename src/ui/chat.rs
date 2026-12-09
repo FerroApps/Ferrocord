@@ -466,8 +466,13 @@ fn message<'a>(
     if let Some(poll) = m.poll() {
         body = body.push(super::poll::view(app, m.id, poll, now));
     }
+    let own = Some(m.author.id) == app.chat.me_id();
     for a in &m.attachments {
-        body = body.push(attachment(app, a));
+        let cover = a
+            .is_explicit()
+            .then(|| sensitive_cover(app, m.id, Some(m.channel_id), own))
+            .flatten();
+        body = body.push(cover.unwrap_or_else(|| attachment(app, a)));
     }
     for s in &m.stickers {
         body = body.push(message_sticker(app, s, STICKER_SIZE, Some(m.id)));
@@ -683,7 +688,11 @@ fn forwarded_block<'a>(app: &'a App, outer: &model::Message, f: &'a model::Messa
         ));
     }
     for a in &f.attachments {
-        col = col.push(attachment(app, a));
+        let cover = a
+            .is_explicit()
+            .then(|| sensitive_cover(app, f.id, app.open_channel(), false))
+            .flatten();
+        col = col.push(cover.unwrap_or_else(|| attachment(app, a)));
     }
     if !f.components().is_empty() {
         col = col.push(super::components::view(app, f));
@@ -1351,6 +1360,36 @@ fn compact_line<'a>(
 
 /// Time column of compact message rows.
 const COMPACT_TIME_WIDTH: f32 = 72.0;
+
+/// What replaces media Discord marked as sensitive, when the filter of
+/// `channel` says so (never for your own messages).
+pub(super) fn sensitive_cover<'a>(
+    app: &'a App,
+    message: model::MessageId,
+    channel: Option<model::ChannelId>,
+    own: bool,
+) -> Option<El<'a>> {
+    use crate::app::settings::Redaction;
+    let p = app.theme.palette;
+    let label = |s: &'static str| {
+        container(text(s).size(app.theme.metrics.font_s).color(p.text_normal))
+            .padding(Padding::from([24, 32]))
+            .style(theme::rounded_bg(p.bg_elevated, app.theme.metrics.radius))
+    };
+    match app.redaction(channel) {
+        _ if own => None,
+        Redaction::Show => None,
+        Redaction::Blur if app.revealed_sensitive.contains(&message) => None,
+        Redaction::Blur => Some(
+            button(label(tr("Sensitive content. Click to show.")))
+                .padding(0)
+                .on_press(Message::Ui(Ui::RevealSensitive(message)))
+                .style(theme::link_button(p))
+                .into(),
+        ),
+        Redaction::Block => Some(label(tr("Sensitive content blocked by your filters.")).into()),
+    }
+}
 
 fn attachment<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
     // "Display images, videos and lolcats: when uploaded directly" off:

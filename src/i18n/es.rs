@@ -2423,4 +2423,28 @@ pub static ES: &[(&str, &str)] = &[
         "Mark the channel as read (nothing else open)",
         "Marcar el canal como leído (sin nada más abierto)",
     ),
+    (
+        "Sensitive content. Click to show.",
+        "Contenido sensible. Haz clic para verlo.",
+    ),
+    (
+        "Sensitive content blocked by your filters.",
+        "Contenido sensible bloqueado por tus filtros.",
+    ),
+    ("SENSITIVE MEDIA FILTERS", "FILTROS DE CONTENIDO SENSIBLE"),
+    (
+        "What to do with images and videos Discord marks as sensitive.",
+        "Qué hacer con las imágenes y vídeos que Discord marca como sensibles.",
+    ),
+    (
+        "Direct messages from friends",
+        "Mensajes directos de amigos",
+    ),
+    (
+        "Direct messages from others",
+        "Mensajes directos de otras personas",
+    ),
+    ("Messages in servers", "Mensajes en servidores"),
+    ("Show", "Mostrar"),
+    ("Blur", "Difuminar"),
 ];

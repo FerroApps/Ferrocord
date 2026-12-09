@@ -160,6 +160,8 @@ pub struct App {
     /// Servers whose muted channels are hidden from the list.
     pub hide_muted: HashSet<GuildId>,
     pub revealed_spoilers: HashSet<MessageId>,
+    /// Messages whose sensitive media was uncovered with a click.
+    pub revealed_sensitive: HashSet<MessageId>,
     pub images: images::ImageCache,
     /// Parsed markdown per (message, content hash), so `view()` does not
     /// re-parse every message on every frame.
@@ -438,6 +440,7 @@ impl App {
             nav_walking: false,
             hide_muted,
             revealed_spoilers: HashSet::new(),
+            revealed_sensitive: HashSet::new(),
             images: images::ImageCache::default(),
             md_cache: std::cell::RefCell::new(HashMap::new()),
             qr_cache: std::cell::RefCell::new(None),
@@ -1533,6 +1536,10 @@ impl App {
                 self.revealed_spoilers.insert(m);
                 Task::none()
             }
+            Ui::RevealSensitive(m) => {
+                self.revealed_sensitive.insert(m);
+                Task::none()
+            }
             Ui::ConfirmLink(url) => {
                 // Only http(s) ever reaches the dialog, let alone the browser.
                 self.pending_link = embeds::web_url(&url).map(str::to_owned);
@@ -1628,8 +1635,18 @@ impl App {
 
     fn lightbox_step(&mut self, delta: i32) -> Task<Message> {
         let found = self.lightbox.as_ref().and_then(|lb| {
-            let w = self.chat.messages.get(&self.open_channel()?)?;
-            lightbox::neighbour(&w.messages, &lb.key, delta)
+            let channel = self.open_channel()?;
+            let w = self.chat.messages.get(&channel)?;
+            // The arrows never uncover filtered media.
+            let covered = self.redaction(Some(channel)) != settings::Redaction::Show;
+            let mut key = lb.key.clone();
+            loop {
+                let a = lightbox::neighbour(&w.messages, &key, delta)?;
+                if !(covered && a.is_explicit()) || delta == 0 {
+                    return Some(a);
+                }
+                key = preview_key(a);
+            }
         });
         let Some(a) = found else {
             return Task::none();

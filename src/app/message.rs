@@ -60,6 +60,8 @@ pub enum Ui {
     Send,
     Scrolled(Viewport),
     RevealSpoiler(MessageId),
+    /// Uncovers the sensitive media of a message.
+    RevealSensitive(MessageId),
     OpenUrl(String),
     // -- video player
     /// Play a video attachment or embed (downloads it first).

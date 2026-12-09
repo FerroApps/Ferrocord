@@ -806,6 +806,7 @@ and an answer below it with `inline code` and a [link](https://example.com)",
                 placeholder: None,
                 duration_ms: None,
                 waveform: None,
+                flags: 0,
             }];
         }
         out.push(m);
@@ -981,6 +982,7 @@ fn showcase() -> Vec<Message> {
         placeholder: None,
         duration_ms: None,
         waveform: None,
+        flags: 0,
     }];
     let mut c = gm(
         CH_SHOWCASE,
@@ -1002,6 +1004,7 @@ fn showcase() -> Vec<Message> {
         placeholder: None,
         duration_ms: None,
         waveform: None,
+        flags: 0,
     }];
     let mut d = gm(CH_SHOWCASE, 95, 0, 5, &[ROLE_BOT], "");
     d.embeds = vec![Embed {
@@ -1085,6 +1088,7 @@ fn showcase() -> Vec<Message> {
         placeholder: None,
         duration_ms: None,
         waveform: None,
+        flags: 0,
     }];
     // A video whose poster is not loaded (the mock has no media proxy):
     // its ThumbHash placeholder is drawn blurred instead.
@@ -1101,6 +1105,7 @@ fn showcase() -> Vec<Message> {
         placeholder: Some(MOCK_THUMBHASH.into()),
         duration_ms: None,
         waveform: None,
+        flags: 0,
     }];
     // An animated GIF attachment (plays by itself, see `app::media_anim`).
     let mut i = gm(CH_SHOWCASE, 0, 1, 5, &[], "");
@@ -1116,6 +1121,7 @@ fn showcase() -> Vec<Message> {
         placeholder: None,
         duration_ms: None,
         waveform: None,
+        flags: 0,
     }];
     vec![
         d,

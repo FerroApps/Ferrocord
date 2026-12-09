@@ -689,6 +689,35 @@ impl Spoilers {
     }
 }
 
+/// What happens to media Discord marked as sensitive
+/// (`ExplicitContentRedaction`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Redaction {
+    Show,
+    Blur,
+    Block,
+}
+
+impl Redaction {
+    /// `unset` is the official client's default for that kind of place.
+    pub fn from_wire(v: u32, unset: Self) -> Self {
+        match v {
+            1 => Self::Show,
+            2 => Self::Blur,
+            3 => Self::Block,
+            _ => unset,
+        }
+    }
+
+    pub fn wire(self) -> u32 {
+        match self {
+            Self::Show => 1,
+            Self::Blur => 2,
+            Self::Block => 3,
+        }
+    }
+}
+
 /// When stickers animate (`animate_stickers`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StickerAnim {
@@ -781,6 +810,33 @@ impl App {
             Spoilers::OnClick => false,
             Spoilers::IfModerator => channel.is_some_and(|c| self.chat.can_manage_messages(c)),
         }
+    }
+    /// The sensitive media filter of one of the three places.
+    pub fn redaction_setting(&self, s: Synced) -> Redaction {
+        let unset = match s {
+            Synced::ExplicitNonFriendDm => Redaction::Blur,
+            _ => Redaction::Show,
+        };
+        Redaction::from_wire(self.settings.synced.u32(s), unset)
+    }
+    /// The filter that applies to media posted in `channel`.
+    pub fn redaction(&self, channel: Option<crate::net::model::ChannelId>) -> Redaction {
+        use crate::net::model::{ChannelKind, RelationshipKind};
+        let Some(c) = channel.and_then(|c| self.chat.channels.get(&c)) else {
+            return self.redaction_setting(Synced::ExplicitNonFriendDm);
+        };
+        let setting = if c.guild_id.is_some() {
+            Synced::ExplicitGuilds
+        } else if c.kind == ChannelKind::Dm
+            && c.recipients
+                .iter()
+                .any(|u| self.chat.relationship(*u) == Some(RelationshipKind::Friend))
+        {
+            Synced::ExplicitFriendDm
+        } else {
+            Synced::ExplicitNonFriendDm
+        };
+        self.redaction_setting(setting)
     }
     /// Message text size in px ("Chat font scaling").
     pub fn chat_font(&self) -> f32 {
@@ -1508,6 +1564,23 @@ mod app_tests {
         ))));
         assert_eq!(a.chat.me.as_ref().unwrap().global_name, old);
         assert!(a.toast.as_deref().unwrap().contains("not allowed"));
+    }
+
+    #[test]
+    fn sensitive_media_filters_follow_the_place() {
+        let mut a = app();
+        let channel = a
+            .chat
+            .channels
+            .values()
+            .find(|c| c.guild_id.is_some())
+            .map(|c| c.id);
+        assert_eq!(a.redaction(channel), Redaction::Show);
+        assert_eq!(a.redaction(None), Redaction::Blur);
+        let block = Value::U32(Redaction::Block.wire());
+        set(&mut a, Synced::ExplicitGuilds, block);
+        assert_eq!(a.redaction(channel), Redaction::Block);
+        assert_eq!(a.redaction(None), Redaction::Blur);
     }
 
     #[test]

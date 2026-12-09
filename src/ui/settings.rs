@@ -17,8 +17,8 @@ use super::icons::{Icon, icon};
 use super::theme::{self, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::settings::{
-    self as st, CHAT_FONT_SIZES, Category, Expiry, LOCALES, LocalChange, SettingsUi, Spoilers,
-    StickerAnim, ZOOM_LEVELS,
+    self as st, CHAT_FONT_SIZES, Category, Expiry, LOCALES, LocalChange, Redaction, SettingsUi,
+    Spoilers, StickerAnim, ZOOM_LEVELS,
 };
 use crate::app::voice::VoiceUi;
 use crate::app::window::TrayHost;
@@ -529,6 +529,26 @@ fn privacy(app: &App) -> El<'_> {
             if spam == 0 { 2 } else { spam },
             |v| su(SettingsUi::Set(Synced::DmSpamFilter, Value::U32(v))),
         ))
+        .push(heading(app, tr("SENSITIVE MEDIA FILTERS")))
+        .push(note(
+            app,
+            tr("What to do with images and videos Discord marks as sensitive."),
+        ))
+        .push(redaction_choice(
+            app,
+            Synced::ExplicitFriendDm,
+            tr("Direct messages from friends"),
+        ))
+        .push(redaction_choice(
+            app,
+            Synced::ExplicitNonFriendDm,
+            tr("Direct messages from others"),
+        ))
+        .push(redaction_choice(
+            app,
+            Synced::ExplicitGuilds,
+            tr("Messages in servers"),
+        ))
         .push(heading(app, tr("SERVER PRIVACY DEFAULTS")))
         .push(toggle(
             app,
@@ -549,6 +569,28 @@ fn privacy(app: &App) -> El<'_> {
         ))
         .push(friend(us::FRIENDS_MUTUAL_GUILDS, tr("Server Members"), ""))
         .into()
+}
+
+/// One of the sensitive media filters: show, blur or block.
+fn redaction_choice<'a>(app: &'a App, s: Synced, title: &'a str) -> El<'a> {
+    let t = &app.theme;
+    column![
+        text(title)
+            .size(t.metrics.font_m)
+            .color(t.palette.text_normal),
+        radios(
+            app,
+            &[
+                (Redaction::Show, tr("Show")),
+                (Redaction::Blur, tr("Blur")),
+                (Redaction::Block, tr("Block")),
+            ],
+            app.redaction_setting(s),
+            move |v| su(SettingsUi::Set(s, Value::U32(v.wire()))),
+        ),
+    ]
+    .spacing(8)
+    .into()
 }
 
 fn status(app: &App) -> El<'_> {

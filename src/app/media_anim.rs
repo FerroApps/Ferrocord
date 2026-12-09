@@ -361,6 +361,7 @@ mod tests {
             placeholder: None,
             duration_ms: None,
             waveform: None,
+            flags: 0,
         }
     }
 
