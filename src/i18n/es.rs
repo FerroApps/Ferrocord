@@ -759,10 +759,6 @@ pub static ES: &[(&str, &str)] = &[
         "El correo, el teléfono, la contraseña, la autenticación en dos pasos, los cambios de nombre de usuario y la desactivación o eliminación de la cuenta se gestionan en discord.com o en la app oficial: Ferrocord no los modifica.",
     ),
     (
-        "Push to Talk needs a global keyboard shortcut, which Ferrocord does not have yet: voice activity is used.",
-        "Pulsar para hablar necesita un atajo de teclado global, que Ferrocord todavía no tiene: se usa la actividad de voz.",
-    ),
-    (
         "Open Ferrocord when I log in",
         "Abrir Ferrocord al iniciar sesión",
     ),
@@ -975,6 +971,24 @@ pub static ES: &[(&str, &str)] = &[
         "Menú contextual de un mensaje, usuario, canal o servidor",
     ),
     ("Keybinds", "Atajos de teclado"),
+    ("INPUT MODE", "MODO DE ENTRADA"),
+    ("Voice Activity", "Actividad de voz"),
+    ("Push to Talk", "Pulsar para hablar"),
+    ("Push to Talk shortcut", "Atajo para pulsar y hablar"),
+    (
+        "Hold it to talk, also while another window is focused.",
+        "Mantenlo pulsado para hablar, también con otra ventana activa.",
+    ),
+    (
+        "On this system it only works while the Ferrocord window is focused.",
+        "En este sistema solo funciona con la ventana de Ferrocord activa.",
+    ),
+    ("PUSH TO TALK RELEASE DELAY", "RETARDO AL SOLTAR LA TECLA"),
+    (
+        "Press a key… (Escape cancels)",
+        "Pulsa una tecla… (Escape cancela)",
+    ),
+    ("Record", "Grabar"),
     (
         "Shortcuts work while the Ferrocord window is focused. They cannot be changed yet.",
         "Los atajos funcionan con la ventana de Ferrocord en primer plano. Todavía no se pueden cambiar.",

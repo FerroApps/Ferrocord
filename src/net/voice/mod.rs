@@ -8,6 +8,7 @@ pub mod audio;
 pub mod conn;
 pub mod dave;
 pub mod jitter;
+pub mod keys;
 pub mod media;
 pub mod mic_test;
 pub mod mixer;
@@ -27,6 +28,8 @@ pub enum VoiceEvent {
     Ping(u32),
     /// A user (possibly ourselves) started or stopped speaking.
     Speaking { user: u64, speaking: bool },
+    /// A global shortcut was pressed (Windows).
+    Shortcut(keys::Shortcut),
     /// DAVE state changed (privacy code available when E2EE).
     Encryption { e2ee: bool },
     /// Reconnecting to the voice server (resume).
@@ -60,6 +63,9 @@ struct ControlInner {
     /// Bumped when the device choice changes: the engine reopens audio.
     device_generation: AtomicU64,
     devices: Mutex<audio::DeviceChoice>,
+    shortcuts: Mutex<keys::Shortcuts>,
+    /// The Push to Talk key is down in our own window.
+    ptt_held: AtomicBool,
 }
 
 impl std::fmt::Debug for VoiceControl {
@@ -148,6 +154,20 @@ impl VoiceControl {
             Some((v, false)) => v,
             None => 1.0,
         }
+    }
+    pub fn set_shortcuts(&self, s: keys::Shortcuts) {
+        if let Ok(mut cur) = self.inner.shortcuts.lock() {
+            *cur = s;
+        }
+    }
+    pub fn shortcuts(&self) -> keys::Shortcuts {
+        self.inner.shortcuts.lock().map(|s| *s).unwrap_or_default()
+    }
+    pub fn set_ptt_held(&self, v: bool) {
+        self.inner.ptt_held.store(v, Ordering::Relaxed);
+    }
+    pub fn ptt_held(&self) -> bool {
+        self.inner.ptt_held.load(Ordering::Relaxed)
     }
     pub fn set_devices(&self, d: audio::DeviceChoice) {
         if let Ok(mut cur) = self.inner.devices.lock()

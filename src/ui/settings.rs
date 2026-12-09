@@ -25,6 +25,7 @@ use crate::app::window::TrayHost;
 use crate::app::{App, Message, Ui};
 use crate::net::model::Presence;
 use crate::net::user_settings::{self as us, Synced, Theme, Value};
+use crate::net::voice::keys::Shortcut;
 use crate::tray::autostart;
 
 fn su(s: SettingsUi) -> Message {
@@ -940,18 +941,94 @@ fn voice(app: &App) -> El<'_> {
                 .spacing(16)
                 .align_y(Alignment::Center),
         )
-        .push(labelled_slider(
+        .push(heading(app, tr("INPUT MODE")))
+        .push(radios(
             app,
-            tr("INPUT SENSITIVITY"),
-            format!("{threshold:.0} dB"),
-            slider(-100.0..=0.0, threshold, move |x| vui(VoiceUi::Threshold(x))).step(1.0_f32),
+            &[(false, tr("Voice Activity")), (true, tr("Push to Talk"))],
+            v.prefs.push_to_talk,
+            |on| ui(Ui::Voice(VoiceUi::PushToTalk(on))),
         ))
-        .push(note(app, tr("Your voice is sent when the bar is green.")))
-        .push(note(
-            app,
-            tr("Push to Talk needs a global keyboard shortcut, which Ferrocord does not have yet: voice activity is used."),
-        ))
+        .push(input_mode(app, threshold))
         .into()
+}
+
+/// The settings of the chosen input mode.
+fn input_mode(app: &App, threshold: f32) -> El<'_> {
+    let v = &app.voice;
+    let vui = |x: VoiceUi| ui(Ui::Voice(x));
+    if !v.prefs.push_to_talk {
+        return column![
+            labelled_slider(
+                app,
+                tr("INPUT SENSITIVITY"),
+                format!("{threshold:.0} dB"),
+                slider(-100.0..=0.0, threshold, move |x| vui(VoiceUi::Threshold(x))).step(1.0_f32),
+            ),
+            note(app, tr("Your voice is sent when the bar is green.")),
+        ]
+        .spacing(20)
+        .into();
+    }
+    let release = v.prefs.ptt_release_ms;
+    column![
+        shortcut_row(app, tr("Push to Talk shortcut"), Shortcut::PushToTalk),
+        note(
+            app,
+            if crate::net::voice::keys::GLOBAL_KEYS {
+                tr("Hold it to talk, also while another window is focused.")
+            } else {
+                tr("On this system it only works while the Ferrocord window is focused.")
+            },
+        ),
+        labelled_slider(
+            app,
+            tr("PUSH TO TALK RELEASE DELAY"),
+            format!("{release} ms"),
+            slider(0..=2000, release, move |x| vui(VoiceUi::ReleaseDelay(x))).step(20_u32),
+        ),
+    ]
+    .spacing(20)
+    .into()
+}
+
+/// A shortcut: its keys, a button to record them and one to clear them.
+fn shortcut_row<'a>(app: &'a App, label: &'a str, which: Shortcut) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let v = &app.voice;
+    let bound = v.prefs.keys(which);
+    let current = if v.recording == Some(which) {
+        tr("Press a key… (Escape cancels)").to_owned()
+    } else {
+        bound.map_or_else(|| tr("Not set").to_owned(), |c| c.label())
+    };
+    let small = |s: &'static str, msg: VoiceUi| {
+        button(text(s).size(t.metrics.font_s).color(p.accent_text))
+            .padding(Padding::from([6, 12]))
+            .style(theme::primary_button(p))
+            .on_press(ui(Ui::Voice(msg)))
+    };
+    let mut r = row![
+        text(label)
+            .size(t.metrics.font_m)
+            .color(p.text_normal)
+            .width(Length::Fill),
+        container(
+            text(current)
+                .size(t.metrics.font_s)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text)
+        )
+        .padding(Padding::from([4, 8]))
+        .style(theme::rounded_bg(p.bg_app, t.metrics.radius)),
+        small(tr("Record"), VoiceUi::Record(which)),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    if bound.is_some() {
+        r = r.push(small(tr("Clear"), VoiceUi::ClearShortcut(which)));
+    }
+    r.into()
 }
 
 fn chat(app: &App) -> El<'_> {

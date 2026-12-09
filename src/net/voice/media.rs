@@ -13,6 +13,7 @@ use davey::OPUS_SILENCE_PACKET;
 use super::audio::AudioIo;
 use super::dave::DaveOut;
 use super::jitter::{JitterBuffer, Pop};
+use super::keys::{Poller, Shortcut};
 use super::mixer::{FRAME_LEN, FRAME_SAMPLES, Vad, apply_gain, finish, level_db, mix_into};
 use super::rtp::{Cipher, OPUS_PAYLOAD_TYPE, RtpHeader, opus_header};
 use super::session::SharedDave;
@@ -61,6 +62,11 @@ pub struct Engine {
     seq: u16,
     ts: u32,
     vad: Vad,
+    poller: Poller,
+    /// Key state source for global shortcuts.
+    keys: fn(u16) -> bool,
+    /// Push to Talk release delay left, in frames.
+    ptt_left: u32,
     talking: bool,
     silence_left: u8,
     tick: u64,
@@ -98,6 +104,9 @@ impl Engine {
             seq: fastrand::u16(..),
             ts: fastrand::u32(..),
             vad: Vad::new(),
+            poller: Poller::default(),
+            keys: super::keys::key_down,
+            ptt_left: 0,
             talking: false,
             silence_left: 0,
             tick: 0,
@@ -179,9 +188,33 @@ impl Engine {
             super::mixer::FLOOR_DB
         };
         self.control.set_input_level(level);
-        let voice = captured && !muted && self.vad.update(level, self.control.threshold_db());
+        let shortcuts = self.control.shortcuts();
+        let polled = self.poller.poll(&shortcuts, self.keys);
+        for (pressed, which) in [
+            (polled.mute, Shortcut::ToggleMute),
+            (polled.deafen, Shortcut::ToggleDeafen),
+        ] {
+            if pressed {
+                out.events.push(VoiceEvent::Shortcut(which));
+            }
+        }
+        let open = if shortcuts.ptt {
+            if polled.ptt_down || self.control.ptt_held() {
+                self.ptt_left = shortcuts.release_frames;
+                true
+            } else if self.ptt_left > 0 {
+                self.ptt_left -= 1;
+                true
+            } else {
+                false
+            }
+        } else {
+            self.vad.update(level, self.control.threshold_db())
+        };
+        let voice = captured && !muted && open;
         if muted {
             self.vad.reset();
+            self.ptt_left = 0;
         }
         if voice {
             if !self.talking {
@@ -445,6 +478,47 @@ mod tests {
         let _ = a.tick(&mut quiet);
         assert_eq!(c.input_level(), super::super::mixer::FLOOR_DB);
         assert_eq!(c.output_gain(), 0.0);
+    }
+
+    #[test]
+    fn push_to_talk_gates_the_microphone() {
+        use super::super::keys::{Bind, Shortcuts};
+        let key = [3u8; 32];
+        let c = VoiceControl::new();
+        c.set_shortcuts(Shortcuts {
+            ptt: true,
+            release_frames: 2,
+            ..Default::default()
+        });
+        let mut a = engine(1, 100, &key, c.clone());
+        let (mut mic, _) = FakeIo::new(440.0, 0.4);
+        // Loud input, key up: nothing is sent.
+        assert!(a.tick(&mut mic).packets.is_empty());
+        c.set_ptt_held(true);
+        assert_eq!(a.tick(&mut mic).speaking, Some(1));
+        c.set_ptt_held(false);
+        // The release delay keeps two frames of voice, then silence.
+        assert_eq!(a.tick(&mut mic).speaking, None);
+        assert_eq!(a.tick(&mut mic).speaking, None);
+        let mut flags = Vec::new();
+        for _ in 0..TRAILING_SILENCE {
+            flags.extend(a.tick(&mut mic).speaking);
+        }
+        assert_eq!(flags, vec![0]);
+        assert!(a.tick(&mut mic).packets.is_empty());
+        // The polled (global) key works the same way.
+        c.set_shortcuts(Shortcuts {
+            ptt: true,
+            ptt_key: Some(Bind {
+                vk: 0x56,
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }),
+            ..Default::default()
+        });
+        a.keys = |vk| vk == 0x56;
+        assert!(!a.tick(&mut mic).packets.is_empty());
     }
 
     #[test]

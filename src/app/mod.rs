@@ -1575,6 +1575,10 @@ impl App {
             Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
+                if !f {
+                    // The key release would never arrive.
+                    self.voice.control.set_ptt_held(false);
+                }
                 if f && let Some(c) = self.open_channel()
                     && self.chat.held_unread != Some(c)
                 {
@@ -3043,6 +3047,9 @@ impl App {
             }
             input_message(e, status)
         })];
+        if self.voice.wants_keys() {
+            subs.push(iced::event::listen_with(|e, _, _| voice_key_message(e)));
+        }
         if self.cfg.tray {
             subs.push(Subscription::run(tray::events).map(Message::Tray));
             subs.push(
@@ -3208,6 +3215,35 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
         }
         _ => None,
     }
+}
+
+/// Key and mouse button events for voice shortcuts.
+fn voice_key_message(e: iced::Event) -> Option<Message> {
+    use crate::net::voice::keys::KeyInput;
+    use iced::keyboard::{Event as Key, Key as K, key::Physical};
+    let typed = |k: &K| match k {
+        K::Character(c) => Some(c.to_string()),
+        _ => None,
+    };
+    let input = match e {
+        iced::Event::Keyboard(Key::KeyPressed {
+            key,
+            physical_key: Physical::Code(code),
+            modifiers,
+            repeat,
+            ..
+        }) => KeyInput::key(code, typed(&key).as_deref(), modifiers, true, repeat),
+        iced::Event::Keyboard(Key::KeyReleased {
+            key,
+            physical_key: Physical::Code(code),
+            modifiers,
+            ..
+        }) => KeyInput::key(code, typed(&key).as_deref(), modifiers, false, false),
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(b)) => KeyInput::mouse(b, true),
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(b)) => KeyInput::mouse(b, false),
+        _ => None,
+    };
+    input.map(|k| Message::Ui(Ui::Voice(voice::VoiceUi::Key(k))))
 }
 
 /// Subscription identity: only the generation counter is hashed, so the

@@ -18,6 +18,7 @@ use crate::net::gateway::VoiceRequest;
 use crate::net::model::*;
 use crate::net::voice::audio::DeviceChoice;
 use crate::net::voice::conn::VoiceConfig;
+use crate::net::voice::keys::{Combo, GLOBAL_KEYS, KeyInput, Shortcut, Shortcuts};
 use crate::net::voice::session::Identity;
 use crate::net::voice::{VoiceControl, VoiceEvent};
 
@@ -52,6 +53,15 @@ pub enum VoiceUi {
     /// Speaker volume in percent (0..=200).
     OutputVolume(f32),
     RefreshDevices,
+    /// Input mode: Push to Talk (true) or voice activity.
+    PushToTalk(bool),
+    /// How long the microphone stays open after releasing the key (ms).
+    ReleaseDelay(u32),
+    /// Wait for the next key press and bind it.
+    Record(Shortcut),
+    ClearShortcut(Shortcut),
+    /// A bindable key in our window.
+    Key(KeyInput),
 }
 
 /// Task completions for voice.
@@ -126,6 +136,39 @@ pub struct VoicePrefs {
     /// "Output Volume" in percent (0..=200).
     #[serde(default = "full_volume")]
     pub output_volume: f32,
+    /// Input mode is Push to Talk instead of voice activity.
+    #[serde(default)]
+    pub push_to_talk: bool,
+    #[serde(default)]
+    pub ptt_keys: Option<Combo>,
+    #[serde(default = "default_release")]
+    pub ptt_release_ms: u32,
+    #[serde(default)]
+    pub mute_keys: Option<Combo>,
+    #[serde(default)]
+    pub deafen_keys: Option<Combo>,
+}
+
+fn default_release() -> u32 {
+    20
+}
+
+impl VoicePrefs {
+    pub fn keys(&self, which: Shortcut) -> Option<&Combo> {
+        match which {
+            Shortcut::PushToTalk => self.ptt_keys.as_ref(),
+            Shortcut::ToggleMute => self.mute_keys.as_ref(),
+            Shortcut::ToggleDeafen => self.deafen_keys.as_ref(),
+        }
+    }
+
+    fn set_keys(&mut self, which: Shortcut, keys: Option<Combo>) {
+        match which {
+            Shortcut::PushToTalk => self.ptt_keys = keys,
+            Shortcut::ToggleMute => self.mute_keys = keys,
+            Shortcut::ToggleDeafen => self.deafen_keys = keys,
+        }
+    }
 }
 
 fn full_volume() -> f32 {
@@ -147,6 +190,11 @@ impl Default for VoicePrefs {
             users: HashMap::new(),
             input_volume: full_volume(),
             output_volume: full_volume(),
+            push_to_talk: false,
+            ptt_keys: None,
+            ptt_release_ms: default_release(),
+            mute_keys: None,
+            deafen_keys: None,
         }
     }
 }
@@ -186,6 +234,8 @@ pub struct Voice {
     pub prefs: VoicePrefs,
     pub devices: (Vec<String>, Vec<String>),
     pub user_menu: Option<UserMenu>,
+    /// The settings page is waiting for a key to bind.
+    pub recording: Option<Shortcut>,
     generation: u64,
 }
 
@@ -209,6 +259,13 @@ impl Voice {
         c.set_self_deaf(self.self_deaf);
         c.set_threshold_db(self.prefs.threshold_db);
         c.set_volumes(self.prefs.input_volume, self.prefs.output_volume);
+        c.set_shortcuts(Shortcuts {
+            ptt: self.prefs.push_to_talk,
+            ptt_key: self.prefs.ptt_keys.as_ref().map(Combo::bind),
+            release_frames: self.prefs.ptt_release_ms / 20,
+            mute: self.prefs.mute_keys.as_ref().map(Combo::bind),
+            deafen: self.prefs.deafen_keys.as_ref().map(Combo::bind),
+        });
         c.set_devices(DeviceChoice {
             input: self.prefs.input.clone(),
             output: self.prefs.output.clone(),
@@ -328,6 +385,54 @@ impl Voice {
             .map(VoiceEffect::Gateway)
             .into_iter()
             .collect()
+    }
+
+    /// Binds (or clears) a shortcut.
+    pub fn set_keys(&mut self, which: Shortcut, keys: Option<Combo>) {
+        self.recording = None;
+        self.control.set_ptt_held(false);
+        self.prefs.set_keys(which, keys);
+        self.sync_control();
+    }
+
+    /// A bindable key went down or up in our window. While `engine_polls`
+    /// (global shortcuts in a call) the toggles are left to the engine, so
+    /// they never fire twice. True when a shortcut was recorded.
+    pub fn on_key(&mut self, k: &KeyInput, engine_polls: bool) -> (bool, Vec<VoiceEffect>) {
+        if let Some(which) = self.recording {
+            // A modifier binds on release, so it can also start a combo.
+            if k.down != k.is_modifier() && !k.repeat {
+                self.set_keys(which, Some(Combo::from_input(k)));
+                return (true, Vec::new());
+            }
+            return (false, Vec::new());
+        }
+        if let Some(c) = &self.prefs.ptt_keys {
+            if k.down && c.starts_hold(k) {
+                self.control.set_ptt_held(true);
+            } else if !k.down && k.key == c.key {
+                self.control.set_ptt_held(false);
+            }
+        }
+        if !k.down || k.repeat || engine_polls {
+            return (false, Vec::new());
+        }
+        let hit = |c: &Option<Combo>| c.as_ref().is_some_and(|c| c.matches(k));
+        if hit(&self.prefs.mute_keys) {
+            (false, self.toggle_mute())
+        } else if hit(&self.prefs.deafen_keys) {
+            (false, self.toggle_deafen())
+        } else {
+            (false, Vec::new())
+        }
+    }
+
+    /// Whether the app needs every key press of its window.
+    pub fn wants_keys(&self) -> bool {
+        self.recording.is_some()
+            || self.prefs.mute_keys.is_some()
+            || self.prefs.deafen_keys.is_some()
+            || (self.conn.is_some() && self.prefs.push_to_talk)
     }
 
     fn call_rings_me(&self, call: &CallState, me: UserId) -> bool {
@@ -463,6 +568,9 @@ impl Voice {
             return Vec::new();
         };
         match ev {
+            VoiceEvent::Shortcut(Shortcut::ToggleMute) => return self.toggle_mute(),
+            VoiceEvent::Shortcut(Shortcut::ToggleDeafen) => return self.toggle_deafen(),
+            VoiceEvent::Shortcut(Shortcut::PushToTalk) => {}
             VoiceEvent::Connected { e2ee } => {
                 c.phase = Phase::Connected;
                 c.e2ee = *e2ee;
@@ -684,6 +792,39 @@ impl App {
                     |(i, o)| Message::Done(Done::Voice(VoiceDone::Devices(i, o))),
                 );
             }
+            VoiceUi::PushToTalk(on) => {
+                self.voice.prefs.push_to_talk = on;
+                self.voice.control.set_ptt_held(false);
+                self.voice.sync_control();
+                return self.save_voice_prefs();
+            }
+            VoiceUi::ReleaseDelay(ms) => {
+                self.voice.prefs.ptt_release_ms = ms.min(2000);
+                self.voice.sync_control();
+                return self.save_voice_prefs();
+            }
+            VoiceUi::Record(which) => {
+                self.voice.recording = Some(which);
+                Vec::new()
+            }
+            VoiceUi::ClearShortcut(which) => {
+                self.voice.set_keys(which, None);
+                return self.save_voice_prefs();
+            }
+            VoiceUi::Key(k) => {
+                let engine_polls = GLOBAL_KEYS
+                    && !self.cfg.mock
+                    && self
+                        .voice
+                        .conn
+                        .as_ref()
+                        .is_some_and(|c| c.phase == Phase::Connected);
+                let (recorded, fx) = self.voice.on_key(&k, engine_polls);
+                if recorded {
+                    return self.save_voice_prefs();
+                }
+                fx
+            }
         };
         // Mute / deafen (the only effects sending op 4 here besides join
         // and leave) are remembered across restarts.
@@ -805,7 +946,13 @@ impl App {
     pub(super) fn on_voice_event(&mut self, ev: VoiceEvent) -> Task<Message> {
         let me = self.chat.me_id();
         let fx = self.voice.on_voice_event(&ev, me);
-        self.run_voice_effects(fx)
+        let t = self.run_voice_effects(fx);
+        // Mute / deafen from a shortcut are remembered like the buttons.
+        if matches!(ev, VoiceEvent::Shortcut(_)) {
+            Task::batch([t, self.save_voice_prefs()])
+        } else {
+            t
+        }
     }
 
     /// The voice connection runs only while we are joined and the voice
@@ -1135,6 +1282,30 @@ mod tests {
         assert_eq!(v.incoming, None);
         // Ringing someone else never shows our overlay.
         assert!(v.apply(&call(&[9], vec![]), Some(ME)).is_empty());
+    }
+
+    #[test]
+    fn push_to_talk_records_and_follows_window_keys() {
+        use iced::keyboard::{Modifiers, key::Code};
+        let key =
+            |down| KeyInput::key(Code::KeyV, Some("v"), Modifiers::empty(), down, false).unwrap();
+        let mut v = Voice::with_prefs(VoicePrefs::default());
+        assert!(!v.wants_keys());
+        v.recording = Some(Shortcut::PushToTalk);
+        assert!(v.wants_keys());
+        assert!(v.on_key(&key(true), false).0);
+        assert_eq!(v.recording, None);
+        assert_eq!(v.prefs.ptt_keys.as_ref().unwrap().label(), "V");
+        v.on_key(&key(true), false);
+        assert!(v.control.ptt_held());
+        v.on_key(&key(false), false);
+        assert!(!v.control.ptt_held());
+        let json = serde_json::to_string(&v.prefs).unwrap();
+        let back: VoicePrefs = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, v.prefs);
+        let old: VoicePrefs = serde_json::from_str("{}").unwrap();
+        assert!(!old.push_to_talk);
+        assert_eq!(old.ptt_release_ms, 20);
     }
 
     #[test]
