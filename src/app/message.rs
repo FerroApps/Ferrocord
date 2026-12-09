@@ -308,6 +308,8 @@ pub enum Ui {
     Friends(super::friends::FriendsUi),
     /// Remove / block / notes / nicknames of other people.
     People(super::people::PeopleUi),
+    /// Close / pin DMs, group DMs.
+    Dms(super::dms::DmUi),
 }
 
 /// Completion of a `Task`.
@@ -399,6 +401,8 @@ pub enum Done {
     Friends(Box<super::friends::FriendsDone>),
     /// Block / note / nickname calls.
     People(Box<super::people::PeopleDone>),
+    /// DM / group DM calls.
+    Dms(Box<super::dms::DmDone>),
     Upload {
         id: u64,
         event: UploadEvent,

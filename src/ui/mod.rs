@@ -10,6 +10,7 @@ pub mod compose;
 pub mod compose_preview;
 pub mod context_menu;
 pub mod cosmetics;
+pub mod dms;
 pub mod embeds;
 pub mod emoji_font;
 pub mod frame_stats;
@@ -130,6 +131,7 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(
         roles::dialog(app)
             .or_else(|| people::dialog(app))
+            .or_else(|| dms::dialog(app))
             .unwrap_or_else(empty),
     );
     layers.push(match &app.pending_link {

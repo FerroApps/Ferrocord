@@ -162,6 +162,7 @@ fn list(app: &App) -> El<'_> {
         FriendsTab::All => tr("All friends"),
         FriendsTab::Implicit => tr("Implicit"),
         FriendsTab::Pending => tr("Pending"),
+        FriendsTab::Blocked => tr("Blocked"),
         FriendsTab::AddFriend => "",
     };
     let mut col = column![
@@ -189,6 +190,7 @@ fn list(app: &App) -> El<'_> {
                     tr("No implicit friends. Discord lists people you talk to a lot here.")
                 }
                 FriendsTab::Pending => tr("There are no pending friend requests."),
+                FriendsTab::Blocked => tr("You have not blocked anyone."),
                 FriendsTab::AddFriend => "",
             }
         };
@@ -383,7 +385,14 @@ fn friend_row<'a>(app: &'a App, r: &FriendRow) -> El<'a> {
                         go(FriendsUi::Add(u)),
                     ));
             }
-            RelationshipKind::Blocked => {}
+            RelationshipKind::Blocked => {
+                a = a.push(action(
+                    app,
+                    Icon::X,
+                    tr("Unblock"),
+                    go(FriendsUi::Remove(u)),
+                ));
+            }
         }
         a.into()
     };
