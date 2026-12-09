@@ -148,7 +148,7 @@ fn input_card<'a>(
             buttons(
                 app,
                 d,
-                &if d.busy { tr("Saving…") } else { tr("Save") },
+                if d.busy { tr("Saving…") } else { tr("Save") },
                 false
             ),
         ],
