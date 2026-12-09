@@ -52,6 +52,7 @@ pub fn size_of(app: &App, kind: Popover) -> Size {
     match kind {
         Popover::Bell => Size::new(BELL_W, bell_height(app)),
         Popover::Pins => Size::new(PINS_W, MAX_H),
+        Popover::Threads => Size::new(PINS_W, MAX_H),
         Popover::Inbox => Size::new(INBOX_W, MAX_H),
     }
 }
@@ -73,6 +74,7 @@ pub fn view<'a>(app: &'a App, kind: Popover) -> El<'a> {
     match kind {
         Popover::Bell => bell(app),
         Popover::Pins => pins(app),
+        Popover::Threads => threads(app),
         Popover::Inbox => inbox(app),
     }
 }
@@ -494,6 +496,70 @@ fn inbox(app: &App) -> El<'_> {
     }
     container(column![header, scroller(app, col)])
         .width(INBOX_W)
+        .max_height(MAX_H)
+        .style(theme::popup(p))
+        .into()
+}
+
+/// Thread list of the open channel: active threads first, then archived.
+fn threads(app: &App) -> El<'_> {
+    let p = app.theme.palette;
+    let s = &app.threads;
+    let parent = s.list_for;
+    let mut col = column![].spacing(2).padding(Padding::from([4, 8]));
+    let list = parent.map(|c| app.chat.threads_of(c)).unwrap_or_default();
+    if s.loading && list.is_empty() {
+        col = col.push(
+            container(text(tr("Loading\u{2026}")).size(14).color(p.text_muted))
+                .padding(24)
+                .center_x(Length::Fill),
+        );
+    } else if let Some(e) = &s.error {
+        col = col.push(
+            container(text(e.clone()).size(14).color(p.danger))
+                .padding(24)
+                .center_x(Length::Fill),
+        );
+    } else if list.is_empty() {
+        col = col.push(empty_state(
+            app,
+            Icon::MessageSquareText,
+            tr("No threads"),
+            tr("There are no threads in this channel yet."),
+        ));
+    }
+    let mut archived_shown = false;
+    for (i, t) in list.iter().enumerate() {
+        let info = t.thread.unwrap_or_default();
+        if info.archived && !archived_shown {
+            archived_shown = true;
+            col = col.push(section(app, tr("Archived").into()));
+        } else if i == 0 {
+            col = col.push(section(app, tr("Active").into()));
+        }
+        let mut r = row![
+            icon(Icon::MessageSquareText, 16.0, p.channel_icon),
+            text(t.name.clone().unwrap_or_default())
+                .size(14)
+                .font(INTER_MEDIUM)
+                .color(p.text_normal)
+                .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if info.locked {
+            r = r.push(icon(Icon::Lock, 12.0, p.text_muted));
+        }
+        col = col.push(
+            button(r)
+                .padding(Padding::from([8, 10]))
+                .width(Length::Fill)
+                .on_press(ui(Ui::Thread(crate::app::threads::ThreadUi::Open(t.id))))
+                .style(theme::menu_item(p, false)),
+        );
+    }
+    container(column![title(app, tr("Threads")), scroller(app, col)])
+        .width(PINS_W)
         .max_height(MAX_H)
         .style(theme::popup(p))
         .into()

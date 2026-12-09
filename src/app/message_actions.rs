@@ -349,10 +349,13 @@ impl App {
                 }
                 self.toast = Some(trf(tr("Could not forward the message: {e}"), &[("e", &e)]));
             }
-            // Threads open in the browser, like the thread cards.
-            MsgDone::ThreadCreated(guild, Ok(thread)) => {
-                let url = format!("https://discord.com/channels/{guild}/{thread}");
-                return self.update_ui(Ui::OpenUrl(url));
+            // The new thread opens in the app; if the gateway has not
+            // announced it yet, it opens when it does.
+            MsgDone::ThreadCreated(_, Ok(thread)) => {
+                if self.chat.channels.contains_key(&thread) {
+                    return self.update_ui(Ui::SelectChannel(thread));
+                }
+                self.threads.pending_open = Some(thread);
             }
             MsgDone::ThreadCreated(_, Err(e)) => {
                 self.toast = Some(trf(tr("Could not create the thread: {e}"), &[("e", &e)]));

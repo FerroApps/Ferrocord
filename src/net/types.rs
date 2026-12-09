@@ -358,9 +358,9 @@ impl WireChannel {
             }
         }
         let users = self.recipients.into_iter().map(User::from).collect();
-        let thread_info = (self.kind == 11 || self.kind == 12 || self.kind == 10).then(|| {
+        let thread_info = (10..=12).contains(&self.kind).then(|| {
             let meta = self.thread_metadata.clone().unwrap_or_default();
-            ThreadInfo {
+            ThreadMeta {
                 archived: meta.archived,
                 locked: meta.locked,
                 private: self.kind == 12,

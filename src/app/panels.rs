@@ -10,6 +10,7 @@ pub enum Popover {
     Bell,
     Pins,
     Inbox,
+    Threads,
 }
 
 #[derive(Debug, Clone, Default)]

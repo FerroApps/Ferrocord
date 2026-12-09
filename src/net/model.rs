@@ -210,13 +210,13 @@ pub struct Channel {
     pub slowmode: u32,
     /// Thread state (`None` for everything that is not a thread).
     #[serde(default)]
-    pub thread: Option<ThreadInfo>,
+    pub thread: Option<ThreadMeta>,
 }
 
 /// What a thread has on top of a plain channel (`thread_metadata`, owner,
 /// whether the current user joined it).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadInfo {
+pub struct ThreadMeta {
     pub archived: bool,
     pub locked: bool,
     /// A private thread (type 12).

@@ -184,6 +184,7 @@ impl App {
             Popover::Bell => Task::none(),
             Popover::Pins => self.load_pins(),
             Popover::Inbox => self.load_inbox(true),
+            Popover::Threads => self.load_threads(),
         }
     }
 

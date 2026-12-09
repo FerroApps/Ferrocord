@@ -294,6 +294,21 @@ pub fn ready() -> ReadyData {
             ));
         }
     }
+    // Threads under #general: one joined, one archived and locked.
+    for (id, name, archived, locked, joined) in [
+        (150, "release-planning", false, false, true),
+        (151, "old-roadmap", true, true, false),
+    ] {
+        let mut t = ch(Snowflake(id), Thread, g, name, 0, Some(CH_GENERAL));
+        t.thread = Some(ThreadMeta {
+            archived,
+            locked,
+            joined,
+            owner_id: Some(ME),
+            ..Default::default()
+        });
+        channels.push(t);
+    }
     channels
         .iter_mut()
         .find(|c| c.id == CH_GENERAL)
