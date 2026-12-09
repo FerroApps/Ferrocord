@@ -2509,4 +2509,5 @@ pub static ES: &[(&str, &str)] = &[
     ("SERVER PROFILE", "PERFIL DEL SERVIDOR"),
     ("Choose a server", "Elige un servidor"),
     ("NICKNAME", "APODO"),
+    ("ACCENT COLOR", "COLOR DE ACENTO"),
 ];

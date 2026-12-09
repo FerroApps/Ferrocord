@@ -752,6 +752,8 @@ fn appearance(app: &App) -> El<'_> {
         .push(title(app, tr("Appearance")))
         .push(heading(app, tr("THEME")))
         .push(swatches)
+        .push(heading(app, tr("ACCENT COLOR")))
+        .push(accent_swatches(app))
         .push(heading(app, tr("MESSAGE DISPLAY")))
         .push(radios(
             app,
@@ -804,6 +806,27 @@ fn appearance(app: &App) -> El<'_> {
             |v| su(SettingsUi::Set(Synced::HourCycle, Value::U32(v))),
         ))
         .into()
+}
+
+/// Discord's blurple (the default) and the folder colours.
+fn accent_swatches(app: &App) -> El<'_> {
+    let p = app.theme.palette;
+    let mut r = row![].spacing(12);
+    for (i, rgb) in crate::app::folders::FOLDER_COLORS.iter().enumerate() {
+        let choice = (i > 0).then_some(*rgb);
+        r = r.push(
+            button(Space::new())
+                .width(theme::SETTINGS_SWATCH / 2.0)
+                .height(theme::SETTINGS_SWATCH / 2.0)
+                .on_press(su(SettingsUi::Local(LocalChange::Accent(choice))))
+                .style(theme::swatch(
+                    theme::from_int(*rgb),
+                    p.header_text,
+                    app.settings.local.accent == choice,
+                )),
+        );
+    }
+    r.into()
 }
 
 fn accessibility(app: &App) -> El<'_> {

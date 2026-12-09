@@ -165,6 +165,8 @@ pub struct LocalSettings {
     /// the operating system.
     #[serde(default)]
     pub language: crate::i18n::LangPref,
+    /// Accent colour (RGB); `None` is Discord's blurple.
+    pub accent: Option<u32>,
 }
 
 impl Default for LocalSettings {
@@ -178,6 +180,7 @@ impl Default for LocalSettings {
             taskbar_flash: true,
             notify_preview: true,
             language: crate::i18n::LangPref::System,
+            accent: None,
         }
     }
 }
@@ -201,6 +204,7 @@ impl LocalSettings {
         self.chat_font = self.chat_font.clamp(12, 24);
         self.zoom = self.zoom.clamp(50, 200);
         self.saturation = self.saturation.min(100);
+        self.accent = self.accent.map(|c| c.min(0xFF_FFFF));
         self
     }
 }
@@ -216,6 +220,7 @@ pub enum LocalChange {
     TaskbarFlash(bool),
     NotifyPreview(bool),
     Language(crate::i18n::LangPref),
+    Accent(Option<u32>),
 }
 
 impl LocalSettings {
@@ -229,6 +234,7 @@ impl LocalSettings {
             LocalChange::TaskbarFlash(v) => self.taskbar_flash = v,
             LocalChange::NotifyPreview(v) => self.notify_preview = v,
             LocalChange::Language(v) => self.language = v,
+            LocalChange::Accent(v) => self.accent = v,
         }
         *self = self.clone().clamped();
     }
@@ -867,9 +873,10 @@ impl App {
         } else {
             s.synced.theme()
         };
-        self.theme = crate::ui::theme::FerroTheme::from_settings(
+        self.theme = crate::ui::theme::FerroTheme::with_accent(
             theme,
             f32::from(s.local.saturation) / 100.0,
+            s.local.accent,
         );
         crate::ui::clock::set_24h(uses_24h(
             s.synced.u32(Synced::HourCycle),
