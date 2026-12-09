@@ -251,6 +251,16 @@ fn people_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
             tr("Note"),
             ask(PeopleKind::Note(user)),
         ));
+        let ignored = app.people.ignored.contains(&user);
+        rows.push(Row::item(
+            Icon::EyeOff,
+            if ignored {
+                tr("Unignore")
+            } else {
+                tr("Ignore")
+            },
+            Ui::People(PeopleUi::Ignore(user, !ignored)),
+        ));
     }
     if let Some(g) = guild {
         let bit = if me {

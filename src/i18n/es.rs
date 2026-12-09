@@ -2244,6 +2244,8 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Accept Friend Request", "Aceptar solicitud de amistad"),
     ("CONNECTIONS", "CONEXIONES"),
+    ("Unignore", "Dejar de ignorar"),
+    ("Ignored message", "Mensaje ignorado"),
     ("Server Mute", "Silenciar en el servidor"),
     ("Server Unmute", "Quitar silencio en el servidor"),
     ("Server Deafen", "Ensordecer en el servidor"),

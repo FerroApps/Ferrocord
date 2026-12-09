@@ -5,7 +5,7 @@
 //! risky ones (remove, block) wait for a confirmation. `--mock` and the
 //! tests never reach Discord.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use iced::Task;
 
@@ -14,6 +14,9 @@ use crate::error::Error;
 use crate::i18n::{tr, trf};
 use crate::net::Event;
 use crate::net::model::*;
+
+/// `meta` key of the ignored users (a JSON list of user ids).
+pub const IGNORED_KEY: &str = "ignored_users";
 
 /// Longest private note Discord accepts, in characters.
 pub const NOTE_MAX: usize = 256;
@@ -70,6 +73,8 @@ pub struct PeopleState {
     pub dialog: Option<PeopleDialog>,
     /// Private notes seen so far (fetched when the note dialog opens).
     pub notes: HashMap<UserId, String>,
+    /// Users whose messages are collapsed (this client only).
+    pub ignored: HashSet<UserId>,
 }
 
 /// A server-side voice change of another member.
@@ -118,6 +123,8 @@ pub enum PeopleUi {
     Close,
     /// Lifts a block at once (it is not risky).
     Unblock(UserId),
+    /// Collapses (or shows again) the messages of a user, on this client only.
+    Ignore(UserId, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -166,6 +173,23 @@ impl App {
                 Task::none()
             }
             PeopleUi::VoiceMod { user, change } => self.voice_change(user, change),
+            PeopleUi::Ignore(user, on) => {
+                self.ctx_menu = None;
+                if on && self.chat.me_id() != Some(user) {
+                    self.people.ignored.insert(user);
+                } else {
+                    self.people.ignored.remove(&user);
+                }
+                if !self.cfg.mock {
+                    let mut ids: Vec<u64> = self.people.ignored.iter().map(|u| u.0).collect();
+                    ids.sort_unstable();
+                    let json = serde_json::to_string(&ids).unwrap_or_default();
+                    if let Err(e) = self.store.set_meta(IGNORED_KEY, &json) {
+                        tracing::warn!(error = %e, "could not save the ignored users");
+                    }
+                }
+                Task::none()
+            }
             PeopleUi::Unblock(user) => {
                 self.ctx_menu = None;
                 self.relationship_call(user, None)
@@ -668,5 +692,16 @@ mod tests {
         );
         assert_eq!(a.voice.members.get(&ALICE).and_then(|v| v.channel_id), None);
         assert!(a.voice_changes_for(ALICE).is_empty());
+    }
+
+    #[test]
+    fn ignoring_toggles_and_never_targets_oneself() {
+        let mut a = app();
+        people(&mut a, PeopleUi::Ignore(ALICE, true));
+        assert!(a.people.ignored.contains(&ALICE));
+        people(&mut a, PeopleUi::Ignore(ALICE, false));
+        assert!(a.people.ignored.is_empty());
+        people(&mut a, PeopleUi::Ignore(ME, true));
+        assert!(a.people.ignored.is_empty());
     }
 }

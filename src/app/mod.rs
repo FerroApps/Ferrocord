@@ -376,6 +376,15 @@ impl App {
             .into_iter()
             .map(Snowflake)
             .collect();
+        let ignored: HashSet<UserId> = store
+            .meta(people::IGNORED_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str::<Vec<u64>>(&v).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(Snowflake)
+            .collect();
         let drafts = store
             .meta(composer::DRAFTS_KEY)
             .ok()
@@ -461,7 +470,10 @@ impl App {
             channel_dialog: None,
             member_dialog: None,
             friends: friends::FriendsState::default(),
-            people: people::PeopleState::default(),
+            people: people::PeopleState {
+                ignored,
+                ..Default::default()
+            },
             discover: None,
             rail: rail::RailUi::default(),
             pending_select: None,
