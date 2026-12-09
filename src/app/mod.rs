@@ -1,6 +1,7 @@
 //! Application state and update loop (the "Elm" side). No direct I/O:
 //! everything that touches the network, disk or keyring runs in a `Task`.
 
+pub mod access;
 pub mod actions;
 pub mod anim;
 mod background;
@@ -162,6 +163,8 @@ pub struct App {
     pub revealed_spoilers: HashSet<MessageId>,
     /// Messages whose sensitive media was uncovered with a click.
     pub revealed_sensitive: HashSet<MessageId>,
+    /// Authorized apps and logged-in devices.
+    pub access: access::AccessState,
     pub images: images::ImageCache,
     /// Parsed markdown per (message, content hash), so `view()` does not
     /// re-parse every message on every frame.
@@ -441,6 +444,7 @@ impl App {
             hide_muted,
             revealed_spoilers: HashSet::new(),
             revealed_sensitive: HashSet::new(),
+            access: Default::default(),
             images: images::ImageCache::default(),
             md_cache: std::cell::RefCell::new(HashMap::new()),
             qr_cache: std::cell::RefCell::new(None),
@@ -1577,6 +1581,7 @@ impl App {
             Ui::Logout => self.logout(),
             Ui::Voice(v) => self.update_voice(v),
             Ui::Settings(s) => self.update_settings(s),
+            Ui::Access(a) => self.update_access(a),
             Ui::Admin(a) => self.update_admin(a),
             Ui::Channel(c) => self.update_channel_admin(c),
             Ui::Roles(r) => self.update_roles(r),
@@ -2041,6 +2046,7 @@ impl App {
         self.settings = settings::SettingsState::new(self.settings.local.clone());
         self.gateway.set_custom_status(None);
         self.apply_settings();
+        self.access = Default::default();
         let me = self.chat.me_id();
         let _ = self.voice.leave(me);
         self.voice = voice::Voice::with_prefs(self.voice.prefs.clone());
@@ -2086,6 +2092,9 @@ impl App {
             }
             Event::Ready(r) => {
                 self.session_id.clone_from(&r.session_id);
+                self.access
+                    .current_session
+                    .clone_from(&r.auth_session_id_hash);
                 if let Some(me) = &r.me {
                     self.auth = self.auth.apply(AuthEvent::Validated(me.clone()));
                 }
@@ -2314,6 +2323,7 @@ impl App {
             }
             Done::Voice(d) => self.on_voice_done(d),
             Done::Settings(d) => self.on_settings_done(*d),
+            Done::Access(d) => self.on_access_done(*d),
             Done::Friends(d) => self.on_friends_done(*d),
             Done::People(d) => self.on_people_done(*d),
             Done::Dms(d) => self.on_dms_done(*d),

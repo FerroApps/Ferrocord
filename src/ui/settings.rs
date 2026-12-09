@@ -172,6 +172,8 @@ fn page(app: &App) -> El<'_> {
         Category::MyAccount => my_account(app),
         Category::Profiles => profiles(app),
         Category::Privacy => privacy(app),
+        Category::AuthorizedApps => super::access::apps(app),
+        Category::Devices => super::access::devices(app),
         Category::Status => status(app),
         Category::Appearance => appearance(app),
         Category::Accessibility => accessibility(app),

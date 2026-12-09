@@ -45,6 +45,10 @@ pub enum Category {
     MyAccount,
     Profiles,
     Privacy,
+    /// Applications with access to the account (`ui::access`).
+    AuthorizedApps,
+    /// Logged-in devices (`ui::access`).
+    Devices,
     Status,
     Appearance,
     Accessibility,
@@ -61,10 +65,12 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 14] = [
+    pub const ALL: [Category; 16] = [
         Self::MyAccount,
         Self::Profiles,
         Self::Privacy,
+        Self::AuthorizedApps,
+        Self::Devices,
         Self::Status,
         Self::Appearance,
         Self::Accessibility,
@@ -83,6 +89,8 @@ impl Category {
             Self::MyAccount => tr("My Account"),
             Self::Profiles => tr("Profiles"),
             Self::Privacy => tr("Privacy & Safety"),
+            Self::AuthorizedApps => tr("Authorized Apps"),
+            Self::Devices => tr("Devices"),
             Self::Status => tr("Activity & Status"),
             Self::Appearance => tr("Appearance"),
             Self::Accessibility => tr("Accessibility"),
@@ -114,6 +122,8 @@ impl Category {
             Self::MyAccount => "account",
             Self::Profiles => "profiles",
             Self::Privacy => "privacy",
+            Self::AuthorizedApps => "apps",
+            Self::Devices => "devices",
             Self::Status => "status",
             Self::Appearance => "appearance",
             Self::Accessibility => "accessibility",
@@ -904,6 +914,9 @@ impl App {
         self.settings.forms.fill_custom(custom.as_ref());
         if let Some(S::SettingsPage(c)) = screen {
             self.settings.category = Some(c);
+            if matches!(c, Category::AuthorizedApps | Category::Devices) {
+                self.mock_access();
+            }
             if c == Category::VoiceVideo {
                 let _ = self.update_voice(super::voice::VoiceUi::RefreshDevices);
                 self.voice.control.set_input_level(-32.0);
@@ -1055,7 +1068,14 @@ impl App {
         } else {
             Task::none()
         };
-        Task::batch([self.load_user_settings(), self.load_own_profile(), plugins])
+        let category = self.settings.category();
+        let access = self.open_access_page(category);
+        Task::batch([
+            self.load_user_settings(),
+            self.load_own_profile(),
+            plugins,
+            access,
+        ])
     }
 
     /// Leaves the screen: pending writes go now, the mic test stops.
@@ -1063,6 +1083,7 @@ impl App {
         // No page is waiting for a key any more.
         self.voice.recording = None;
         self.settings.mic_test = None;
+        self.access.confirm = None;
         self.flush_settings()
     }
 
@@ -1089,6 +1110,11 @@ impl App {
                     self.settings.mic_test = None;
                     return Task::batch([top, self.updates_page_opened()]);
                 }
+                if matches!(c, Category::AuthorizedApps | Category::Devices) {
+                    self.settings.mic_test = None;
+                    return Task::batch([top, self.open_access_page(c)]);
+                }
+                self.access.confirm = None;
                 if c != Category::VoiceVideo {
                     self.settings.mic_test = None;
                     return top;

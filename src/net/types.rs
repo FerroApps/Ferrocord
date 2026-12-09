@@ -1411,6 +1411,8 @@ pub struct WireReady {
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
+    pub auth_session_id_hash: String,
+    #[serde(default)]
     pub resume_gateway_url: Option<String>,
     #[serde(default, deserialize_with = "lenient_slots")]
     pub guilds: Vec<Option<WireGuild>>,
@@ -1576,6 +1578,7 @@ impl WireReady {
         ReadyData {
             me: Some(me),
             session_id: self.session_id,
+            auth_session_id_hash: self.auth_session_id_hash,
             resume_gateway_url: self.resume_gateway_url,
             guilds,
             channels,

@@ -60,6 +60,8 @@ pub enum Ui {
     Send,
     Scrolled(Viewport),
     RevealSpoiler(MessageId),
+    /// Authorized apps and devices (settings).
+    Access(super::access::AccessUi),
     /// Uncovers the sensitive media of a message.
     RevealSensitive(MessageId),
     OpenUrl(String),
@@ -409,6 +411,7 @@ pub enum Done {
     ClearHighlight(MessageId),
     /// User Settings tasks.
     Settings(Box<super::settings::SettingsDone>),
+    Access(Box<super::access::AccessDone>),
     /// Friends / Message Requests calls.
     Friends(Box<super::friends::FriendsDone>),
     /// Block / note / nickname calls.

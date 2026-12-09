@@ -18,12 +18,14 @@ use super::types::{
 use crate::auth::secrets::Secret;
 use crate::error::{Error, Result};
 
+mod access;
 mod ext;
 mod friends;
 pub mod guild;
 mod people;
 mod settings;
 mod threads;
+pub use access::{AuthorizedApp, DeviceSession};
 pub use settings::ProfileEdit;
 pub use threads::{ThreadPatch, parse_archived};
 mod voice;

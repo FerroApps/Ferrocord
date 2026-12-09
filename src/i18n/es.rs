@@ -2447,4 +2447,43 @@ pub static ES: &[(&str, &str)] = &[
     ("Messages in servers", "Mensajes en servidores"),
     ("Show", "Mostrar"),
     ("Blur", "Difuminar"),
+    ("Authorized Apps", "Apps autorizadas"),
+    ("Devices", "Dispositivos"),
+    (
+        "Remove {name}'s access to your account?",
+        "¿Quitar a {name} el acceso a tu cuenta?",
+    ),
+    (
+        "Log this device out of your account?",
+        "¿Cerrar la sesión de tu cuenta en este dispositivo?",
+    ),
+    (
+        "Log {n} devices out of your account?",
+        "¿Cerrar la sesión de tu cuenta en {n} dispositivos?",
+    ),
+    ("Confirm", "Confirmar"),
+    (
+        "No app has access to your account.",
+        "Ninguna app tiene acceso a tu cuenta.",
+    ),
+    ("Deauthorize", "Quitar acceso"),
+    (
+        "Ferrocord cannot tell which entry is this device: logging it out would close this app's session.",
+        "Ferrocord no puede saber cuál de estas entradas es este dispositivo: cerrarla cerraría la sesión de esta app.",
+    ),
+    ("Unknown device", "Dispositivo desconocido"),
+    ("Last used: {when}", "Último uso: {when}"),
+    ("This device", "Este dispositivo"),
+    (
+        "Log out all other devices",
+        "Cerrar sesión en los demás dispositivos",
+    ),
+    (
+        "Could not remove the app: {e}",
+        "No se pudo quitar la app: {e}",
+    ),
+    (
+        "Discord did not log the device out ({e}). If it asks for your password or a security code, do it in the official app.",
+        "Discord no ha cerrado la sesión del dispositivo ({e}). Si pide tu contraseña o un código de seguridad, hazlo en la app oficial.",
+    ),
 ];

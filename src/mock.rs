@@ -379,6 +379,7 @@ pub fn ready() -> ReadyData {
         voice_states: voice_states(),
         me: Some(user(1)),
         session_id: "mock-session".into(),
+        auth_session_id_hash: "this".into(),
         resume_gateway_url: None,
         guilds: vec![
             custom_emoji(guild(

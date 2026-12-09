@@ -1072,6 +1072,8 @@ impl fmt::Debug for Relationship {
 pub struct ReadyData {
     pub me: Option<User>,
     pub session_id: String,
+    /// Which entry of `GET /auth/sessions` is this client.
+    pub auth_session_id_hash: String,
     pub resume_gateway_url: Option<String>,
     pub guilds: Vec<Guild>,
     pub channels: Vec<Channel>,
