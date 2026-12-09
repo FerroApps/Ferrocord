@@ -335,6 +335,7 @@ pub static ES: &[(&str, &str)] = &[
     ("Mark As Read", "Marcar como leído"),
     ("Channel", "Canal"),
     ("Server", "Servidor"),
+    ("Duplicate Channel", "Duplicar canal"),
     (
         "Suppress All Role @mentions",
         "Suprimir @menciones de roles",

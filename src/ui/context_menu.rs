@@ -430,6 +430,13 @@ fn channel_admin_rows(app: &App, ch: &Channel) -> Vec<Row> {
             }),
         ));
     }
+    if matches!(ch.kind, ChannelKind::Text | ChannelKind::Voice) && app.can_manage_channels(g) {
+        rows.push(Row::item(
+            Icon::Copy,
+            tr("Duplicate Channel"),
+            c(ChannelUi::Duplicate(ch.id)),
+        ));
+    }
     rows.push(Row::item(
         Icon::Pencil,
         trf(tr("Edit {what}"), &[("what", &what)]),
