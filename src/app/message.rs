@@ -214,6 +214,8 @@ pub enum Ui {
     ClosePopover,
     SetChannelLevel(ChannelId, NotifyLevel),
     MuteChannel(ChannelId, MuteDuration),
+    /// Mutes a server for a while (E2); `MuteGuild(g, false)` unmutes.
+    MuteGuildFor(GuildId, MuteDuration),
     UnmuteChannel(ChannelId),
     Unpin(ChannelId, MessageId),
     InboxMore,

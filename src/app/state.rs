@@ -182,6 +182,8 @@ pub struct ChatState {
     /// [`ChatState::nick`] and the name resolvers below.
     pub member_nicks: HashMap<(GuildId, UserId), String>,
     pub muted_guilds: HashSet<GuildId>,
+    /// When a timed server mute ends (ms since the epoch); absent: no end.
+    pub guild_mute_end: HashMap<GuildId, u64>,
     pub muted_channels: HashSet<ChannelId>,
     /// Notification overrides per channel (level, timed mutes). Mutes in
     /// here are mirrored in `muted_channels`.
@@ -381,6 +383,15 @@ impl ChatState {
     }
 
     /// Whether `c` is muted right now (timed mutes expire).
+    /// Muted, and not past the end of a timed mute.
+    pub fn is_guild_muted(&self, g: GuildId) -> bool {
+        self.muted_guilds.contains(&g)
+            && self
+                .guild_mute_end
+                .get(&g)
+                .is_none_or(|end| *end > crate::mock::now_ms())
+    }
+
     pub fn is_channel_muted(&self, c: ChannelId) -> bool {
         self.muted_channels.contains(&c)
             && self
@@ -1159,7 +1170,7 @@ impl ChatState {
             return;
         }
         let muted = self.is_channel_muted(m.channel_id)
-            || m.guild_id.is_some_and(|g| self.muted_guilds.contains(&g));
+            || m.guild_id.is_some_and(|g| self.is_guild_muted(g));
         // Like the official client: a direct @mention (or a DM) always
         // badges and notifies, even in a muted channel/server; @everyone,
         // @here and role mentions respect mutes and the per-server
@@ -1337,7 +1348,7 @@ impl ChatState {
     }
 
     pub fn guild_badge(&self, g: GuildId) -> Badge {
-        let muted_guild = self.muted_guilds.contains(&g);
+        let muted_guild = self.is_guild_muted(g);
         let mut b = Badge::default();
         let base = self.view_base(g);
         for c in self.channels.values().filter(|c| c.guild_id == Some(g)) {

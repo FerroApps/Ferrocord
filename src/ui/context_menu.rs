@@ -15,12 +15,18 @@ use crate::app::guild_admin::AdminUi;
 use crate::app::permissions::{BAN_MEMBERS, KICK_MEMBERS, MODERATE_MEMBERS};
 use crate::app::role_admin::{ModKind, RoleUi};
 use crate::app::{App, Ui, input};
-use crate::net::extras::MuteDuration;
+use crate::net::extras::{MuteDuration, NotifyLevel};
 use crate::net::model::*;
 
 pub const MENU_W: f32 = 220.0;
 const ROW_H: f32 = 32.0;
 const SEP_H: f32 = 9.0;
+/// Durations offered by the context menus next to the plain mute.
+const TIMED_MUTES: [MuteDuration; 3] = [
+    MuteDuration::Hour1,
+    MuteDuration::Hours8,
+    MuteDuration::Hours24,
+];
 
 /// One menu line.
 pub enum Row {
@@ -253,11 +259,38 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
                 Ui::UnmuteChannel(c),
             ));
         } else {
+            for d in TIMED_MUTES {
+                rows.push(Row::item(
+                    Icon::BellOff,
+                    trf(
+                        tr("Mute {what} {when}"),
+                        &[("what", &what), ("when", d.label())],
+                    ),
+                    Ui::MuteChannel(c, d),
+                ));
+            }
             rows.push(Row::item(
                 Icon::BellOff,
                 trf(tr("Mute {what}"), &[("what", &what)]),
                 Ui::MuteChannel(c, MuteDuration::Forever),
             ));
+        }
+        if ch.guild_id.is_some() {
+            let current = app.chat.channel_notify(c).level;
+            for level in [
+                NotifyLevel::All,
+                NotifyLevel::Mentions,
+                NotifyLevel::Nothing,
+            ] {
+                if level == current {
+                    continue;
+                }
+                rows.push(Row::item(
+                    Icon::Bell,
+                    trf(tr("Notifications: {level}"), &[("level", level.label())]),
+                    Ui::SetChannelLevel(c, level),
+                ));
+            }
         }
     }
     rows.extend(channel_admin_rows(app, ch));
@@ -391,13 +424,24 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
             Ui::MarkGuildRead(g),
         ));
     }
-    if app.chat.muted_guilds.contains(&g) {
+    if app.chat.is_guild_muted(g) {
         rows.push(Row::item(
             Icon::Bell,
             tr("Unmute Server"),
             Ui::MuteGuild(g, false),
         ));
     } else {
+        let what = tr("Server");
+        for d in TIMED_MUTES {
+            rows.push(Row::item(
+                Icon::BellOff,
+                trf(
+                    tr("Mute {what} {when}"),
+                    &[("what", &what), ("when", d.label())],
+                ),
+                Ui::MuteGuildFor(g, d),
+            ));
+        }
         rows.push(Row::item(
             Icon::BellOff,
             tr("Mute Server"),

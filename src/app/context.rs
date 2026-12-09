@@ -29,7 +29,10 @@ pub struct CtxMenu {
 
 impl App {
     pub(super) fn update_context(&mut self, u: Ui) -> Option<Task<Message>> {
-        if matches!(u, Ui::MuteChannel(..) | Ui::UnmuteChannel(_)) {
+        if matches!(
+            u,
+            Ui::MuteChannel(..) | Ui::UnmuteChannel(_) | Ui::SetChannelLevel(..)
+        ) {
             // Picked from a context menu: close it, the usual handler runs.
             self.ctx_menu = None;
             return None;
@@ -85,20 +88,10 @@ impl App {
                 )
             }
             Ui::MuteGuild(g, mute) => {
-                self.rail.menu = None;
-                self.ctx_menu = None;
-                if mute {
-                    self.chat.muted_guilds.insert(g);
-                } else {
-                    self.chat.muted_guilds.remove(&g);
-                }
-                let body = if mute {
-                    extras::mute_override(MuteDuration::Forever, super::now_ms())
-                } else {
-                    extras::unmute_override()
-                };
-                self.save_guild_settings(g, body)
+                let d = mute.then_some(MuteDuration::Forever);
+                self.mute_guild(g, d)
             }
+            Ui::MuteGuildFor(g, d) => self.mute_guild(g, Some(d)),
             Ui::SuppressEveryone(g, on) => {
                 self.rail.menu = None;
                 self.ctx_menu = None;
@@ -111,6 +104,33 @@ impl App {
             }
             _ => return None,
         })
+    }
+
+    /// `Some(d)` mutes the server for `d`, `None` unmutes it.
+    fn mute_guild(&mut self, g: GuildId, d: Option<MuteDuration>) -> Task<Message> {
+        self.rail.menu = None;
+        self.ctx_menu = None;
+        let now = super::now_ms();
+        let body = match d {
+            Some(d) => {
+                self.chat.muted_guilds.insert(g);
+                match d.seconds() {
+                    Some(s) => {
+                        self.chat.guild_mute_end.insert(g, now + s * 1000);
+                    }
+                    None => {
+                        self.chat.guild_mute_end.remove(&g);
+                    }
+                }
+                extras::mute_override(d, now)
+            }
+            None => {
+                self.chat.muted_guilds.remove(&g);
+                self.chat.guild_mute_end.remove(&g);
+                extras::unmute_override()
+            }
+        };
+        self.save_guild_settings(g, body)
     }
 
     fn save_guild_settings(&mut self, g: GuildId, body: serde_json::Value) -> Task<Message> {
