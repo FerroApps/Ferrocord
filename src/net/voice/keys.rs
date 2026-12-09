@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(p.poll(&s, |_| false), Polled::default());
         assert!(p.poll(&s, |vk| vk == 0x56 || vk == VK_SHIFT).ptt_down);
         // Ctrl+M fires once while held.
-        let ctrl_m = |vk| vk == 0x4D || vk == VK_CONTROL;
+        let ctrl_m = |vk: u16| vk == 0x4D || vk == VK_CONTROL;
         assert!(p.poll(&s, ctrl_m).mute);
         assert!(!p.poll(&s, ctrl_m).mute);
         assert!(!p.poll(&s, |_| false).mute);

@@ -128,7 +128,13 @@ mod tests {
     /// A square wave: its RMS level is its amplitude.
     fn square(amp: f32) -> Vec<f32> {
         (0..FRAME_LEN)
-            .map(|i| if (i / 96) % 2 == 0 { amp } else { -amp })
+            .map(|i| {
+                if (i / 96).is_multiple_of(2) {
+                    amp
+                } else {
+                    -amp
+                }
+            })
             .collect()
     }
 
