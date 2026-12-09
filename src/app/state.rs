@@ -1373,6 +1373,25 @@ impl ChatState {
         b
     }
 
+    /// Channels with unread messages, newest first (inbox "Unread" tab):
+    /// muted channels and servers are left out. Capped at `limit`.
+    pub fn unread_channels(&self, limit: usize) -> Vec<(&Channel, u32)> {
+        let mut v: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|c| c.kind.is_private() || c.kind.is_textual())
+            .filter(|c| !c.message_request && self.is_unread(c.id))
+            .filter(|c| {
+                !self.is_channel_muted(c.id) && !c.guild_id.is_some_and(|g| self.is_guild_muted(g))
+            })
+            .collect();
+        v.sort_by_key(|c| std::cmp::Reverse(c.last_message_id.unwrap_or(c.id)));
+        v.truncate(limit);
+        v.into_iter()
+            .map(|c| (c, self.mention_count(c.id)))
+            .collect()
+    }
+
     /// Unread DMs, newest first (shown as avatars under the Home button).
     pub fn unread_dms(&self) -> Vec<(&Channel, u32)> {
         self.dm_list()
@@ -1972,6 +1991,24 @@ mod tests {
         assert!(s.is_unread(ch));
         assert_eq!(s.mention_count(ch), 0);
         assert!(s.guild_badge(mock::GUILD_RUST).unread);
+    }
+
+    #[test]
+    fn unread_channels_lists_unmuted_unread_newest_first() {
+        let mut s = loaded();
+        let ch = mock::CH_RANDOM;
+        s.mark_read(ch);
+        assert!(s.unread_channels(50).iter().all(|(c, _)| c.id != ch));
+        let m = msg_in(&s, ch, mock::user(2), "hello");
+        s.apply_event(&Event::MessageCreate(Box::new(m)), &ctx());
+        let list = s.unread_channels(50);
+        assert!(list.iter().any(|(c, _)| c.id == ch));
+        let ids: Vec<_> = list
+            .iter()
+            .map(|(c, _)| c.last_message_id.unwrap_or(c.id))
+            .collect();
+        assert!(ids.windows(2).all(|w| w[0] >= w[1]));
+        assert!(s.unread_channels(0).is_empty());
     }
 
     #[test]

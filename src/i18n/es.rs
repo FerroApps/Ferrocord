@@ -235,6 +235,14 @@ pub static ES: &[(&str, &str)] = &[
     ("Jump", "Ir"),
     ("Pinned Messages ({count})", "Mensajes fijados ({count})"),
     ("Mentions", "Menciones"),
+    ("Unread", "No leídos"),
+    ("Hide @everyone", "Ocultar @everyone"),
+    ("Hide role mentions", "Ocultar menciones de roles"),
+    ("You're all caught up", "Estás al día"),
+    (
+        "Channels with unread messages will show up here.",
+        "Los canales con mensajes sin leer aparecerán aquí.",
+    ),
     ("This Server", "Este servidor"),
     ("Nothing to see here yet", "Todavía no hay nada que ver"),
     (

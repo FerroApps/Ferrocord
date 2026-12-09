@@ -53,8 +53,28 @@ impl PinsState {
     }
 }
 
+/// Inbox tab (H1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InboxTab {
+    #[default]
+    Mentions,
+    Unread,
+}
+
+/// Mention kinds the inbox can hide (H3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxFilter {
+    Everyone,
+    Roles,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct InboxState {
+    pub tab: InboxTab,
+    /// Hide `@everyone` / `@here` mentions.
+    pub hide_everyone: bool,
+    /// Hide role mentions.
+    pub hide_roles: bool,
     pub loading: bool,
     pub error: Option<String>,
     /// Newest first.
@@ -100,6 +120,14 @@ impl InboxState {
                 self.items.sort_by_key(|m| std::cmp::Reverse(m.id));
             }
             Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Flips a mention filter; the list must be reloaded afterwards.
+    pub fn toggle_filter(&mut self, f: InboxFilter) {
+        match f {
+            InboxFilter::Everyone => self.hide_everyone = !self.hide_everyone,
+            InboxFilter::Roles => self.hide_roles = !self.hide_roles,
         }
     }
 
@@ -170,6 +198,18 @@ mod tests {
         assert!(!i.has_more);
         assert_eq!(i.items.first().unwrap().id.0, 124);
         assert_eq!(i.items.last().unwrap().id.0, 98);
+    }
+
+    #[test]
+    fn inbox_filters_toggle() {
+        let mut i = InboxState::default();
+        assert!(!i.hide_everyone && !i.hide_roles);
+        assert_eq!(i.tab, InboxTab::Mentions);
+        i.toggle_filter(InboxFilter::Everyone);
+        assert!(i.hide_everyone && !i.hide_roles);
+        i.toggle_filter(InboxFilter::Roles);
+        i.toggle_filter(InboxFilter::Everyone);
+        assert!(!i.hide_everyone && i.hide_roles);
     }
 
     #[test]
