@@ -2289,7 +2289,6 @@ pub static ES: &[(&str, &str)] = &[
         "No se pudo bloquear al usuario: {e}",
     ),
     ("Leave Group", "Salir del grupo"),
-    ("Leave '{name}'", "Salir de «{name}»"),
     (
         "Are you sure you want to leave this group? You will not be able to rejoin unless someone invites you again.",
         "¿Seguro que quieres salir de este grupo? No podrás volver a entrar a menos que alguien te invite otra vez.",
