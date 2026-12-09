@@ -784,7 +784,18 @@ impl RestClient {
         query: &SearchQuery,
         offset: u32,
     ) -> Result<SearchPage> {
-        let path = search_path_q(scope, query, offset);
+        self.search_query_sorted(scope, query, offset, false).await
+    }
+
+    /// [`Self::search_query`] with the sort order (`oldest_first`).
+    pub async fn search_query_sorted(
+        &self,
+        scope: SearchScope,
+        query: &SearchQuery,
+        offset: u32,
+        oldest_first: bool,
+    ) -> Result<SearchPage> {
+        let path = search_path_sorted(scope, query, offset, oldest_first);
         for attempt in 0..4 {
             let v = self.request(Method::GET, &path, None).await?;
             if let Some(wait) = search_not_ready(&v) {
@@ -1162,6 +1173,17 @@ pub fn search_path(scope: SearchScope, query: &str, offset: u32) -> String {
 /// `channel_id` (each repeated per value; `channel_id` only for server
 /// searches), then paging.
 pub fn search_path_q(scope: SearchScope, q: &SearchQuery, offset: u32) -> String {
+    search_path_sorted(scope, q, offset, false)
+}
+
+/// [`search_path_q`] with the order: newest first (Discord's default, no
+/// parameter) or oldest first (`sort_order=asc`).
+pub fn search_path_sorted(
+    scope: SearchScope,
+    q: &SearchQuery,
+    offset: u32,
+    oldest_first: bool,
+) -> String {
     let base = match scope {
         SearchScope::Guild(g) => format!("/guilds/{g}/messages/search"),
         SearchScope::Channel(c) => format!("/channels/{c}/messages/search"),
@@ -1177,6 +1199,9 @@ pub fn search_path_q(scope: SearchScope, q: &SearchQuery, offset: u32) -> String
     }
     params.push(format!("offset={offset}"));
     params.push("include_nsfw=true".into());
+    if oldest_first {
+        params.push("sort_by=timestamp&sort_order=asc".into());
+    }
     format!("{base}?{}", params.join("&"))
 }
 
@@ -1516,5 +1541,18 @@ mod silent_tests {
         assert_eq!((body.content, body.flags), ("hi", Some(4096)));
         let body = create_message_body(Snowflake(1), "@silently", "n", None);
         assert_eq!((body.content, body.flags), ("@silently", None));
+    }
+
+    #[test]
+    fn search_path_sort_order() {
+        let scope = SearchScope::Channel(Snowflake(1));
+        let q = SearchQuery::text("a");
+        assert_eq!(
+            search_path_sorted(scope, &q, 0, false),
+            search_path_q(scope, &q, 0)
+        );
+        assert!(
+            search_path_sorted(scope, &q, 0, true).ends_with("&sort_by=timestamp&sort_order=asc")
+        );
     }
 }

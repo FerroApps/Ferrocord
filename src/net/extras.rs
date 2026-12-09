@@ -67,7 +67,19 @@ pub fn parse_mentions(v: Value) -> Vec<Message> {
 pub const MENTIONS_PAGE: u32 = 25;
 
 pub fn mentions_path(before: Option<MessageId>, guild: Option<GuildId>) -> String {
-    let mut p = format!("/users/@me/mentions?limit={MENTIONS_PAGE}&roles=true&everyone=true");
+    mentions_path_with(before, guild, true, true)
+}
+
+/// Like [`mentions_path`], choosing whether `@everyone`/`@here` and role
+/// mentions are included (the inbox filters).
+pub fn mentions_path_with(
+    before: Option<MessageId>,
+    guild: Option<GuildId>,
+    everyone: bool,
+    roles: bool,
+) -> String {
+    let mut p =
+        format!("/users/@me/mentions?limit={MENTIONS_PAGE}&roles={roles}&everyone={everyone}");
     if let Some(b) = before {
         p.push_str(&format!("&before={b}"));
     }
@@ -689,6 +701,18 @@ mod tests {
         assert_eq!(
             mentions_path(Some(Snowflake(5)), Some(Snowflake(7))),
             "/users/@me/mentions?limit=25&roles=true&everyone=true&before=5&guild_id=7"
+        );
+    }
+
+    #[test]
+    fn mentions_path_filters() {
+        assert_eq!(
+            mentions_path_with(None, None, false, true),
+            "/users/@me/mentions?limit=25&roles=true&everyone=false"
+        );
+        assert_eq!(
+            mentions_path_with(None, Some(Snowflake(7)), true, false),
+            "/users/@me/mentions?limit=25&roles=false&everyone=true&guild_id=7"
         );
     }
 

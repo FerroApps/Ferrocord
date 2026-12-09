@@ -81,9 +81,19 @@ impl RestClient {
         before: Option<MessageId>,
         guild: Option<GuildId>,
     ) -> Result<Vec<Message>> {
-        let v = self
-            .request(Method::GET, &extras::mentions_path(before, guild), None)
-            .await?;
+        self.mentions_filtered(before, guild, true, true).await
+    }
+
+    /// [`Self::mentions`] with the `@everyone` and role filters of the inbox.
+    pub async fn mentions_filtered(
+        &self,
+        before: Option<MessageId>,
+        guild: Option<GuildId>,
+        everyone: bool,
+        roles: bool,
+    ) -> Result<Vec<Message>> {
+        let path = extras::mentions_path_with(before, guild, everyone, roles);
+        let v = self.request(Method::GET, &path, None).await?;
         Ok(extras::parse_mentions(v))
     }
 

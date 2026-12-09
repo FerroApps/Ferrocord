@@ -50,6 +50,14 @@ impl App {
             Ui::UnmuteChannel(c) => self.mute_channel(c, None),
             Ui::Unpin(c, m) => self.unpin(c, m),
             Ui::InboxMore => self.load_inbox(false),
+            Ui::InboxTab(t) => {
+                self.panels.inbox.tab = t;
+                Task::none()
+            }
+            Ui::InboxFilter(f) => {
+                self.panels.inbox.toggle_filter(f);
+                self.load_inbox(true)
+            }
             Ui::InboxGuildOnly(on) => {
                 if self.panels.inbox.set_guild_only(on) {
                     self.load_inbox(true)
@@ -231,8 +239,15 @@ impl App {
             return Task::none();
         }
         let rest = self.rest.clone();
+        let (hide_everyone, hide_roles) = (
+            self.panels.inbox.hide_everyone,
+            self.panels.inbox.hide_roles,
+        );
         Task::perform(
-            async move { rest.mentions(before, guild).await },
+            async move {
+                rest.mentions_filtered(before, guild, !hide_everyone, !hide_roles)
+                    .await
+            },
             move |r| {
                 Message::Done(Done::Mentions {
                     generation,
@@ -412,6 +427,10 @@ impl App {
             .flat_map(|w| w.messages.iter())
             .filter(|m| self.chat.mentions_me(m))
             .filter(|m| guild.is_none() || m.guild_id == guild)
+            .filter(|m| {
+                let everyone = m.content.contains("@everyone") || m.content.contains("@here");
+                !(self.panels.inbox.hide_everyone && everyone)
+            })
             .cloned()
             .collect();
         v.sort_by_key(|m| std::cmp::Reverse(m.id));
