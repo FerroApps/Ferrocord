@@ -124,6 +124,11 @@ impl App {
             }
             Ui::JumpTo { channel, message } => self.jump_to(channel, message),
             Ui::JumpToPresent => self.jump_to_present(),
+            Ui::TogglePreview(a) => self.toggle_preview(*a),
+            Ui::DismissNew => {
+                self.chat.new_marker = None;
+                Task::none()
+            }
             Ui::StartEdit(m) => self.start_edit(m),
             Ui::EditChanged(s) => {
                 if let Some(e) = self.editing.as_mut() {
@@ -1702,6 +1707,8 @@ fn mock_upload_stream(
                         width: None,
                         height: None,
                         placeholder: None,
+                        duration_ms: None,
+                        waveform: None,
                     })
                     .collect();
                 return Some((UploadEvent::Done(Ok(Box::new(m))), i + 1));

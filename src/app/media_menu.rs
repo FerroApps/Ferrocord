@@ -85,6 +85,8 @@ pub enum MediaUi {
     CloseMenu,
     Copy(ImageRef),
     Save(ImageRef),
+    /// "Save as" for any attachment: (CDN URL, file name).
+    SaveFile(String, String),
     CopyLink(String),
     Open(String),
 }
@@ -94,6 +96,7 @@ pub enum MediaDone {
     Copied(Result<(), String>),
     /// The saved file's name, or why it failed; `Ok(None)`: cancelled.
     Saved(Result<Option<String>, String>),
+    FileSaved(Result<Option<String>, String>),
 }
 
 // -- pure helpers -------------------------------------------------------------
@@ -309,7 +312,7 @@ async fn save_to(
     url: String,
     chosen: PathBuf,
 ) -> Result<String, String> {
-    let failed = |_| tr("The image could not be saved.").to_owned();
+    let failed = |_| tr("The file could not be saved.").to_owned();
     let dir = chosen
         .parent()
         .map(Path::to_path_buf)
@@ -386,6 +389,7 @@ impl App {
                 self.image_menu = None;
                 self.save_image(img)
             }
+            MediaUi::SaveFile(url, name) => self.save_file(url, name),
         }
     }
 
@@ -457,6 +461,38 @@ impl App {
         )
     }
 
+    fn save_file(&mut self, url: String, name: String) -> Task<Message> {
+        if self.cfg.mock {
+            self.toast = Some(tr("File dialogs are disabled in mock mode.").into());
+            return Task::none();
+        }
+        if !self.rest.is_allowed_media_url(&url) {
+            self.toast = Some(tr("The file could not be saved.").into());
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        let name = file_name(&name, &url, None);
+        Task::perform(
+            async move {
+                let mut dialog = rfd::AsyncFileDialog::new()
+                    .set_title(tr("Save As"))
+                    .set_file_name(&name);
+                if let Some(dir) = directories::UserDirs::new()
+                    .and_then(|d| d.download_dir().map(Path::to_path_buf))
+                {
+                    dialog = dialog.set_directory(dir);
+                }
+                let Some(picked) = dialog.save_file().await else {
+                    return Ok(None);
+                };
+                save_to(rest, url, picked.path().to_path_buf())
+                    .await
+                    .map(Some)
+            },
+            |r| Message::Done(Done::Media(MediaDone::FileSaved(r))),
+        )
+    }
+
     pub(super) fn on_media_done(&mut self, d: MediaDone) -> Task<Message> {
         self.toast = match d {
             MediaDone::Copied(Ok(())) => Some(tr("Image copied").into()),
@@ -467,7 +503,14 @@ impl App {
             MediaDone::Saved(Ok(Some(name))) => {
                 Some(trf(tr("Image saved as {name}"), &[("name", &name)]))
             }
-            MediaDone::Saved(Ok(None)) => return Task::none(),
+            MediaDone::Saved(Ok(None)) | MediaDone::FileSaved(Ok(None)) => return Task::none(),
+            MediaDone::FileSaved(Ok(Some(name))) => {
+                Some(trf(tr("Saved as {name}"), &[("name", &name)]))
+            }
+            MediaDone::FileSaved(Err(e)) => Some(trf(
+                tr("Could not save the file: {error}"),
+                &[("error", &e)],
+            )),
             MediaDone::Saved(Err(e)) => Some(trf(
                 tr("Could not save the image: {error}"),
                 &[("error", &e)],

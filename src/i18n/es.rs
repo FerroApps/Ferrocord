@@ -1857,4 +1857,215 @@ pub static ES: &[(&str, &str)] = &[
         "Guardado: escribe para reemplazarlo",
     ),
     ("Not set", "Sin definir"),
+    (
+        "{name} added {value} to the group.",
+        "{name} ha añadido a {value} al grupo.",
+    ),
+    ("{name} left the group.", "{name} ha salido del grupo."),
+    (
+        "{name} removed {value} from the group.",
+        "{name} ha expulsado a {value} del grupo.",
+    ),
+    (
+        "{name} changed the channel name: {value}",
+        "{name} ha cambiado el nombre del canal: {value}",
+    ),
+    (
+        "{name} changed the channel icon.",
+        "{name} ha cambiado el icono del canal.",
+    ),
+    (
+        "{name} pinned a message to this channel.",
+        "{name} ha anclado un mensaje en este canal.",
+    ),
+    (
+        "{name} just boosted the server {value} times!",
+        "¡{name} ha mejorado el servidor {value} veces!",
+    ),
+    (
+        "{name} just boosted the server!",
+        "¡{name} ha mejorado el servidor!",
+    ),
+    (
+        "{name} just boosted the server! It has reached level {level}.",
+        "¡{name} ha mejorado el servidor! Ha alcanzado el nivel {level}.",
+    ),
+    (
+        "{name} added {value} to this channel.",
+        "{name} ha añadido {value} a este canal.",
+    ),
+    (
+        "This server has been removed from Server Discovery.",
+        "Este servidor se ha retirado del descubrimiento de servidores.",
+    ),
+    (
+        "This server is eligible for Server Discovery again.",
+        "Este servidor vuelve a ser apto para el descubrimiento de servidores.",
+    ),
+    (
+        "This server has failed Server Discovery activity requirements for a week.",
+        "Este servidor lleva una semana sin cumplir los requisitos de actividad del descubrimiento de servidores.",
+    ),
+    (
+        "This server has failed Server Discovery activity requirements for several weeks.",
+        "Este servidor lleva varias semanas sin cumplir los requisitos de actividad del descubrimiento de servidores.",
+    ),
+    (
+        "{name} started a thread: {value}",
+        "{name} ha iniciado un hilo: {value}",
+    ),
+    (
+        "{name} started a thread from a message.",
+        "{name} ha iniciado un hilo a partir de un mensaje.",
+    ),
+    (
+        "Invite your friends to this server.",
+        "Invita a tus amigos a este servidor.",
+    ),
+    (
+        "AutoMod flagged a message.",
+        "AutoMod ha marcado un mensaje.",
+    ),
+    (
+        "{name} subscribed to this server!",
+        "¡{name} se ha suscrito a este servidor!",
+    ),
+    (
+        "This feature needs a premium subscription.",
+        "Esta función requiere una suscripción premium.",
+    ),
+    (
+        "{name} started a stage: {value}",
+        "{name} ha iniciado un escenario: {value}",
+    ),
+    (
+        "{name} ended the stage: {value}",
+        "{name} ha terminado el escenario: {value}",
+    ),
+    ("{name} is now a speaker.", "{name} ahora es orador."),
+    (
+        "{name} changed the stage topic: {value}",
+        "{name} ha cambiado el tema del escenario: {value}",
+    ),
+    (
+        "{name} upgraded an app to premium for this server!",
+        "¡{name} ha pasado una aplicación a premium para este servidor!",
+    ),
+    (
+        "{name} enabled security actions.",
+        "{name} ha activado las medidas de seguridad.",
+    ),
+    (
+        "{name} disabled security actions.",
+        "{name} ha desactivado las medidas de seguridad.",
+    ),
+    (
+        "{name} reported a raid.",
+        "{name} ha informado de un ataque en masa.",
+    ),
+    (
+        "{name} reported a false alarm.",
+        "{name} ha informado de una falsa alarma.",
+    ),
+    ("{name} made a purchase.", "{name} ha hecho una compra."),
+    (
+        "{name}'s poll has closed.",
+        "La encuesta de {name} se ha cerrado.",
+    ),
+    (
+        "{name} joined the party.",
+        "{name} se ha unido a la fiesta.",
+    ),
+    ("{name} is here.", "{name} está aquí."),
+    (
+        "Welcome, {name}. We hope you brought pizza.",
+        "Te damos la bienvenida, {name}. Esperamos que hayas traído pizza.",
+    ),
+    ("A wild {name} appeared.", "Ha aparecido un {name} salvaje."),
+    ("{name} just landed.", "{name} acaba de aterrizar."),
+    (
+        "{name} just slid into the server.",
+        "{name} acaba de colarse en el servidor.",
+    ),
+    ("{name} just showed up!", "¡{name} acaba de aparecer!"),
+    (
+        "Welcome {name}. Say hi!",
+        "Te damos la bienvenida, {name}. ¡Saluda!",
+    ),
+    (
+        "{name} hopped into the server.",
+        "{name} ha entrado de un salto en el servidor.",
+    ),
+    (
+        "Everyone welcome {name}!",
+        "¡Todos, dad la bienvenida a {name}!",
+    ),
+    (
+        "Glad you're here, {name}.",
+        "Qué bien que estés aquí, {name}.",
+    ),
+    ("Good to see you, {name}.", "Me alegro de verte, {name}."),
+    (
+        "Yay you made it, {name}!",
+        "¡Bien, lo has conseguido, {name}!",
+    ),
+    ("Forwarded", "Reenviado"),
+    ("Jump to original", "Ir al original"),
+    ("Votes: {count}", "Votos: {count}"),
+    ("Poll closed", "Encuesta cerrada"),
+    ("Multiple answers allowed", "Se admiten varias respuestas"),
+    ("One answer", "Una respuesta"),
+    ("{percent}% ({count})", "{percent} % ({count})"),
+    ("Make a selection", "Haz una selección"),
+    (
+        "Bot interactions are not supported yet",
+        "Las interacciones con bots aún no son compatibles",
+    ),
+    ("Spoiler content", "Contenido oculto"),
+    (
+        "This audio could not be played.",
+        "No se pudo reproducir este audio.",
+    ),
+    ("{name} used a command", "{name} ha usado un comando"),
+    ("{name} used /{command}", "{name} ha usado /{command}"),
+    ("NEW", "NUEVO"),
+    (
+        "New messages: {count}, since {time}",
+        "Mensajes nuevos: {count}, desde {time}",
+    ),
+    ("Mark as read", "Marcar como leído"),
+    ("This file is not text.", "Este archivo no es de texto."),
+    (
+        "The preview could not be loaded.",
+        "No se pudo cargar la vista previa.",
+    ),
+    (
+        "The file could not be saved.",
+        "No se pudo guardar el archivo.",
+    ),
+    ("Save As", "Guardar como"),
+    ("Saved as {name}", "Guardado como {name}"),
+    (
+        "Could not save the file: {error}",
+        "No se pudo guardar el archivo: {error}",
+    ),
+    ("Hide", "Ocultar"),
+    ("Preview", "Vista previa"),
+    (
+        "Only the beginning is shown.",
+        "Solo se muestra el principio.",
+    ),
+    ("SERVER INVITE", "INVITACIÓN A UN SERVIDOR"),
+    (
+        "Online: {online} • Members: {members}",
+        "En línea: {online} • Miembros: {members}",
+    ),
+    ("Go to server", "Ir al servidor"),
+    ("LINKED MESSAGE", "MENSAJE ENLAZADO"),
+    ("LINKED CHANNEL", "CANAL ENLAZADO"),
+    ("Starts: {time}", "Empieza: {time}"),
+    ("Interested: {count}", "Interesados: {count}"),
+    ("SERVER EVENT", "EVENTO DEL SERVIDOR"),
+    ("Messages: {count}", "Mensajes: {count}"),
+    ("THREAD", "HILO"),
 ];

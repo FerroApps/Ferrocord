@@ -168,6 +168,8 @@ pub struct ChatState {
     pub guilds: Vec<Guild>,
     pub channels: HashMap<ChannelId, Channel>,
     pub users: HashMap<UserId, User>,
+    /// Where unread began in the open channel.
+    pub new_marker: Option<crate::app::new_messages::Marker>,
     pub messages: HashMap<ChannelId, MessageWindow>,
     pub read_states: HashMap<ChannelId, ReadState>,
     pub typing: HashMap<ChannelId, Vec<Typing>>,
@@ -533,6 +535,16 @@ impl ChatState {
                     m.apply_patch(p);
                 }
             }
+            Event::PollVote(v) => {
+                let me = Some(v.user_id) == self.me_id();
+                if let Some(m) = self
+                    .messages
+                    .get_mut(&v.channel_id)
+                    .and_then(|w| w.get_mut(v.message_id))
+                {
+                    m.vote_poll(v.answer_id, v.added, me);
+                }
+            }
             Event::MessageDelete { channel_id, id } => {
                 if let Some(w) = self.messages.get_mut(channel_id) {
                     w.messages.retain(|m| m.id != *id);
@@ -881,6 +893,7 @@ impl ChatState {
                     count: 1,
                     me: true,
                     burst_count: 0,
+                    burst_colors: Vec::new(),
                 });
                 Some(ReactionChange::Added)
             }
@@ -921,6 +934,7 @@ impl ChatState {
                 count: 1,
                 me: true,
                 burst_count: 0,
+                burst_colors: Vec::new(),
             }),
             (Some(i), false) => {
                 let r = &mut m.reactions[i];
@@ -976,6 +990,7 @@ impl ChatState {
                         count: 1,
                         me: is_me,
                         burst_count: u32::from(*burst),
+                        burst_colors: Vec::new(),
                     }),
                 }
             }
@@ -1080,6 +1095,21 @@ impl ChatState {
 
         let own = Some(m.author.id) == me;
         let viewing = ctx.open_channel == Some(m.channel_id) && ctx.window_focused;
+        if ctx.open_channel == Some(m.channel_id) {
+            if own {
+                // Answering means everything above was seen.
+                self.new_marker = None;
+            } else if !ctx.window_focused && self.new_marker.is_none() {
+                self.new_marker = self
+                    .read_states
+                    .get(&m.channel_id)
+                    .and_then(|r| r.last_read)
+                    .map(|last_read| crate::app::new_messages::Marker {
+                        channel: m.channel_id,
+                        last_read,
+                    });
+            }
+        }
         if own || viewing {
             let rs = self.read_states.entry(m.channel_id).or_default();
             rs.last_read = Some(m.id);
@@ -1309,6 +1339,20 @@ impl ChatState {
             unread: mentions > 0,
             mentions,
         }
+    }
+
+    /// Remembers where unread starts in `c`, before it is acknowledged.
+    /// Called when `c` is opened: a read channel clears the marker.
+    pub fn note_unread(&mut self, c: ChannelId) {
+        self.new_marker = self
+            .read_states
+            .get(&c)
+            .and_then(|r| r.last_read)
+            .filter(|_| self.is_unread(c))
+            .map(|last_read| crate::app::new_messages::Marker {
+                channel: c,
+                last_read,
+            });
     }
 
     /// Marks `c` read locally. Returns the message id to ACK on the server,
@@ -1581,6 +1625,7 @@ impl ChatState {
             pending: true,
             failed: false,
             call: None,
+            extra: None,
         };
         self.messages.entry(c).or_default().upsert(m.clone());
         Some(m)
@@ -1612,8 +1657,10 @@ fn own_pending_echo(w: &MessageWindow, m: &Message) -> bool {
 pub fn continues_group(a: &Message, b: &Message) -> bool {
     a.author.id == b.author.id
         && b.reply_to.is_none()
+        // A command answer shows its own header.
+        && b.interaction().is_none()
         && b.kind == 0
-        && matches!(a.kind, 0 | 19)
+        && matches!(a.kind, 0 | 19 | 20 | 23)
         && b.timestamp_ms().saturating_sub(a.timestamp_ms()) < GROUP_WINDOW_MS
 }
 

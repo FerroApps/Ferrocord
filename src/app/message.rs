@@ -65,6 +65,12 @@ pub enum Ui {
     /// The seek slider moved to this position (ms).
     VideoSeekDrag(u64),
     VideoSeekRelease,
+    /// A click on the waveform: go there at once (ms).
+    VideoSeek(u64),
+    /// Dismisses the "new messages" bar and divider.
+    DismissNew,
+    /// Opens or closes the preview of a text attachment.
+    TogglePreview(Box<crate::net::model::Attachment>),
     VideoVolume(u8),
     VideoMute,
     VideoFullscreen,
@@ -74,6 +80,10 @@ pub enum Ui {
     /// Shows an image or GIF full-window.
     OpenLightbox(Box<super::lightbox::Lightbox>),
     CloseLightbox,
+    /// Zoom the viewer in (`true`) or out.
+    LightboxZoom(bool),
+    /// Show the previous (-1) or next (1) image.
+    LightboxStep(i32),
     /// The "X" on a message's embeds: sets `SUPPRESS_EMBEDS` on the message.
     SuppressEmbeds(MessageId),
     Logout,
@@ -231,6 +241,8 @@ pub enum Ui {
     JoinInputChanged(String),
     SubmitJoin,
     ConfirmJoin,
+    /// "Join" on an invite card: the join dialog, on that invite.
+    JoinFromCard(String),
     // -- discover
     OpenDiscover,
     CloseDiscover,
@@ -279,6 +291,15 @@ pub enum Ui {
 /// Completion of a `Task`.
 #[derive(Debug, Clone)]
 pub enum Done {
+    /// The event behind a card (`None`: gone or not visible).
+    EventCard(
+        crate::net::model::Snowflake,
+        Option<Box<crate::net::content::ScheduledEvent>>,
+    ),
+    /// The invite behind a card (`None`: invalid).
+    InviteCard(String, Option<Box<crate::net::extras::InvitePreview>>),
+    /// A text attachment arrived (`None`: it failed).
+    Preview(crate::net::model::Snowflake, Option<Vec<u8>>),
     /// Quit: the bounded shutdown work finished (or ran out of time).
     QuitReady,
     /// Autostart entry written or removed: the resulting state.

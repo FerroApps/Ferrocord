@@ -114,6 +114,13 @@ impl App {
             }
             Ui::SubmitJoin => self.submit_join_lookup(),
             Ui::ConfirmJoin => self.confirm_join(),
+            Ui::JoinFromCard(code) => {
+                self.close_overlays();
+                let mut form = JoinForm::default();
+                form.set_input(format!("discord.gg/{code}"));
+                self.server_dialog = Some(ServerDialog::Join(form));
+                self.submit_join_lookup()
+            }
             // -- discover
             Ui::OpenDiscover => self.open_discover(),
             Ui::CloseDiscover => {

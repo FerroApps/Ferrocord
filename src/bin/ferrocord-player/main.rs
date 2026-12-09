@@ -161,7 +161,7 @@ mod player {
         let container = source::detect(path).map_err(track_failure)?;
         let duration_ms = match container {
             Container::Mp4 => mp4::duration_ms(path).map_err(track_failure)?,
-            Container::Webm => 0,
+            _ => 0,
         };
         let Some(mut v) = open_picture(path, container, spec.max_w as usize, spec.max_h as usize)?
         else {
@@ -541,6 +541,9 @@ mod player {
     }
 
     fn open_video(path: &Path, container: Container) -> Result<Opened, TrackError> {
+        if container.sound_only() {
+            return Ok(None);
+        }
         Ok(match container {
             Container::Mp4 => mp4::Mp4Video::open(path)?.map(|v| {
                 let info = v.info.clone();
@@ -550,6 +553,7 @@ mod player {
                 let info = v.info.clone();
                 (Box::new(v) as Box<dyn PacketSource>, info)
             }),
+            _ => None,
         })
     }
 
@@ -561,7 +565,7 @@ mod player {
             let container = source::detect(path).map_err(track_failure)?;
             let mut duration_ms = match container {
                 Container::Mp4 => mp4::duration_ms(path).map_err(track_failure)?,
-                Container::Webm => 0,
+                _ => 0,
             };
             let video = open_picture(path, container, MAX_W, MAX_H)?;
             if duration_ms == 0
@@ -577,6 +581,11 @@ mod player {
                     None
                 }
             };
+            if duration_ms == 0
+                && let Some(a) = &audio
+            {
+                duration_ms = a.duration_ms();
+            }
             if video.is_none() && audio.is_none() {
                 return Err(fail("the file has no playable video or audio"));
             }

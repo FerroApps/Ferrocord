@@ -586,6 +586,7 @@ pub fn text_message(channel: ChannelId, id: MessageId, author: User, content: &s
         pending: false,
         failed: false,
         call: None,
+        extra: None,
     }
 }
 
@@ -705,6 +706,7 @@ pub fn history(channel: ChannelId) -> Vec<Message> {
                         count,
                         me,
                         burst_count: 0,
+                        burst_colors: Vec::new(),
                     })
                     .collect();
                 m
@@ -784,6 +786,8 @@ and an answer below it with `inline code` and a [link](https://example.com)",
                 width: Some(400),
                 height: Some(225),
                 placeholder: None,
+                duration_ms: None,
+                waveform: None,
             }];
         }
         out.push(m);
@@ -865,6 +869,7 @@ fn general(channel: ChannelId) -> Vec<Message> {
         count,
         me,
         burst_count: 0,
+        burst_colors: Vec::new(),
     };
     v[3].reactions = vec![
         react(Emoji::unicode("👍"), 3, true),
@@ -956,6 +961,8 @@ fn showcase() -> Vec<Message> {
         width: Some(400),
         height: Some(225),
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
     }];
     let mut c = gm(
         CH_SHOWCASE,
@@ -975,6 +982,8 @@ fn showcase() -> Vec<Message> {
         width: None,
         height: None,
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
     }];
     let mut d = gm(CH_SHOWCASE, 95, 0, 5, &[ROLE_BOT], "");
     d.embeds = vec![Embed {
@@ -1056,6 +1065,8 @@ fn showcase() -> Vec<Message> {
         width: Some(1280),
         height: Some(720),
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
     }];
     // A video whose poster is not loaded (the mock has no media proxy):
     // its ThumbHash placeholder is drawn blurred instead.
@@ -1070,6 +1081,8 @@ fn showcase() -> Vec<Message> {
         width: Some(1280),
         height: Some(720),
         placeholder: Some(MOCK_THUMBHASH.into()),
+        duration_ms: None,
+        waveform: None,
     }];
     // An animated GIF attachment (plays by itself, see `app::media_anim`).
     let mut i = gm(CH_SHOWCASE, 0, 1, 5, &[], "");
@@ -1083,6 +1096,8 @@ fn showcase() -> Vec<Message> {
         width: Some(MOCK_ANIM_SIZE.0),
         height: Some(MOCK_ANIM_SIZE.1),
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
     }];
     vec![
         d,

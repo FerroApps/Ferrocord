@@ -82,6 +82,9 @@ pub fn attachment_may_animate(a: &Attachment) -> bool {
 /// Content emoji are added by [`App::message_anim_assets`] (they need the
 /// parsed markdown).
 pub fn message_media(m: &model::Message, cdn: &str, out: &mut Vec<(String, Class)>) {
+    if let Some(f) = m.forwarded() {
+        message_media(f, cdn, out);
+    }
     for a in m.attachments.iter().filter(|a| attachment_may_animate(a)) {
         out.push((preview_key(a), Class::Media));
     }
@@ -356,6 +359,8 @@ mod tests {
             width: None,
             height: None,
             placeholder: None,
+            duration_ms: None,
+            waveform: None,
         }
     }
 

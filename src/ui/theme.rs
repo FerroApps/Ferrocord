@@ -362,6 +362,19 @@ pub const INTER_ITALIC: Font = Font {
 };
 pub const MONO: Font = Font::MONOSPACE;
 
+/// Colour of a piece of a highlighted code block.
+pub fn syntax(p: Palette, kind: crate::app::highlight::Kind) -> Color {
+    use crate::app::highlight::Kind;
+    match kind {
+        Kind::Plain => p.text_normal,
+        Kind::Keyword => p.link,
+        Kind::Text | Kind::Added => p.success,
+        Kind::Number => p.mention_bar,
+        Kind::Comment => p.text_muted,
+        Kind::Removed => p.danger,
+    }
+}
+
 /// Twemoji (graphics CC-BY 4.0 by Twitter and jdecked/twemoji, COLRv0 build
 /// Apache-2.0 by Mozilla / Sable), renamed "Ferrocord Twemoji" so no system
 /// face can shadow it. Loaded by `emoji_font::install`.
@@ -845,6 +858,31 @@ pub fn reaction_pill(p: Palette, me: bool) -> impl Fn(&Theme, button::Status) ->
                 radius: 8.0.into(),
                 width: 1.0,
                 color: border,
+            },
+            ..Default::default()
+        }
+    }
+}
+
+/// A reaction pill with super reactions: ringed in the effect's colour.
+pub fn burst_pill(
+    p: Palette,
+    rgb: Option<u32>,
+    me: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let ring = rgb.map_or(p.accent, |c| {
+        Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    });
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let a = if hovered || me { 0.28 } else { 0.16 };
+        button::Style {
+            background: Some(Background::Color(Color { a, ..ring })),
+            text_color: p.text_normal,
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: ring,
             },
             ..Default::default()
         }

@@ -1,9 +1,11 @@
 //! Views: pure functions `&App -> Element<Message>`.
 
 pub mod anim_image;
+pub mod audio;
 pub mod channel_admin;
 pub mod chat;
 pub mod clock;
+pub mod components;
 pub mod context_menu;
 pub mod cosmetics;
 pub mod embeds;
@@ -12,10 +14,12 @@ pub mod frame_stats;
 pub mod friends;
 pub mod icons;
 pub mod lightbox;
+pub mod link_cards;
 pub mod login;
 pub mod markdown;
 pub mod members;
 pub mod plugins;
+pub mod poll;
 pub mod popovers;
 pub mod popups;
 pub mod profile;
