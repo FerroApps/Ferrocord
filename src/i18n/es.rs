@@ -974,6 +974,11 @@ pub static ES: &[(&str, &str)] = &[
     ("INPUT MODE", "MODO DE ENTRADA"),
     ("VOICE PROCESSING", "PROCESADO DE VOZ"),
     ("Noise Suppression", "Supresión de ruido"),
+    ("Automatic Gain Control", "Control automático de ganancia"),
+    (
+        "Raises a quiet voice and lowers a loud one.",
+        "Sube una voz baja y baja una voz alta.",
+    ),
     (
         "Removes background noise from your microphone.",
         "Elimina el ruido de fondo de tu micrófono.",

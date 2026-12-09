@@ -957,6 +957,13 @@ fn voice(app: &App) -> El<'_> {
             v.prefs.noise_suppression,
             vui(VoiceUi::NoiseSuppression(!v.prefs.noise_suppression)),
         ))
+        .push(toggle(
+            app,
+            tr("Automatic Gain Control"),
+            tr("Raises a quiet voice and lowers a loud one."),
+            v.prefs.auto_gain,
+            vui(VoiceUi::AutoGain(!v.prefs.auto_gain)),
+        ))
         .into()
 }
 

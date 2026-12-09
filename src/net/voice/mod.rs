@@ -66,6 +66,7 @@ struct ControlInner {
     devices: Mutex<audio::DeviceChoice>,
     shortcuts: Mutex<keys::Shortcuts>,
     noise_suppression: AtomicBool,
+    auto_gain: AtomicBool,
     /// The Push to Talk key is down in our own window.
     ptt_held: AtomicBool,
 }
@@ -176,6 +177,12 @@ impl VoiceControl {
     }
     pub fn noise_suppression(&self) -> bool {
         self.inner.noise_suppression.load(Ordering::Relaxed)
+    }
+    pub fn set_auto_gain(&self, v: bool) {
+        self.inner.auto_gain.store(v, Ordering::Relaxed);
+    }
+    pub fn auto_gain(&self) -> bool {
+        self.inner.auto_gain.load(Ordering::Relaxed)
     }
     pub fn set_devices(&self, d: audio::DeviceChoice) {
         if let Ok(mut cur) = self.inner.devices.lock()
