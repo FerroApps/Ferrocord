@@ -1,7 +1,7 @@
 //! Popups drawn over the main view: message context menu, emoji, GIF and
 //! sticker pickers, delete confirmation and the status menu.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use iced::widget::{
     Space, button, column, container, image, mouse_area, opaque, row, scrollable, text, text_input,
 };
@@ -13,6 +13,7 @@ use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, ui};
 use crate::app::actions::OpenPicker;
 use crate::app::emoji::{self, PickerTarget, Section};
+use crate::app::message_actions::{MsgUi, can_forward, is_regular, links, message_gif};
 use crate::app::nitro::Usable;
 use crate::app::{App, Message, Ui, emoji_url, input};
 use crate::net::model::*;
@@ -524,8 +525,15 @@ fn popup_layer_from<'a>(app: &'a App, card: El<'a>, at: Point, close: Ui, top: f
 }
 
 fn menu_height(app: &App, m: MessageId) -> f32 {
-    let n = (menu_items(app, m).len() + super::plugins::menu_entries(app, m).len()) as f32;
-    n * 32.0 + 16.0
+    let n = (menu_items(app, m).len()
+        + link_entries(app, m).len()
+        + super::plugins::menu_entries(app, m).len()) as f32;
+    let quick = if quick_row(app, m).is_some() {
+        32.0
+    } else {
+        0.0
+    };
+    n * 32.0 + quick + 16.0
 }
 
 struct Item {
@@ -560,6 +568,14 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
             danger: false,
         });
     }
+    if !msg.reactions.is_empty() && app.chat.can_moderate_reactions(c) {
+        v.push(Item {
+            icon: Icon::X,
+            label: tr("Remove All Reactions"),
+            action: MsgUi::ClearReactions(m).into(),
+            danger: true,
+        });
+    }
     if mine && matches!(msg.kind, 0 | 19) {
         v.push(Item {
             icon: Icon::Pencil,
@@ -574,6 +590,39 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
         action: Ui::StartReply(m),
         danger: false,
     });
+    let regular = is_regular(msg);
+    if can_forward(msg) {
+        v.push(Item {
+            icon: Icon::ExternalLink,
+            label: tr("Forward"),
+            action: MsgUi::OpenForward(m).into(),
+            danger: false,
+        });
+    }
+    if app.can_start_thread(c, msg) {
+        v.push(Item {
+            icon: Icon::MessageSquareText,
+            label: tr("Create Thread"),
+            action: MsgUi::OpenThread(m).into(),
+            danger: false,
+        });
+    }
+    if regular && app.chat.can_pin(c) {
+        v.push(Item {
+            icon: Icon::Pin,
+            label: tr("Pin Message"),
+            action: MsgUi::Pin(m).into(),
+            danger: false,
+        });
+    }
+    if regular {
+        v.push(Item {
+            icon: Icon::Mail,
+            label: tr("Mark Unread"),
+            action: MsgUi::MarkUnread(m).into(),
+            danger: false,
+        });
+    }
     if !msg.content.is_empty() {
         v.push(Item {
             icon: Icon::Copy,
@@ -594,6 +643,40 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
         action: Ui::CopyLink(m),
         danger: false,
     });
+    if regular && !msg.content.is_empty() {
+        let speaking = app.msg.speaking.as_ref().is_some_and(|(s, _)| *s == m);
+        v.push(Item {
+            icon: if speaking {
+                Icon::VolumeX
+            } else {
+                Icon::Volume2
+            },
+            label: if speaking {
+                tr("Stop Speaking")
+            } else {
+                tr("Speak Message")
+            },
+            action: if speaking {
+                MsgUi::StopSpeaking.into()
+            } else {
+                MsgUi::Speak(m).into()
+            },
+            danger: false,
+        });
+    }
+    if let Some(gif) = message_gif(msg) {
+        let saved = app.gif_favorites.contains(&gif.url);
+        v.push(Item {
+            icon: if saved { Icon::StarFilled } else { Icon::Star },
+            label: if saved {
+                tr("Remove GIF from Favorites")
+            } else {
+                tr("Add GIF to Favorites")
+            },
+            action: MsgUi::FavoriteGif(Box::new(gif)).into(),
+            danger: false,
+        });
+    }
     if app.developer_mode() {
         v.push(Item {
             icon: Icon::Copy,
@@ -613,9 +696,62 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
     v
 }
 
+/// The quick reactions at the top of the message menu.
+fn quick_row(app: &App, m: MessageId) -> Option<El<'_>> {
+    let msg = app.chat.message(app.open_channel()?, m)?;
+    if !is_regular(msg) {
+        return None;
+    }
+    let buttons = super::chat::quick_buttons(app, |e| MsgUi::React(m, e).into());
+    (!buttons.is_empty()).then(|| {
+        buttons
+            .into_iter()
+            .fold(row![].spacing(4), |r, b| r.push(b))
+            .into()
+    })
+}
+
+/// "Copy Link" / "Open Link" for the links written in the message. The text
+/// widget does not say which one was right-clicked, so each has its rows.
+fn link_entries(app: &App, m: MessageId) -> Vec<(Icon, String, Ui)> {
+    let Some(msg) = app.open_channel().and_then(|c| app.chat.message(c, m)) else {
+        return vec![];
+    };
+    let found = links(&app.parsed_markdown(m, &msg.content));
+    let several = found.len() > 1;
+    let mut out = Vec::new();
+    for l in found {
+        let label = |plain: &str, with_host: &str| {
+            if several {
+                trf(with_host, &[("host", &l.host())])
+            } else {
+                plain.to_owned()
+            }
+        };
+        out.push((
+            Icon::Copy,
+            label(tr("Copy Link"), tr("Copy Link ({host})")),
+            MsgUi::CopyUrl(l.url.clone()).into(),
+        ));
+        out.push((
+            Icon::ExternalLink,
+            label(tr("Open Link"), tr("Open Link ({host})")),
+            MsgUi::OpenLink {
+                url: l.url.clone(),
+                masked: l.masked,
+            }
+            .into(),
+        ));
+    }
+    out
+}
+
 fn context_menu(app: &App, m: MessageId) -> El<'_> {
     let p = app.theme.palette;
     let mut col = column![].spacing(2).padding(8);
+    if let Some(quick) = quick_row(app, m) {
+        col = col.push(quick);
+    }
     for it in menu_items(app, m) {
         let fg = if it.danger {
             p.danger
@@ -637,6 +773,25 @@ fn context_menu(app: &App, m: MessageId) -> El<'_> {
             .width(Length::Fill)
             .on_press(ui(it.action))
             .style(theme::menu_item(p, it.danger)),
+        );
+    }
+    for (i, label, action) in link_entries(app, m) {
+        col = col.push(
+            button(
+                row![
+                    text(label)
+                        .size(14)
+                        .font(INTER_MEDIUM)
+                        .width(Length::Fill)
+                        .wrapping(text::Wrapping::None),
+                    icon(i, 18.0, p.text_secondary),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([6, 8]))
+            .width(Length::Fill)
+            .on_press(ui(action))
+            .style(theme::menu_item(p, false)),
         );
     }
     // Plugin actions (labels from their manifests), after the built-ins.

@@ -41,6 +41,17 @@ impl RestClient {
         Ok(extras::parse_pins(v))
     }
 
+    /// `PUT /channels/{c}/pins/{m}`.
+    pub async fn pin(&self, channel: ChannelId, message: MessageId) -> Result<()> {
+        self.request(
+            Method::PUT,
+            &format!("/channels/{channel}/pins/{message}"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `DELETE /channels/{c}/pins/{m}` (needs Manage Messages in servers).
     pub async fn unpin(&self, channel: ChannelId, message: MessageId) -> Result<()> {
         self.request(

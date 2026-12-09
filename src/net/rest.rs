@@ -438,6 +438,56 @@ impl RestClient {
         Ok(wire.into_domain())
     }
 
+    /// `POST /channels/{target}/messages` with a forward reference
+    /// (`type` 1) to `message` of `source`.
+    pub async fn forward_message(
+        &self,
+        target: ChannelId,
+        source: ChannelId,
+        source_guild: Option<GuildId>,
+        message: MessageId,
+        nonce: &str,
+    ) -> Result<()> {
+        let mut reference = serde_json::json!({
+            "type": 1,
+            "message_id": message.to_string(),
+            "channel_id": source.to_string(),
+            "fail_if_not_exists": false,
+        });
+        if let Some(g) = source_guild {
+            reference["guild_id"] = g.to_string().into();
+        }
+        self.request(
+            Method::POST,
+            &format!("/channels/{target}/messages"),
+            Some(serde_json::json!({ "nonce": nonce, "message_reference": reference })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `POST /channels/{c}/messages/{m}/threads` — a public thread on a
+    /// message, archived after three days without activity. Returns its id.
+    pub async fn create_thread(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        name: &str,
+    ) -> Result<ChannelId> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/messages/{message}/threads"),
+                Some(serde_json::json!({ "name": name, "auto_archive_duration": 4320 })),
+            )
+            .await?;
+        // A thread started from a message has the message's id.
+        Ok(v.get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse().ok())
+            .map_or(Snowflake(message.0), Snowflake))
+    }
+
     /// `PATCH /channels/{c}/messages/{m}` — edits the content of one of the
     /// user's own messages. Returns the updated message.
     pub async fn edit_message(
@@ -499,6 +549,41 @@ impl RestClient {
         );
         let method = if add { Method::PUT } else { Method::DELETE };
         self.request(method, &path, None).await.map(|_| ())
+    }
+
+    /// `DELETE /channels/{c}/messages/{m}/reactions` (Manage Messages).
+    pub async fn remove_all_reactions(&self, channel: ChannelId, message: MessageId) -> Result<()> {
+        let path = format!("/channels/{channel}/messages/{message}/reactions");
+        self.request(Method::DELETE, &path, None).await.map(|_| ())
+    }
+
+    /// `DELETE .../reactions/{emoji}` (Manage Messages).
+    pub async fn remove_emoji_reactions(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &Emoji,
+    ) -> Result<()> {
+        let path = format!(
+            "/channels/{channel}/messages/{message}/reactions/{}",
+            emoji.api_segment()
+        );
+        self.request(Method::DELETE, &path, None).await.map(|_| ())
+    }
+
+    /// `DELETE .../reactions/{emoji}/{user}` (Manage Messages).
+    pub async fn remove_user_reaction(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &Emoji,
+        user: UserId,
+    ) -> Result<()> {
+        let path = format!(
+            "/channels/{channel}/messages/{message}/reactions/{}/{user}",
+            emoji.api_segment()
+        );
+        self.request(Method::DELETE, &path, None).await.map(|_| ())
     }
 
     /// `GET /channels/{c}/messages/{m}/reactions/{emoji}?limit=&type=` —
@@ -661,6 +746,23 @@ impl RestClient {
             Method::POST,
             &format!("/channels/{channel}/messages/{message}/ack"),
             Some(serde_json::json!({ "token": null })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// "Mark Unread": a manual ACK that moves the read position back to
+    /// `message`.
+    pub async fn ack_manual(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        mention_count: u32,
+    ) -> Result<()> {
+        self.request(
+            Method::POST,
+            &format!("/channels/{channel}/messages/{message}/ack"),
+            Some(serde_json::json!({ "manual": true, "mention_count": mention_count })),
         )
         .await
         .map(|_| ())

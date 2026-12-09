@@ -22,15 +22,17 @@ fn load(a: &AtomicU32) -> f32 {
     f32::from_bits(a.load(Ordering::Relaxed))
 }
 
-/// Records the parts of `event` we care about.
-pub fn record(event: &iced::Event) {
+/// Records the parts of `event` we care about. `true` when Shift was just
+/// pressed or released: the one change a view shows (extra message tools).
+pub fn record(event: &iced::Event) -> bool {
+    let mut shift_changed = false;
     match event {
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
             CURSOR_X.store(position.x.to_bits(), Ordering::Relaxed);
             CURSOR_Y.store(position.y.to_bits(), Ordering::Relaxed);
         }
         iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
-            SHIFT.store(m.shift(), Ordering::Relaxed);
+            shift_changed = SHIFT.swap(m.shift(), Ordering::Relaxed) != m.shift();
         }
         iced::Event::Window(iced::window::Event::Resized(size)) => {
             WIN_W.store(size.width.to_bits(), Ordering::Relaxed);
@@ -42,6 +44,7 @@ pub fn record(event: &iced::Event) {
         }
         _ => {}
     }
+    shift_changed
 }
 
 /// Last reported window position; `None` where the platform never reports
