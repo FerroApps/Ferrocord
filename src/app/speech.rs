@@ -12,40 +12,57 @@ use super::markdown::{Block, Inline};
 /// The longest text read aloud, in characters.
 pub const MAX_CHARS: usize = 4000;
 
-/// The Windows script: reads UTF-8 text from stdin and speaks it.
+/// The Windows script: reads UTF-8 text from stdin and speaks it at
+/// `rate` (-10..=10, 0 is normal).
 #[cfg(windows)]
-const SCRIPT: &str = "Add-Type -AssemblyName System.Speech; \
-    [Console]::InputEncoding = [System.Text.Encoding]::UTF8; \
-    $v = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
-    $v.Speak([Console]::In.ReadToEnd())";
+fn script(rate: i16) -> String {
+    format!(
+        "Add-Type -AssemblyName System.Speech; \
+         [Console]::InputEncoding = [System.Text.Encoding]::UTF8; \
+         $v = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+         $v.Rate = {rate}; \
+         $v.Speak([Console]::In.ReadToEnd())"
+    )
+}
 
-fn command(text: &str) -> (Command, Option<String>) {
+/// `percent` of the normal speed on the Windows scale (-10..=10) and on
+/// Speech Dispatcher's (-100..=100).
+pub fn rate_steps(percent: u8) -> (i16, i16) {
+    let offset = i16::from(percent) - 100;
+    ((offset / 10).clamp(-10, 10), offset.clamp(-100, 100))
+}
+
+fn command(text: &str, percent: u8) -> (Command, Option<String>) {
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut c = Command::new("powershell.exe");
-        c.args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        c.args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(script(rate_steps(percent).0))
             .creation_flags(CREATE_NO_WINDOW);
         (c, Some(text.to_owned()))
     }
     #[cfg(target_os = "macos")]
     {
         let mut c = Command::new("say");
-        c.args(["-f", "-"]);
+        // `say` takes words per minute; 175 is its normal speed.
+        let wpm = u32::from(percent) * 175 / 100;
+        c.args(["-r", &wpm.to_string(), "-f", "-"]);
         (c, Some(text.to_owned()))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let mut c = Command::new("spd-say");
-        c.args(["--wait", "--"]).arg(text);
+        let rate = rate_steps(percent).1.to_string();
+        c.args(["--wait", "-r", &rate, "--"]).arg(text);
         (c, None)
     }
 }
 
 /// Speaks `text` and returns when it has finished. Dropping the future stops
 /// the process.
-pub async fn speak(text: String) -> std::io::Result<()> {
-    let (mut cmd, input) = command(&text);
+pub async fn speak(text: String, percent: u8) -> std::io::Result<()> {
+    let (mut cmd, input) = command(&text, percent);
     let mut child = cmd
         .stdin(if input.is_some() {
             Stdio::piped()

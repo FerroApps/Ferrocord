@@ -855,6 +855,32 @@ fn accessibility(app: &App) -> El<'_> {
             .step(5u8)
             .on_release(su(SettingsUi::SaveLocal)),
         ))
+        .push(toggle(
+            app,
+            tr("Show role colors in names"),
+            "",
+            local.role_colors,
+            su(SettingsUi::Local(LocalChange::RoleColors(!local.role_colors))),
+        ))
+        .push(toggle(
+            app,
+            tr("Always underline links"),
+            "",
+            local.underline_links,
+            su(SettingsUi::Local(LocalChange::UnderlineLinks(
+                !local.underline_links,
+            ))),
+        ))
+        .push(labelled_slider(
+            app,
+            tr("TEXT-TO-SPEECH SPEED"),
+            format!("{}%", local.tts_rate),
+            slider(50..=200u8, local.tts_rate, |v| {
+                su(SettingsUi::LocalPreview(LocalChange::TtsRate(v)))
+            })
+            .step(10u8)
+            .on_release(su(SettingsUi::SaveLocal)),
+        ))
         .push(heading(app, tr("MOTION")))
         .push(toggle(
             app,

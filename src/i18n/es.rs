@@ -2514,4 +2514,10 @@ pub static ES: &[(&str, &str)] = &[
         "SPACE BETWEEN MESSAGE GROUPS",
         "ESPACIO ENTRE GRUPOS DE MENSAJES",
     ),
+    (
+        "Show role colors in names",
+        "Mostrar los colores de rol en los nombres",
+    ),
+    ("Always underline links", "Subrayar siempre los enlaces"),
+    ("TEXT-TO-SPEECH SPEED", "VELOCIDAD DE TEXTO A VOZ"),
 ];

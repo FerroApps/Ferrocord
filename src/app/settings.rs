@@ -169,6 +169,12 @@ pub struct LocalSettings {
     pub accent: Option<u32>,
     /// Space above a new message group in the cozy layout, px (0..=24).
     pub group_spacing: u8,
+    /// Names take their role's colour.
+    pub role_colors: bool,
+    /// Underline links in messages.
+    pub underline_links: bool,
+    /// Text-to-speech speed in percent (50..=200).
+    pub tts_rate: u8,
 }
 
 impl Default for LocalSettings {
@@ -184,6 +190,9 @@ impl Default for LocalSettings {
             language: crate::i18n::LangPref::System,
             accent: None,
             group_spacing: 16,
+            role_colors: true,
+            underline_links: false,
+            tts_rate: 100,
         }
     }
 }
@@ -209,6 +218,7 @@ impl LocalSettings {
         self.saturation = self.saturation.min(100);
         self.accent = self.accent.map(|c| c.min(0xFF_FFFF));
         self.group_spacing = self.group_spacing.min(24);
+        self.tts_rate = self.tts_rate.clamp(50, 200);
         self
     }
 }
@@ -226,6 +236,9 @@ pub enum LocalChange {
     Language(crate::i18n::LangPref),
     Accent(Option<u32>),
     GroupSpacing(u8),
+    RoleColors(bool),
+    UnderlineLinks(bool),
+    TtsRate(u8),
 }
 
 impl LocalSettings {
@@ -241,6 +254,9 @@ impl LocalSettings {
             LocalChange::Language(v) => self.language = v,
             LocalChange::Accent(v) => self.accent = v,
             LocalChange::GroupSpacing(v) => self.group_spacing = v,
+            LocalChange::RoleColors(v) => self.role_colors = v,
+            LocalChange::UnderlineLinks(v) => self.underline_links = v,
+            LocalChange::TtsRate(v) => self.tts_rate = v,
         }
         *self = self.clone().clamped();
     }

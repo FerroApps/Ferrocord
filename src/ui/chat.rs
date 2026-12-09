@@ -538,6 +538,7 @@ fn message<'a>(
         let name_color = app
             .chat
             .author_color(m.guild_id.or(c.guild_id), m)
+            .filter(|_| app.settings.local.role_colors)
             .map(theme::from_int)
             .unwrap_or(p.header_text);
         let profile_guild = m.guild_id.or(c.guild_id);
@@ -1330,6 +1331,7 @@ fn compact_line<'a>(
         let name_color = app
             .chat
             .author_color(m.guild_id.or(c.guild_id), m)
+            .filter(|_| app.settings.local.role_colors)
             .map(theme::from_int)
             .unwrap_or(p.header_text);
         let name = cosmetics::clickable(
