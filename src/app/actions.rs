@@ -687,6 +687,12 @@ impl App {
     }
 
     fn escape(&mut self) -> Task<Message> {
+        if self.voice.recording.take().is_some()
+            || self.voice.details.take().is_some()
+            || self.voice.status_draft.take().is_some()
+        {
+            return Task::none();
+        }
         if let Some(task) = self.escape_video() {
             return task;
         }

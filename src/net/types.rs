@@ -272,6 +272,12 @@ pub struct WireChannel {
     pub id: Snowflake,
     #[serde(default)]
     pub rate_limit_per_user: Option<u32>,
+    #[serde(default)]
+    pub bitrate: Option<u32>,
+    #[serde(default)]
+    pub user_limit: Option<u32>,
+    #[serde(default)]
+    pub rtc_region: Option<String>,
     #[serde(rename = "type", default)]
     pub kind: u8,
     #[serde(default)]
@@ -305,6 +311,14 @@ pub struct WireChannel {
     /// Present when the current user is a member of the thread.
     #[serde(default)]
     pub member: Option<serde_json::Value>,
+}
+
+/// `VOICE_CHANNEL_STATUS_UPDATE`.
+#[derive(Debug, Deserialize)]
+struct WireVoiceStatus {
+    id: Snowflake,
+    #[serde(default)]
+    status: Option<String>,
 }
 
 /// `permission_overwrites[]` entry. `type` is 0/1 (older payloads:
@@ -391,6 +405,11 @@ impl WireChannel {
                 spam: self.is_spam,
                 slowmode: self.rate_limit_per_user.unwrap_or(0),
                 thread: thread_info,
+                voice: VoiceChannelSettings {
+                    bitrate: self.bitrate.unwrap_or(0),
+                    user_limit: self.user_limit.unwrap_or(0),
+                    region: self.rtc_region,
+                },
             },
             users,
         )
@@ -1997,6 +2016,13 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
             let c: WireChannel = serde_json::from_value(d)?;
             let (c, users) = c.into_domain(None);
             Event::ChannelUpsert(Box::new(c), users)
+        }
+        "VOICE_CHANNEL_STATUS_UPDATE" => {
+            let s: WireVoiceStatus = serde_json::from_value(d)?;
+            Event::VoiceChannelStatus {
+                channel_id: s.id,
+                status: s.status.filter(|s| !s.is_empty()),
+            }
         }
         "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
             let r: WireRecipientEvent = serde_json::from_value(d)?;

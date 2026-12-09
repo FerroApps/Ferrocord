@@ -211,6 +211,29 @@ pub struct Channel {
     /// Thread state (`None` for everything that is not a thread).
     #[serde(default)]
     pub thread: Option<ThreadMeta>,
+    /// Voice and stage channel settings (all zero elsewhere).
+    #[serde(default)]
+    pub voice: VoiceChannelSettings,
+}
+
+/// What a voice channel has on top of a plain channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceChannelSettings {
+    /// Audio bitrate in bits per second (0: unknown).
+    pub bitrate: u32,
+    /// Most people allowed in (0: no limit).
+    pub user_limit: u32,
+    /// Voice server region (`None`: automatic).
+    pub region: Option<String>,
+}
+
+/// A voice server region from `GET /voice/regions`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct VoiceRegion {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub deprecated: bool,
 }
 
 /// What a thread has on top of a plain channel (`thread_metadata`, owner,

@@ -12,11 +12,13 @@ use davey::OPUS_SILENCE_PACKET;
 
 use super::audio::AudioIo;
 use super::dave::DaveOut;
+use super::dsp::Processor;
 use super::jitter::{JitterBuffer, Pop};
+use super::keys::{Poller, Shortcut};
 use super::mixer::{FRAME_LEN, FRAME_SAMPLES, Vad, apply_gain, finish, level_db, mix_into};
 use super::rtp::{Cipher, OPUS_PAYLOAD_TYPE, RtpHeader, opus_header};
 use super::session::SharedDave;
-use super::{VoiceControl, VoiceEvent};
+use super::{Stats, VoiceControl, VoiceEvent};
 
 /// Speakers tracked at once (oldest evicted).
 const MAX_STREAMS: usize = 64;
@@ -26,6 +28,8 @@ const SPEAKING_HOLD: u64 = 12;
 const TRAILING_SILENCE: u8 = 5;
 /// Largest Opus packet we produce or accept.
 const MAX_OPUS: usize = 1275;
+/// Ticks between two [`VoiceEvent::Stats`] (2 s).
+const STATS_EVERY: u64 = 100;
 
 /// What one engine step produced.
 #[derive(Debug, Default)]
@@ -56,17 +60,28 @@ pub struct Engine {
     dave: SharedDave,
     control: VoiceControl,
     encoder: opus::Encoder,
+    /// Bitrate the encoder is set to.
+    bitrate: i32,
     streams: HashMap<u32, Stream>,
     users: HashMap<u32, u64>,
     seq: u16,
     ts: u32,
     vad: Vad,
+    processor: Processor,
+    poller: Poller,
+    /// Key state source for global shortcuts.
+    keys: fn(u16) -> bool,
+    /// Push to Talk release delay left, in frames.
+    ptt_left: u32,
     talking: bool,
     silence_left: u8,
     tick: u64,
     self_speaking: bool,
     frame: Vec<f32>,
     e2ee: bool,
+    /// Incoming frames played and concealed.
+    received: u64,
+    lost: u64,
 }
 
 impl Engine {
@@ -81,8 +96,9 @@ impl Engine {
         let mut encoder =
             opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Voip)
                 .map_err(|e| e.to_string())?;
-        // Discord's default voice bitrate (64 kb/s) with in-band FEC.
-        let _ = encoder.set_bitrate(opus::Bitrate::Bits(64_000));
+        // The channel's bitrate (64 kb/s by default) with in-band FEC.
+        let bitrate = control.bitrate();
+        let _ = encoder.set_bitrate(opus::Bitrate::Bits(bitrate));
         let _ = encoder.set_inband_fec(true);
         let _ = encoder.set_packet_loss_perc(5);
         Ok(Self {
@@ -93,17 +109,24 @@ impl Engine {
             dave,
             control,
             encoder,
+            bitrate,
             streams: HashMap::new(),
             users: HashMap::new(),
             seq: fastrand::u16(..),
             ts: fastrand::u32(..),
             vad: Vad::new(),
+            processor: Processor::default(),
+            poller: Poller::default(),
+            keys: super::keys::key_down,
+            ptt_left: 0,
             talking: false,
             silence_left: 0,
             tick: 0,
             self_speaking: false,
             frame: vec![0.0; FRAME_LEN],
             e2ee: false,
+            received: 0,
+            lost: 0,
         })
     }
 
@@ -172,6 +195,7 @@ impl Engine {
         let captured = io.capture(&mut frame);
         if captured {
             apply_gain(&mut frame, self.control.input_gain());
+            self.processor.process(&mut frame, &self.control);
         }
         let level = if captured {
             level_db(&frame)
@@ -179,9 +203,38 @@ impl Engine {
             super::mixer::FLOOR_DB
         };
         self.control.set_input_level(level);
-        let voice = captured && !muted && self.vad.update(level, self.control.threshold_db());
+        let shortcuts = self.control.shortcuts();
+        let polled = self.poller.poll(&shortcuts, self.keys);
+        for (pressed, which) in [
+            (polled.mute, Shortcut::ToggleMute),
+            (polled.deafen, Shortcut::ToggleDeafen),
+        ] {
+            if pressed {
+                out.events.push(VoiceEvent::Shortcut(which));
+            }
+        }
+        let open = if shortcuts.ptt {
+            if polled.ptt_down || self.control.ptt_held() {
+                self.ptt_left = shortcuts.release_frames;
+                true
+            } else if self.ptt_left > 0 {
+                self.ptt_left -= 1;
+                true
+            } else {
+                false
+            }
+        } else {
+            let threshold = self.processor.threshold(level, &self.control);
+            self.vad.update(level, threshold)
+        };
+        let voice = captured && !muted && open;
         if muted {
             self.vad.reset();
+            self.ptt_left = 0;
+        }
+        if self.control.bitrate() != self.bitrate {
+            self.bitrate = self.control.bitrate();
+            let _ = self.encoder.set_bitrate(opus::Bitrate::Bits(self.bitrate));
         }
         if voice {
             if !self.talking {
@@ -221,8 +274,14 @@ impl Engine {
         for s in self.streams.values_mut() {
             let gain = s.user.map_or(1.0, |u| self.control.gain(u));
             let got = match s.jitter.pop() {
-                Pop::Frame(f) => s.decoder.decode_float(&f, &mut pcm, false).ok(),
-                Pop::Lost => s.decoder.decode_float(&[], &mut pcm, false).ok(),
+                Pop::Frame(f) => {
+                    self.received += 1;
+                    s.decoder.decode_float(&f, &mut pcm, false).ok()
+                }
+                Pop::Lost => {
+                    self.lost += 1;
+                    s.decoder.decode_float(&[], &mut pcm, false).ok()
+                }
                 Pop::Empty => None,
             };
             if let Some(n) = got
@@ -263,6 +322,18 @@ impl Engine {
         if e2ee != self.e2ee {
             self.e2ee = e2ee;
             out.events.push(VoiceEvent::Encryption { e2ee });
+        }
+        if self.tick % STATS_EVERY == 1 {
+            let privacy_code = self
+                .dave
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|d| d.privacy_code()));
+            out.events.push(VoiceEvent::Stats(Stats {
+                received: self.received,
+                lost: self.lost,
+                privacy_code,
+            }));
         }
         out
     }
@@ -378,6 +449,8 @@ mod tests {
             events.extend(out_b.events);
         }
         assert_eq!(speaking_flags, vec![1]);
+        assert!(events.iter().any(|e| matches!(e, VoiceEvent::Stats(_))));
+        assert!(b.received >= 40 && b.lost == 0, "{} {}", b.received, b.lost);
         let played = played_b.lock().unwrap().clone();
         assert!(played.len() >= FRAME_LEN * 40, "{}", played.len());
         let tail = &played[played.len() - FRAME_LEN * 10..];
@@ -445,6 +518,47 @@ mod tests {
         let _ = a.tick(&mut quiet);
         assert_eq!(c.input_level(), super::super::mixer::FLOOR_DB);
         assert_eq!(c.output_gain(), 0.0);
+    }
+
+    #[test]
+    fn push_to_talk_gates_the_microphone() {
+        use super::super::keys::{Bind, Shortcuts};
+        let key = [3u8; 32];
+        let c = VoiceControl::new();
+        c.set_shortcuts(Shortcuts {
+            ptt: true,
+            release_frames: 2,
+            ..Default::default()
+        });
+        let mut a = engine(1, 100, &key, c.clone());
+        let (mut mic, _) = FakeIo::new(440.0, 0.4);
+        // Loud input, key up: nothing is sent.
+        assert!(a.tick(&mut mic).packets.is_empty());
+        c.set_ptt_held(true);
+        assert_eq!(a.tick(&mut mic).speaking, Some(1));
+        c.set_ptt_held(false);
+        // The release delay keeps two frames of voice, then silence.
+        assert_eq!(a.tick(&mut mic).speaking, None);
+        assert_eq!(a.tick(&mut mic).speaking, None);
+        let mut flags = Vec::new();
+        for _ in 0..TRAILING_SILENCE {
+            flags.extend(a.tick(&mut mic).speaking);
+        }
+        assert_eq!(flags, vec![0]);
+        assert!(a.tick(&mut mic).packets.is_empty());
+        // The polled (global) key works the same way.
+        c.set_shortcuts(Shortcuts {
+            ptt: true,
+            ptt_key: Some(Bind {
+                vk: 0x56,
+                ctrl: false,
+                shift: false,
+                alt: false,
+            }),
+            ..Default::default()
+        });
+        a.keys = |vk| vk == 0x56;
+        assert!(!a.tick(&mut mic).packets.is_empty());
     }
 
     #[test]

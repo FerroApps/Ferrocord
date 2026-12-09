@@ -427,6 +427,7 @@ impl App {
                         message_request: false,
                         spam: false,
                         slowmode: 0,
+                        voice: Default::default(),
                         thread: None,
                     };
                     return Task::done(msg(DmDone::GroupCreated {
@@ -684,6 +685,7 @@ mod tests {
             message_request: false,
             spam: false,
             slowmode: 0,
+            voice: Default::default(),
             thread: None,
         }
     }

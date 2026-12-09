@@ -117,6 +117,11 @@ pub enum Event {
     VoiceState(Box<VoiceState>),
     /// VOICE_SERVER_UPDATE for our own voice session.
     VoiceServer(Box<VoiceServer>),
+    /// The text status of a voice channel changed (`None`: cleared).
+    VoiceChannelStatus {
+        channel_id: ChannelId,
+        status: Option<String>,
+    },
     /// CALL_CREATE / CALL_UPDATE.
     Call(Box<CallState>),
     CallDelete(ChannelId),

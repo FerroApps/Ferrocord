@@ -2,7 +2,9 @@
 //! Delete Channel. Text fields are bound to the form, filled once when
 //! the dialog opens.
 
-use iced::widget::{Space, button, column, container, pick_list, radio, row, text, text_input};
+use iced::widget::{
+    Space, button, column, container, pick_list, radio, row, slider, text, text_input,
+};
 use iced::{Alignment, Length, Padding};
 
 use super::icons::{Icon, icon};
@@ -11,7 +13,8 @@ use super::settings::{note, toggle};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::channel_admin::{
-    ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, parent_choices,
+    ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, max_bitrate_kbps,
+    parent_choices, region_choices,
 };
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
@@ -267,6 +270,9 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             cu(ChannelUi::EditNsfw(!f.nsfw)),
         ));
     }
+    if matches!(f.kind, ChannelKind::Voice | ChannelKind::Stage) {
+        col = col.push(voice_settings(app, f));
+    }
     col = col.push(error_line(app, &f.error));
     col = col.push(
         row![
@@ -300,6 +306,61 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
         .align_y(Alignment::Center),
     );
     card(app, col, 480.0)
+}
+
+/// Bitrate, user limit and region of a voice channel.
+fn voice_settings<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let tier = app
+        .chat
+        .channels
+        .get(&f.channel)
+        .and_then(|c| c.guild_id)
+        .and_then(|g| app.chat.guild(g))
+        .map_or(0, |g| g.premium_tier);
+    let max = max_bitrate_kbps(f.kind, tier);
+    let kbps = match f.voice.bitrate {
+        0 => 64,
+        b => b / 1000,
+    };
+    let value = |s: String| text(s).size(t.metrics.font_s).color(p.text_muted);
+    let mut col = column![
+        column![
+            label(app, tr("Bitrate")),
+            slider(8..=max, kbps.min(max), |v| cu(ChannelUi::EditBitrate(v))),
+            value(format!("{kbps} kbps")),
+        ]
+        .spacing(8)
+    ]
+    .spacing(16);
+    if f.kind == ChannelKind::Voice {
+        let limit = f.voice.user_limit;
+        col = col.push(
+            column![
+                label(app, tr("User Limit")),
+                slider(0..=99, limit.min(99), |v| cu(ChannelUi::EditUserLimit(v))),
+                value(if limit == 0 {
+                    tr("No limit").to_owned()
+                } else {
+                    limit.to_string()
+                }),
+            ]
+            .spacing(8),
+        );
+    }
+    let choices = region_choices(&app.voice_regions, f.voice.region.as_deref());
+    let selected = choices.iter().find(|r| r.id == f.voice.region).cloned();
+    col.push(
+        column![
+            label(app, tr("Region Override")),
+            pick_list(choices, selected, |r| cu(ChannelUi::EditRegion(r)))
+                .text_size(t.metrics.font_s)
+                .width(Length::Fill),
+        ]
+        .spacing(8),
+    )
+    .into()
 }
 
 fn delete<'a>(app: &'a App, d: &'a DeleteConfirm) -> El<'a> {

@@ -73,6 +73,23 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `GET /voice/regions` — the voice server regions on offer.
+    pub async fn voice_regions(&self) -> Result<Vec<VoiceRegion>> {
+        let v = self.request(Method::GET, "/voice/regions", None).await?;
+        serde_json::from_value(v).map_err(|_| Error::Protocol("bad voice region list".into()))
+    }
+
+    /// `PUT /channels/{c}/voice-status` — empty clears it.
+    pub async fn set_voice_status(&self, channel: ChannelId, status: &str) -> Result<()> {
+        self.request(
+            Method::PUT,
+            &format!("/channels/{channel}/voice-status"),
+            Some(json!({ "status": status })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `DELETE /channels/{c}` — deletes a server channel or category.
     pub async fn delete_channel(&self, channel: ChannelId) -> Result<()> {
         self.request(Method::DELETE, &format!("/channels/{channel}"), None)
@@ -288,6 +305,12 @@ pub struct ChannelEdit {
     pub nsfw: Option<bool>,
     /// `Some(None)` moves the channel out of any category.
     pub parent: Option<Option<ChannelId>>,
+    /// Voice channels: bits per second.
+    pub bitrate: Option<u32>,
+    /// Voice channels: 0 = no limit.
+    pub user_limit: Option<u32>,
+    /// Voice channels: `Some(None)` = automatic region.
+    pub region: Option<Option<String>>,
 }
 
 impl std::fmt::Debug for ChannelEdit {
@@ -297,6 +320,9 @@ impl std::fmt::Debug for ChannelEdit {
             .field("topic", &self.topic.as_ref().map(|_| "<set>"))
             .field("nsfw", &self.nsfw)
             .field("parent", &self.parent)
+            .field("bitrate", &self.bitrate)
+            .field("user_limit", &self.user_limit)
+            .field("region", &self.region)
             .finish()
     }
 }
@@ -323,6 +349,15 @@ impl ChannelEdit {
         }
         if let Some(p) = self.parent {
             m.insert("parent_id".into(), json!(p.map(|p| p.to_string())));
+        }
+        if let Some(b) = self.bitrate {
+            m.insert("bitrate".into(), json!(b));
+        }
+        if let Some(l) = self.user_limit {
+            m.insert("user_limit".into(), json!(l));
+        }
+        if let Some(r) = &self.region {
+            m.insert("rtc_region".into(), json!(r));
         }
         Value::Object(m)
     }
@@ -597,6 +632,7 @@ mod tests {
             topic: Some("  ".into()),
             nsfw: Some(true),
             parent: Some(None),
+            ..Default::default()
         };
         assert_eq!(
             e.body(),
@@ -607,6 +643,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(e.body(), json!({"parent_id": "4"}));
+        let e = ChannelEdit {
+            bitrate: Some(96_000),
+            user_limit: Some(0),
+            region: Some(None),
+            ..Default::default()
+        };
+        assert_eq!(
+            e.body(),
+            json!({"bitrate": 96000, "user_limit": 0, "rtc_region": null})
+        );
         assert_eq!(
             reorder_body(&[(Snowflake(1), 0), (Snowflake(2), 1)]),
             json!([{"id": "1", "position": 0}, {"id": "2", "position": 1}])

@@ -785,6 +785,7 @@ impl ChatState {
             // Voice and calls are handled by `app::voice`.
             Event::VoiceState(_)
             | Event::VoiceServer(_)
+            | Event::VoiceChannelStatus { .. }
             | Event::Call(_)
             | Event::CallDelete(_)
             | Event::Connection(_)
@@ -2428,6 +2429,7 @@ mod tests {
             message_request: false,
             spam: false,
             slowmode: 0,
+            voice: Default::default(),
             thread: None,
         };
         s.apply_event(
