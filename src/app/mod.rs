@@ -2038,6 +2038,12 @@ impl App {
         let plugin_before = self.plugin_update_before(&ev);
         let ctx = self.ctx();
         let effects = self.chat.apply_event(&ev, &ctx);
+        if let Event::ChannelUpsert(c, _) = &ev
+            && self.threads.pending_open == Some(c.id)
+        {
+            self.threads.pending_open = None;
+            tasks.push(self.update_ui(Ui::SelectChannel(c.id)));
+        }
         match &ev {
             Event::Reaction(r) => self.reactions_event(r),
             Event::MessageDelete { id, .. } => self.reactions.cache.forget(*id, None),
@@ -2102,12 +2108,6 @@ impl App {
                 }
                 Effect::Ack(..) => {}
             }
-        }
-        if let Event::ChannelUpsert(c, _) = &ev
-            && self.threads.pending_open == Some(c.id)
-        {
-            self.threads.pending_open = None;
-            tasks.push(self.update_ui(Ui::SelectChannel(c.id)));
         }
         Task::batch(tasks)
     }
