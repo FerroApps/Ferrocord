@@ -2550,4 +2550,12 @@ pub static ES: &[(&str, &str)] = &[
         "Leer las notificaciones en voz alta",
     ),
     ("Uses your system's voice.", "Usa la voz de tu sistema."),
+    (
+        "Windows refused the change (error {code})",
+        "Windows rechazó el cambio (error {code})",
+    ),
+    (
+        "Starts Ferrocord when you sign in to Windows.",
+        "Inicia Ferrocord al iniciar sesión en Windows.",
+    ),
 ];

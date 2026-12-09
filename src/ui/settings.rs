@@ -1479,7 +1479,11 @@ fn advanced(app: &App) -> El<'_> {
         col = col.push(toggle(
             app,
             open_at_login(),
-            tr("Adds an autostart entry that starts minimized to the tray."),
+            if cfg!(windows) {
+                tr("Starts Ferrocord when you sign in to Windows.")
+            } else {
+                tr("Adds an autostart entry that starts minimized to the tray.")
+            },
             app.autostart,
             ui(Ui::ToggleAutostart),
         ));
