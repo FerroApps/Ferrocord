@@ -59,6 +59,23 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `PATCH /guilds/{g}/members/{id}` with a voice change: `mute`, `deaf`
+    /// or `channel_id: null` (disconnect).
+    pub async fn set_member_voice(
+        &self,
+        guild: GuildId,
+        user: UserId,
+        body: serde_json::Value,
+    ) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/members/{user}"),
+            Some(body),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `PATCH /guilds/{g}/members/{@me|id}` — the server nickname of
     /// `user` (`None` clears it). `me` picks the `@me` route.
     pub async fn set_member_nick(

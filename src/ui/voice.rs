@@ -9,12 +9,15 @@ use iced::{Alignment, Color, Length, Padding, Point, Size};
 use super::icons::{Icon, icon};
 use super::theme::{self, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, initials_circle, ui};
+use crate::app::people::PeopleUi;
 use crate::app::voice::{Phase, VoiceUi};
 use crate::app::{App, Ui, input};
 use crate::net::model::*;
 
 const USER_MENU_W: f32 = 220.0;
 const USER_MENU_H: f32 = 132.0;
+/// Height one server-moderation row adds to the user menu.
+const MOD_ROW_H: f32 = 40.0;
 
 fn vui(v: VoiceUi) -> crate::app::Message {
     ui(Ui::Voice(v))
@@ -404,6 +407,7 @@ pub fn user_menu(app: &App) -> Option<El<'_>> {
         .name_in(guild, m.user)
         .unwrap_or(tr("Unknown"))
         .to_owned();
+    let mut menu_h = USER_MENU_H;
     let card: El<'_> = if me == Some(m.user) {
         container(
             text(tr("Your own volume is set in Voice settings."))
@@ -416,51 +420,61 @@ pub fn user_menu(app: &App) -> Option<El<'_>> {
         .into()
     } else {
         let user = m.user;
-        container(
-            column![
-                text(super::ellipsize(&name, USER_MENU_W - 24.0, 14.0, true))
-                    .size(14)
-                    .font(INTER_SEMIBOLD)
-                    .color(p.header_text),
+        let mut col = column![
+            text(super::ellipsize(&name, USER_MENU_W - 24.0, 14.0, true))
+                .size(14)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text),
+            row![
+                text(tr("User Volume"))
+                    .size(12)
+                    .color(p.text_muted)
+                    .width(Length::Fill),
+                text(format!("{vol:.0}%")).size(12).color(p.text_muted),
+            ],
+            slider(0.0..=200.0, vol, move |v| vui(VoiceUi::UserVolume(user, v))).step(1.0_f32),
+            button(
                 row![
-                    text(tr("User Volume"))
-                        .size(12)
-                        .color(p.text_muted)
+                    text(tr("Mute"))
+                        .size(14)
+                        .color(p.text_normal)
                         .width(Length::Fill),
-                    text(format!("{vol:.0}%")).size(12).color(p.text_muted),
-                ],
-                slider(0.0..=200.0, vol, move |v| vui(VoiceUi::UserVolume(user, v))).step(1.0_f32),
-                button(
-                    row![
-                        text(tr("Mute"))
-                            .size(14)
-                            .color(p.text_normal)
-                            .width(Length::Fill),
-                        icon(
-                            if muted { Icon::Check } else { Icon::VolumeX },
-                            16.0,
-                            if muted { p.accent } else { p.text_muted }
-                        ),
-                    ]
-                    .align_y(Alignment::Center),
-                )
-                .padding(Padding::from([6, 8]))
-                .width(Length::Fill)
-                .on_press(vui(VoiceUi::ToggleUserMute(user)))
-                .style(theme::menu_item(p, false)),
-            ]
-            .spacing(8),
-        )
-        .width(USER_MENU_W)
-        .padding(12)
-        .style(theme::popup(p))
-        .into()
+                    icon(
+                        if muted { Icon::Check } else { Icon::VolumeX },
+                        16.0,
+                        if muted { p.accent } else { p.text_muted }
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([6, 8]))
+            .width(Length::Fill)
+            .on_press(vui(VoiceUi::ToggleUserMute(user)))
+            .style(theme::menu_item(p, false)),
+        ]
+        .spacing(8);
+        for change in app.voice_changes_for(user) {
+            menu_h += MOD_ROW_H;
+            let color = if change.danger() {
+                p.danger
+            } else {
+                p.text_normal
+            };
+            col = col.push(
+                button(text(change.label()).size(14).color(color))
+                    .padding(Padding::from([6, 8]))
+                    .width(Length::Fill)
+                    .on_press(ui(Ui::People(PeopleUi::VoiceMod { user, change })))
+                    .style(theme::menu_item(p, change.danger())),
+            );
+        }
+        container(col)
+            .width(USER_MENU_W)
+            .padding(12)
+            .style(theme::popup(p))
+            .into()
     };
-    let at = input::clamp_popup(
-        m.at,
-        Size::new(USER_MENU_W, USER_MENU_H),
-        input::window_size(),
-    );
+    let at = input::clamp_popup(m.at, Size::new(USER_MENU_W, menu_h), input::window_size());
     Some(super::popups::popup_layer(
         app,
         card,

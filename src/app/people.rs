@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use iced::Task;
 
-use super::{App, Done, Message};
+use super::{App, Done, Message, permissions};
 use crate::error::Error;
 use crate::i18n::{tr, trf};
 use crate::net::Event;
@@ -72,8 +72,45 @@ pub struct PeopleState {
     pub notes: HashMap<UserId, String>,
 }
 
+/// A server-side voice change of another member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceChange {
+    Mute(bool),
+    Deafen(bool),
+    Disconnect,
+}
+
+impl VoiceChange {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mute(true) => tr("Server Mute"),
+            Self::Mute(false) => tr("Server Unmute"),
+            Self::Deafen(true) => tr("Server Deafen"),
+            Self::Deafen(false) => tr("Server Undeafen"),
+            Self::Disconnect => tr("Disconnect"),
+        }
+    }
+
+    pub fn danger(self) -> bool {
+        matches!(self, Self::Disconnect)
+    }
+
+    fn body(self) -> serde_json::Value {
+        match self {
+            Self::Mute(on) => serde_json::json!({ "mute": on }),
+            Self::Deafen(on) => serde_json::json!({ "deaf": on }),
+            Self::Disconnect => serde_json::json!({ "channel_id": null }),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum PeopleUi {
+    /// Server mute / deafen / disconnect of someone in a server voice channel.
+    VoiceMod {
+        user: UserId,
+        change: VoiceChange,
+    },
     /// Opens the dialog of `kind` (from a menu).
     Ask(PeopleKind),
     Input(String),
@@ -128,11 +165,71 @@ impl App {
                 self.people.dialog = None;
                 Task::none()
             }
+            PeopleUi::VoiceMod { user, change } => self.voice_change(user, change),
             PeopleUi::Unblock(user) => {
                 self.ctx_menu = None;
                 self.relationship_call(user, None)
             }
         }
+    }
+
+    /// What the current user may do to `user` in voice (server voice only,
+    /// never to oneself; Discord re-checks the channel permissions).
+    pub fn voice_changes_for(&self, user: UserId) -> Vec<VoiceChange> {
+        let Some(vs) = self.voice.members.get(&user) else {
+            return Vec::new();
+        };
+        let Some(g) = vs.guild_id else {
+            return Vec::new();
+        };
+        if vs.channel_id.is_none() || self.chat.me_id() == Some(user) {
+            return Vec::new();
+        }
+        let can = |bit| self.chat.can_in_guild(g, bit);
+        let mut out = Vec::new();
+        if can(permissions::MUTE_MEMBERS) {
+            out.push(VoiceChange::Mute(!vs.mute));
+        }
+        if can(permissions::DEAFEN_MEMBERS) {
+            out.push(VoiceChange::Deafen(!vs.deaf));
+        }
+        if can(permissions::MOVE_MEMBERS) {
+            out.push(VoiceChange::Disconnect);
+        }
+        out
+    }
+
+    fn voice_change(&mut self, user: UserId, change: VoiceChange) -> Task<Message> {
+        self.voice.user_menu = None;
+        if !self.voice_changes_for(user).contains(&change) {
+            return Task::none();
+        }
+        let Some(guild) = self.voice.members.get(&user).and_then(|v| v.guild_id) else {
+            return Task::none();
+        };
+        if self.cfg.mock {
+            // Mirror what the gateway echo would bring.
+            if let Some(v) = self.voice.members.get_mut(&user) {
+                match change {
+                    VoiceChange::Mute(on) => v.mute = on,
+                    VoiceChange::Deafen(on) => v.deaf = on,
+                    VoiceChange::Disconnect => v.channel_id = None,
+                }
+            }
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        let body = change.body();
+        Task::perform(
+            async move { rest.set_member_voice(guild, user, body).await },
+            |r| match r {
+                Ok(()) => Message::Done(Done::Ignored),
+                Err(e) => Message::Done(Done::ActionFailed(trf(
+                    tr("Could not change the member's voice state: {error}"),
+                    &[("error", &e.user_message())],
+                ))),
+            },
+        )
     }
 
     fn ask_people(&mut self, kind: PeopleKind) -> Task<Message> {
@@ -511,5 +608,65 @@ mod tests {
         assert!(a.people.dialog.is_none());
         // Incoming requests are not friends yet.
         assert_eq!(a.chat.relationship(RUBY), Some(RelationshipKind::Incoming));
+    }
+
+    #[test]
+    fn voice_moderation_follows_permissions_and_mirrors_in_mock() {
+        use crate::mock::{GUILD_GAMES, GUILD_RUST, VC_LOUNGE};
+        let mut a = app();
+        let state = |guild: GuildId| VoiceState {
+            guild_id: Some(guild),
+            channel_id: Some(VC_LOUNGE),
+            user_id: ALICE,
+            session_id: String::new(),
+            self_mute: false,
+            self_deaf: false,
+            mute: false,
+            deaf: false,
+            self_video: false,
+            self_stream: false,
+            suppress: false,
+            user: None,
+        };
+        // Owner of the server: every change is offered.
+        a.voice.members.insert(ALICE, state(GUILD_GAMES));
+        assert_eq!(
+            a.voice_changes_for(ALICE),
+            vec![
+                VoiceChange::Mute(true),
+                VoiceChange::Deafen(true),
+                VoiceChange::Disconnect
+            ]
+        );
+        // Plain member of another server: nothing.
+        a.voice.members.insert(ALICE, state(GUILD_RUST));
+        assert!(a.voice_changes_for(ALICE).is_empty());
+        // Never on oneself.
+        a.voice.members.insert(ME, state(GUILD_GAMES));
+        assert!(a.voice_changes_for(ME).is_empty());
+
+        a.voice.members.insert(ALICE, state(GUILD_GAMES));
+        people(
+            &mut a,
+            PeopleUi::VoiceMod {
+                user: ALICE,
+                change: VoiceChange::Mute(true),
+            },
+        );
+        assert_eq!(a.voice.members.get(&ALICE).map(|v| v.mute), Some(true));
+        // The menu now offers the opposite.
+        assert!(
+            a.voice_changes_for(ALICE)
+                .contains(&VoiceChange::Mute(false))
+        );
+        people(
+            &mut a,
+            PeopleUi::VoiceMod {
+                user: ALICE,
+                change: VoiceChange::Disconnect,
+            },
+        );
+        assert_eq!(a.voice.members.get(&ALICE).and_then(|v| v.channel_id), None);
+        assert!(a.voice_changes_for(ALICE).is_empty());
     }
 }
