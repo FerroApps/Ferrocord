@@ -213,6 +213,8 @@ pub enum Ui {
     ToggleAutostart,
     ToggleLinkHandler,
     ToggleStartMenu,
+    /// How the window looked when it was closed.
+    RememberWindow(super::window::Geometry),
     /// A `discord://` link handed over by the system.
     OpenDeepLink(String),
     /// "Reduce motion": no avatar, emoji, decoration or effect animation.

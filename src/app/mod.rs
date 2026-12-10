@@ -427,6 +427,13 @@ impl App {
         crate::i18n::apply(local_settings.language);
         let voice = voice::Voice::with_prefs(App::load_voice_prefs(&store));
         let updater = updates::new_updater(&cfg, &store);
+        let geometry = store
+            .meta(window::KEY_WINDOW)
+            .ok()
+            .flatten()
+            .filter(|_| cfg.screenshot.is_none())
+            .and_then(|s| window::Geometry::decode(&s))
+            .map(|g| g.on_screen(window::virtual_screen()));
         let start_hidden = cfg.minimized || prefs.start_minimized;
         let (win, first_action) = WindowState::boot(cfg.tray, start_hidden, prefs.close_to_tray);
         let mut app = App {
@@ -535,7 +542,7 @@ impl App {
             win,
             window_id: None,
             dnd: None,
-            geometry: None,
+            geometry,
             prefs,
             autostart: false,
             link_handler: false,
@@ -1679,7 +1686,8 @@ impl App {
             | Ui::ToggleMuted
             | Ui::ToggleAutostart
             | Ui::ToggleLinkHandler
-            | Ui::ToggleStartMenu => self.update_background(u),
+            | Ui::ToggleStartMenu
+            | Ui::RememberWindow(_) => self.update_background(u),
             Ui::Tick => {
                 self.chat.prune_typing(now_ms());
                 Task::none()

@@ -316,7 +316,9 @@ single-instance lock (a Unix socket, or on Windows a named mutex and a
 hidden window that takes `WM_COPYDATA`): a second launch shows the window.
 `tray::autostart`
 writes `~/.config/autostart/dev.ferro.ferrocord.desktop` with `--minimized`.
-Preferences live in SQLite `meta` under `pref.*` (kept on logout). Flags:
+Preferences live in SQLite `meta` under `pref.*` (kept on logout), including
+the window's size, position and maximized state (`pref.window`, saved when
+it closes). Flags:
 `--minimized`, `--no-tray`, `--url <discord://link>`.
 
 **Links into Discord (`app/deeplink.rs`).** A clicked
