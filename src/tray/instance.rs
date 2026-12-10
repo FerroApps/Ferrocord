@@ -370,24 +370,6 @@ pub fn request_locally(request: Request) {
     REQUESTED.notify_one();
 }
 
-#[cfg(test)]
-mod request_tests {
-    use super::*;
-
-    #[test]
-    fn requests_round_trip_and_junk_is_ignored() {
-        for r in [
-            Request::Show,
-            Request::Open("discord://-/channels/1/2".into()),
-        ] {
-            assert_eq!(Request::parse(&format!("{}\n", r.line())), Some(r));
-        }
-        assert_eq!(Request::parse("open https://example.com"), None);
-        assert_eq!(Request::parse("open discord://a --screenshot"), None);
-        assert_eq!(Request::parse("quit"), None);
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -468,5 +450,23 @@ mod windows_tests {
         release();
         assert!(matches!(acquire(&name, None), Role::Primary(_)));
         release();
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+
+    #[test]
+    fn requests_round_trip_and_junk_is_ignored() {
+        for r in [
+            Request::Show,
+            Request::Open("discord://-/channels/1/2".into()),
+        ] {
+            assert_eq!(Request::parse(&format!("{}\n", r.line())), Some(r));
+        }
+        assert_eq!(Request::parse("open https://example.com"), None);
+        assert_eq!(Request::parse("open discord://a --screenshot"), None);
+        assert_eq!(Request::parse("quit"), None);
     }
 }

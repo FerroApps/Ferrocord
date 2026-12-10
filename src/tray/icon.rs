@@ -52,7 +52,9 @@ pub fn to_bgra(p: &tiny_skia::Pixmap) -> Vec<u8> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{Icons, SIZES};
+pub use linux::Icons;
+#[cfg(all(test, target_os = "linux"))]
+use linux::SIZES;
 
 #[cfg(target_os = "linux")]
 mod linux {
