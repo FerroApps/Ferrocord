@@ -762,6 +762,18 @@ pub static ES: &[(&str, &str)] = &[
         "Open Ferrocord when I log in",
         "Abrir Ferrocord al iniciar sesión",
     ),
+    (
+        "Add Ferrocord to the Start menu",
+        "Añadir Ferrocord al menú Inicio",
+    ),
+    (
+        "Creates a shortcut for your Windows user; turning this off removes it.",
+        "Crea un acceso directo para tu usuario de Windows; al desactivarlo se elimina.",
+    ),
+    (
+        "The Start menu shortcut is only supported on Windows",
+        "El acceso directo del menú Inicio solo es posible en Windows",
+    ),
     ("LINKS", "ENLACES"),
     (
         "Open discord:// links with Ferrocord",

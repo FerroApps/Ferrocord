@@ -212,6 +212,7 @@ pub enum Ui {
     ToggleMuted,
     ToggleAutostart,
     ToggleLinkHandler,
+    ToggleStartMenu,
     /// A `discord://` link handed over by the system.
     OpenDeepLink(String),
     /// "Reduce motion": no avatar, emoji, decoration or effect animation.
@@ -355,6 +356,10 @@ pub enum Done {
     LinkHandlerChanged(Result<bool, String>),
     /// Initial `discord://` registration read from the registry.
     LinkHandlerLoaded(bool),
+    /// Start menu shortcut created or removed: the resulting state.
+    StartMenuChanged(Result<bool, String>),
+    /// Whether the Start menu shortcut exists.
+    StartMenuLoaded(bool),
     FontsLoaded,
     /// Keyring read: `Ok(true)` if a token was found (it is moved into the
     /// app through `TokenReady`, never through a cloned message).

@@ -288,6 +288,8 @@ pub struct App {
     pub autostart: bool,
     /// `discord://` links are registered to Ferrocord (Windows).
     pub link_handler: bool,
+    /// The Start menu shortcut exists (Windows).
+    pub start_menu: bool,
     pub settings_open: bool,
     /// User Settings screen: categories, synced and local settings.
     pub settings: settings::SettingsState,
@@ -537,6 +539,7 @@ impl App {
             prefs,
             autostart: false,
             link_handler: false,
+            start_menu: false,
             settings_open: false,
             settings: settings::SettingsState::new(local_settings),
             anim: anim::AnimState::default(),
@@ -621,6 +624,14 @@ impl App {
                 |r| Message::Done(Done::LinkHandlerLoaded(r.unwrap_or(false))),
             )
         };
+        let start_menu = if app.cfg.mock || !tray::shortcut::SUPPORTED {
+            Task::none()
+        } else {
+            Task::perform(
+                async { tokio::task::spawn_blocking(tray::shortcut::current).await },
+                |r| Message::Done(Done::StartMenuLoaded(r.unwrap_or(false))),
+            )
+        };
         app.pending_deep_link = app.cfg.open_link.as_deref().and_then(deeplink::parse);
         // Mock data is already there; an account waits for READY.
         let link = if app.cfg.mock {
@@ -657,6 +668,7 @@ impl App {
                 restore,
                 autostart,
                 link_handler,
+                start_menu,
                 sweep,
                 link,
                 plugins,
@@ -1666,7 +1678,8 @@ impl App {
             | Ui::ToggleStartMinimized
             | Ui::ToggleMuted
             | Ui::ToggleAutostart
-            | Ui::ToggleLinkHandler => self.update_background(u),
+            | Ui::ToggleLinkHandler
+            | Ui::ToggleStartMenu => self.update_background(u),
             Ui::Tick => {
                 self.chat.prune_typing(now_ms());
                 Task::none()
@@ -2358,6 +2371,17 @@ impl App {
             Done::LinkHandlerChanged(r) => {
                 match r {
                     Ok(on) => self.link_handler = on,
+                    Err(e) => self.toast = Some(e),
+                }
+                Task::none()
+            }
+            Done::StartMenuLoaded(on) => {
+                self.start_menu = on;
+                Task::none()
+            }
+            Done::StartMenuChanged(r) => {
+                match r {
+                    Ok(on) => self.start_menu = on,
                     Err(e) => self.toast = Some(e),
                 }
                 Task::none()

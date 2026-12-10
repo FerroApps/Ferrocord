@@ -59,8 +59,10 @@ Expand-Archive ferrocord-*-windows-x86_64.zip .
 The zip has `ferrocord.exe` and `ferrocord-login.exe` (Discord's login page in
 WebView2); keep them together. The token is stored in Windows Credential
 Manager. The Windows build has a tray
-icon, one running instance and can start at sign-in; notification clicks
-do not open the channel yet. To build it yourself install Rust (MSVC toolchain) and
+icon, one running instance, a mention badge on the taskbar and, in
+Settings → Advanced, opt-in switches to start at sign-in, add a Start menu
+shortcut and open `discord://` links; there is no installer yet and
+notification clicks do not open the channel. To build it yourself install Rust (MSVC toolchain) and
 run `cargo build --release`.
 
 ## Features

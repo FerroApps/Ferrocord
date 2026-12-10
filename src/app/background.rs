@@ -272,6 +272,22 @@ impl App {
                     |r| Message::Done(Done::AutostartChanged(r)),
                 )
             }
+            Ui::ToggleStartMenu => {
+                let want = !self.start_menu;
+                if self.cfg.mock {
+                    // Mock mode never writes to disk.
+                    self.start_menu = want;
+                    return Task::none();
+                }
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || tray::shortcut::set_enabled(want))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    |r| Message::Done(Done::StartMenuChanged(r)),
+                )
+            }
             Ui::ToggleLinkHandler => {
                 let want = !self.link_handler;
                 if self.cfg.mock {
