@@ -13,6 +13,18 @@ pub fn to_hex(rgb: u32) -> String {
     format!("#{:06X}", rgb & 0xff_ffff)
 }
 
+/// The two profile theme colours as they will be saved. One not picked keeps
+/// the saved one, or else copies the other: Discord needs both.
+pub fn theme_pair(
+    first: Option<u32>,
+    second: Option<u32>,
+    saved: Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    let first = first.or(saved.map(|c| c.0));
+    let second = second.or(saved.map(|c| c.1));
+    first.or(second).zip(second.or(first))
+}
+
 /// Hue in degrees (`0..=360`), saturation and value (`0..=1`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Hsv {
@@ -109,6 +121,14 @@ mod tests {
         assert_eq!(parse_hex("zzzzzz"), None);
         assert_eq!(to_hex(0x00_0aff), "#000AFF");
         assert_eq!(parse_hex(&to_hex(0xEB459E)), Some(0xEB459E));
+    }
+
+    #[test]
+    fn a_theme_always_has_both_colors() {
+        assert_eq!(theme_pair(None, None, None), None);
+        assert_eq!(theme_pair(None, None, Some((1, 2))), Some((1, 2)));
+        assert_eq!(theme_pair(Some(3), None, Some((1, 2))), Some((3, 2)));
+        assert_eq!(theme_pair(None, Some(4), None), Some((4, 4)));
     }
 
     #[test]
