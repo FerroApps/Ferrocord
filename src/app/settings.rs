@@ -1135,6 +1135,7 @@ impl App {
         self.voice.recording = None;
         self.settings.mic_test = None;
         self.access.confirm = None;
+        self.own_profile.crop = None;
         self.flush_settings()
     }
 

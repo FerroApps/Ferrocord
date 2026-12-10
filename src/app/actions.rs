@@ -753,6 +753,9 @@ impl App {
         if self.admin.settings.take().is_some() {
             return Task::none();
         }
+        if self.settings_open && self.own_profile.crop.take().is_some() {
+            return Task::none();
+        }
         if self.settings_open && self.access.confirm.take().is_some() {
             return Task::none();
         }

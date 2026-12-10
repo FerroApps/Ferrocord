@@ -13,6 +13,7 @@ pub mod compose;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
+pub mod crop;
 pub mod deeplink;
 pub mod dms;
 pub mod dnd;

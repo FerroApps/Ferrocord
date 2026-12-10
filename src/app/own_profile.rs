@@ -1,10 +1,13 @@
 //! Settings > Profiles beyond the text fields: avatar, banner, colours and
 //! the per-server profile. Everything is sent only from its own button.
 
+use std::sync::Arc;
+
 use iced::Task;
 use iced::widget::image::Handle;
 
 use super::color::{parse_hex, theme_pair};
+use super::crop::{self, Crop, Opened};
 use super::settings::Category;
 use super::{App, Done, Message, profile};
 use crate::i18n::{tr, trf};
@@ -78,6 +81,64 @@ impl PickedImage {
     }
 }
 
+impl PickedImage {
+    /// The square of the avatar that was chosen in the crop dialog.
+    fn cropped(bytes: &[u8], crop: Crop) -> Result<Self, String> {
+        let out = crop::render(bytes, crop)?;
+        let img =
+            image::imageops::resize(&out.first, 160, 160, image::imageops::FilterType::Triangle);
+        Ok(Self {
+            uri: icon_data_uri(&out.bytes).map_err(str::to_owned)?,
+            width: img.width(),
+            height: img.height(),
+            rgba: img.into_raw(),
+        })
+    }
+}
+
+/// An avatar file read for the crop dialog.
+#[derive(Clone)]
+pub struct CropSource {
+    bytes: Arc<Vec<u8>>,
+    opened: Opened,
+}
+
+impl CropSource {
+    /// The upload limit applies to the file that is chosen.
+    fn read(bytes: Vec<u8>) -> Result<Self, String> {
+        icon_data_uri(&bytes).map_err(str::to_owned)?;
+        let opened = crop::open(&bytes)?;
+        Ok(Self {
+            bytes: Arc::new(bytes),
+            opened,
+        })
+    }
+}
+
+impl std::fmt::Debug for CropSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CropSource")
+    }
+}
+
+/// The open crop dialog.
+pub struct CropDialog {
+    bytes: Arc<Vec<u8>>,
+    /// The whole picture.
+    pub picture: Handle,
+    pub crop: Crop,
+    /// The square is being cut out.
+    pub busy: bool,
+    /// Tells this dialog's result from that of an earlier one.
+    id: u64,
+}
+
+impl std::fmt::Debug for CropDialog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CropDialog")
+    }
+}
+
 /// A picture chosen but not uploaded yet.
 #[derive(Clone)]
 pub struct PendingImage {
@@ -111,6 +172,9 @@ pub struct OwnProfileState {
     pub server: Option<ServerForm>,
     pub new_avatar: Option<PendingImage>,
     pub new_banner: Option<PendingImage>,
+    /// The new avatar being cropped.
+    pub crop: Option<CropDialog>,
+    crops: u64,
     /// The preview shows the per-server profile: it was edited last.
     pub show_server: bool,
 }
@@ -140,6 +204,14 @@ impl OwnProfileState {
 pub enum OwnProfileUi {
     PickImage(ProfileImage),
     SaveImage(ProfileImage),
+    /// Moves the picture by fractions of the crop's side.
+    CropPan(f32, f32),
+    CropZoom(f32),
+    /// Zooms by wheel notches.
+    CropWheel(f32),
+    CropReset,
+    CropApply,
+    CropCancel,
     DiscardImage(ProfileImage),
     /// Which profile the preview shows: the server one or the main one.
     Preview(bool),
@@ -164,6 +236,9 @@ pub enum OwnProfileUi {
 pub enum OwnProfileDone {
     /// `None`: the file dialog was cancelled.
     Picked(ProfileImage, Option<Result<PickedImage, String>>),
+    /// An avatar file to crop; `None`: the file dialog was cancelled.
+    CropOpened(Option<Result<CropSource, String>>),
+    Cropped(u64, Result<PickedImage, String>),
     ImageSet(ProfileImage, Result<Option<String>, String>),
     ColorsSet(ColorChange, Result<(), String>),
     ServerLoaded(GuildId, Result<ServerProfile, String>),
@@ -227,6 +302,15 @@ impl App {
                 Task::none()
             }
             U::Preview(server) => self.show_preview(server),
+            U::CropPan(dx, dy) => self.edit_crop(|c| c.pan(dx, dy)),
+            U::CropZoom(z) => self.edit_crop(|c| c.set_zoom(z)),
+            U::CropWheel(n) => self.edit_crop(|c| c.set_zoom(c.zoom() * 1.1f32.powf(n))),
+            U::CropReset => self.edit_crop(Crop::reset),
+            U::CropApply => self.apply_crop(),
+            U::CropCancel => {
+                state.crop = None;
+                Task::none()
+            }
             U::RemoveImage(which) => {
                 if !state.busy {
                     *state.pending_mut(which) = None;
@@ -327,12 +411,49 @@ impl App {
                 )
                 .pick_file()
                 .await?;
-            let bytes = file.read().await;
-            // Decoding a large picture would stall the interface.
-            let read = tokio::task::spawn_blocking(move || PickedImage::read(which, &bytes));
-            Some(read.await.unwrap_or_else(|e| Err(e.to_string())))
+            Some(file.read().await)
         };
-        Task::perform(pick, move |r| done(OwnProfileDone::Picked(which, r)))
+        // Decoding a large picture would stall the interface.
+        match which {
+            ProfileImage::Avatar => Task::perform(
+                async move {
+                    let bytes = pick.await?;
+                    let read = tokio::task::spawn_blocking(move || CropSource::read(bytes));
+                    Some(read.await.unwrap_or_else(|e| Err(e.to_string())))
+                },
+                |r| done(OwnProfileDone::CropOpened(r)),
+            ),
+            ProfileImage::Banner => Task::perform(
+                async move {
+                    let bytes = pick.await?;
+                    let read =
+                        tokio::task::spawn_blocking(move || PickedImage::read(which, &bytes));
+                    Some(read.await.unwrap_or_else(|e| Err(e.to_string())))
+                },
+                move |r| done(OwnProfileDone::Picked(which, r)),
+            ),
+        }
+    }
+
+    fn edit_crop(&mut self, edit: impl FnOnce(&mut Crop)) -> Task<Message> {
+        if let Some(d) = self.own_profile.crop.as_mut().filter(|d| !d.busy) {
+            edit(&mut d.crop);
+        }
+        Task::none()
+    }
+
+    fn apply_crop(&mut self) -> Task<Message> {
+        let Some(d) = self.own_profile.crop.as_mut().filter(|d| !d.busy) else {
+            return Task::none();
+        };
+        d.busy = true;
+        let (id, bytes, crop) = (d.id, d.bytes.clone(), d.crop);
+        let cut = async move {
+            tokio::task::spawn_blocking(move || PickedImage::cropped(&bytes, crop))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+        };
+        Task::perform(cut, move |r| done(OwnProfileDone::Cropped(id, r)))
     }
 
     fn send_profile_image(&mut self, which: ProfileImage, uri: Option<String>) -> Task<Message> {
@@ -458,10 +579,11 @@ impl App {
         match d {
             OwnProfileDone::Picked(_, None) => {}
             OwnProfileDone::Picked(_, Some(Err(e))) => self.toast = Some(e),
-            OwnProfileDone::Picked(which, Some(Ok(i))) => {
-                let handle = Handle::from_rgba(i.width, i.height, i.rgba);
-                *self.own_profile.pending_mut(which) = Some(PendingImage { uri: i.uri, handle });
-            }
+            OwnProfileDone::Picked(which, Some(Ok(i))) => self.set_pending(which, i),
+            OwnProfileDone::CropOpened(None) => {}
+            OwnProfileDone::CropOpened(Some(Err(e))) => self.toast = Some(e),
+            OwnProfileDone::CropOpened(Some(Ok(source))) => self.open_crop(source),
+            OwnProfileDone::Cropped(id, r) => self.finish_crop(id, r),
             OwnProfileDone::ImageSet(which, r) => {
                 self.own_profile.busy = false;
                 match r {
@@ -536,6 +658,42 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    fn open_crop(&mut self, source: CropSource) {
+        // Settings may have been closed while the file was read.
+        if self.own_preview_key().is_none() {
+            return;
+        }
+        let CropSource { bytes, opened } = source;
+        let (w, h) = opened.shown.dimensions();
+        let state = &mut self.own_profile;
+        state.crops += 1;
+        state.crop = Some(CropDialog {
+            bytes,
+            picture: Handle::from_rgba(w, h, opened.shown.into_raw()),
+            crop: Crop::new(opened.width, opened.height),
+            busy: false,
+            id: state.crops,
+        });
+    }
+
+    fn finish_crop(&mut self, id: u64, r: Result<PickedImage, String>) {
+        // Not if that dialog was cancelled meanwhile.
+        if self.own_profile.crop.as_ref().is_none_or(|d| d.id != id) {
+            return;
+        }
+        self.own_profile.crop = None;
+        match r {
+            Ok(i) => self.set_pending(ProfileImage::Avatar, i),
+            Err(e) => self.toast = Some(e),
+        }
+    }
+
+    /// Shows a chosen picture in the preview; it is uploaded on Save.
+    fn set_pending(&mut self, which: ProfileImage, i: PickedImage) {
+        let handle = Handle::from_rgba(i.width, i.height, i.rgba);
+        *self.own_profile.pending_mut(which) = Some(PendingImage { uri: i.uri, handle });
     }
 
     /// Shows saved colours at once; a removed one also empties its field,
@@ -648,5 +806,36 @@ mod tests {
         let _ = crate::ui::view(&a);
         edit(&mut a, OwnProfileUi::DiscardImage(which));
         assert!(a.own_profile.pending(which).is_none());
+    }
+
+    #[test]
+    fn an_avatar_is_cropped_before_it_waits_for_save() {
+        let mut a = settings_on_profiles();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(800, 400)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let png = png.into_inner();
+        let source = CropSource::read(png.clone()).unwrap();
+        let _ = a.on_own_profile_done(OwnProfileDone::CropOpened(Some(Ok(source.clone()))));
+        let _ = crate::ui::view(&a);
+        edit(&mut a, OwnProfileUi::CropZoom(2.0));
+        edit(&mut a, OwnProfileUi::CropPan(-9.0, 0.0));
+        let crop = a.own_profile.crop.as_ref().unwrap().crop;
+        assert_eq!(crop.rect(), (600, 100, 200));
+        let _ = a.update(Message::Ui(Ui::Escape));
+        assert!(a.own_profile.crop.is_none() && a.settings_open);
+
+        let _ = a.on_own_profile_done(OwnProfileDone::CropOpened(Some(Ok(source))));
+        edit(&mut a, OwnProfileUi::CropApply);
+        let id = a.own_profile.crop.as_ref().unwrap().id;
+        let picked = PickedImage::cropped(&png, crop).unwrap();
+        // The result of the cancelled dialog is ignored.
+        let stale = OwnProfileDone::Cropped(id - 1, Ok(picked.clone()));
+        let _ = a.on_own_profile_done(stale);
+        assert!(a.own_profile.crop.is_some() && a.own_profile.new_avatar.is_none());
+        let _ = a.on_own_profile_done(OwnProfileDone::Cropped(id, Ok(picked)));
+        assert!(a.own_profile.crop.is_none() && a.own_profile.new_avatar.is_some());
+        assert!(!a.own_profile.busy);
     }
 }
