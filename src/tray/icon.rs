@@ -1,46 +1,31 @@
-//! Renders the bundled SVG icon to the ARGB32 pixmaps the
-//! StatusNotifierItem protocol carries.
+//! Renders the bundled SVG icon: ARGB32 pixmaps for the StatusNotifierItem
+//! protocol (Linux), BGRA for Windows icons.
 
 use resvg::{tiny_skia, usvg};
-
-/// Pixmap sizes offered to the panel; it picks the closest one.
-pub const SIZES: [u32; 3] = [22, 32, 48];
 
 const ICON_SVG: &str = include_str!("../../assets/ferrocord.svg");
 const BADGE_SVG: &str = include_str!("../../assets/ferrocord-badge.svg");
 
-/// The normal icon and the "unread" variant with a red badge.
-pub struct Icons {
-    pub normal: Vec<ksni::Icon>,
-    pub attention: Vec<ksni::Icon>,
-}
-
-impl Icons {
-    /// Renders every size; `None` if the bundled SVG fails to parse.
-    pub fn render() -> Option<Self> {
-        let mut normal = Vec::new();
-        let mut attention = Vec::new();
-        for size in SIZES {
-            let base = render_svg(ICON_SVG, size)?;
-            let mut badged = base.clone();
-            // Red dot with a white ring in the bottom-right corner, 45 % of
-            // the icon, like the unread badge of the official client.
-            let badge_size = (size as f32 * 0.45).round().max(1.0) as u32;
-            let badge = render_svg(BADGE_SVG, badge_size)?;
-            let at = (size - badge_size) as i32;
-            badged.draw_pixmap(
-                at,
-                at,
-                badge.as_ref(),
-                &tiny_skia::PixmapPaint::default(),
-                tiny_skia::Transform::identity(),
-                None,
-            );
-            normal.push(to_argb(&base));
-            attention.push(to_argb(&badged));
-        }
-        Some(Self { normal, attention })
+/// The icon at `size` pixels; `badged` adds the "unread" red dot. `None` if
+/// the bundled SVG fails to parse.
+pub fn render(size: u32, badged: bool) -> Option<tiny_skia::Pixmap> {
+    let mut pixmap = render_svg(ICON_SVG, size)?;
+    if badged {
+        // Red dot with a white ring in the bottom-right corner, 45 % of
+        // the icon, like the unread badge of the official client.
+        let badge_size = (size as f32 * 0.45).round().max(1.0) as u32;
+        let badge = render_svg(BADGE_SVG, badge_size)?;
+        let at = (size - badge_size) as i32;
+        pixmap.draw_pixmap(
+            at,
+            at,
+            badge.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            tiny_skia::Transform::identity(),
+            None,
+        );
     }
+    Some(pixmap)
 }
 
 fn render_svg(svg: &str, size: u32) -> Option<tiny_skia::Pixmap> {
@@ -55,22 +40,63 @@ fn render_svg(svg: &str, size: u32) -> Option<tiny_skia::Pixmap> {
     Some(pixmap)
 }
 
-/// tiny-skia stores premultiplied RGBA; SNI wants straight ARGB32 in
-/// network byte order (A, R, G, B).
-fn to_argb(p: &tiny_skia::Pixmap) -> ksni::Icon {
+/// tiny-skia stores premultiplied RGBA; Windows icons want straight BGRA.
+#[cfg(windows)]
+pub fn to_bgra(p: &tiny_skia::Pixmap) -> Vec<u8> {
     let mut data = Vec::with_capacity(p.pixels().len() * 4);
     for px in p.pixels() {
         let c = px.demultiply();
-        data.extend_from_slice(&[c.alpha(), c.red(), c.green(), c.blue()]);
+        data.extend_from_slice(&[c.blue(), c.green(), c.red(), c.alpha()]);
     }
-    ksni::Icon {
-        width: p.width() as i32,
-        height: p.height() as i32,
-        data,
+    data
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::{Icons, SIZES};
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{render, tiny_skia};
+
+    /// Pixmap sizes offered to the panel; it picks the closest one.
+    pub const SIZES: [u32; 3] = [22, 32, 48];
+
+    /// The normal icon and the "unread" variant with a red badge.
+    pub struct Icons {
+        pub normal: Vec<ksni::Icon>,
+        pub attention: Vec<ksni::Icon>,
+    }
+
+    impl Icons {
+        /// Renders every size.
+        pub fn render() -> Option<Self> {
+            let mut normal = Vec::new();
+            let mut attention = Vec::new();
+            for size in SIZES {
+                normal.push(to_argb(&render(size, false)?));
+                attention.push(to_argb(&render(size, true)?));
+            }
+            Some(Self { normal, attention })
+        }
+    }
+
+    /// tiny-skia stores premultiplied RGBA; SNI wants straight ARGB32 in
+    /// network byte order (A, R, G, B).
+    fn to_argb(p: &tiny_skia::Pixmap) -> ksni::Icon {
+        let mut data = Vec::with_capacity(p.pixels().len() * 4);
+        for px in p.pixels() {
+            let c = px.demultiply();
+            data.extend_from_slice(&[c.alpha(), c.red(), c.green(), c.blue()]);
+        }
+        ksni::Icon {
+            width: p.width() as i32,
+            height: p.height() as i32,
+            data,
+        }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
