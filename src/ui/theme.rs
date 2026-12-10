@@ -658,6 +658,8 @@ pub fn switch(p: Palette) -> impl Fn(&Theme, toggler::Status) -> toggler::Style 
 /// Settings screen layout (logical px), as in the official client.
 pub const SETTINGS_SIDEBAR_W: f32 = 218.0;
 pub const SETTINGS_CONTENT_MAX_W: f32 = 740.0;
+/// Narrower windows put the profile preview inside the settings page.
+pub const SETTINGS_PREVIEW_MIN_WINDOW_W: f32 = 1180.0;
 pub const SETTINGS_SWATCH: f32 = 60.0;
 
 /// Radio buttons of the settings screen.

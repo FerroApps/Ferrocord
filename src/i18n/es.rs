@@ -2536,6 +2536,8 @@ pub static ES: &[(&str, &str)] = &[
         "Los banners y los temas de perfil requieren Nitro.",
     ),
     ("SERVER PROFILE", "PERFIL DEL SERVIDOR"),
+    ("PREVIEW", "VISTA PREVIA"),
+    ("Main profile", "Perfil principal"),
     ("Choose a server", "Elige un servidor"),
     ("NICKNAME", "APODO"),
     ("ACCENT COLOR", "COLOR DE ACENTO"),
