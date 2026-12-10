@@ -762,6 +762,39 @@ pub static ES: &[(&str, &str)] = &[
         "Open Ferrocord when I log in",
         "Abrir Ferrocord al iniciar sesión",
     ),
+    (
+        "Add Ferrocord to the Start menu",
+        "Añadir Ferrocord al menú Inicio",
+    ),
+    (
+        "Creates a shortcut for your Windows user; turning this off removes it.",
+        "Crea un acceso directo para tu usuario de Windows; al desactivarlo se elimina.",
+    ),
+    (
+        "The Start menu shortcut is only supported on Windows",
+        "El acceso directo del menú Inicio solo es posible en Windows",
+    ),
+    (
+        "cannot locate the Start menu folder",
+        "no se encuentra la carpeta del menú Inicio",
+    ),
+    ("LINKS", "ENLACES"),
+    (
+        "Open discord:// links with Ferrocord",
+        "Abrir los enlaces discord:// con Ferrocord",
+    ),
+    (
+        "Registers Ferrocord for your Windows user; turning this off restores what was there before. The official Discord app takes these links back when it starts.",
+        "Registra Ferrocord para tu usuario de Windows; al desactivarlo se restaura lo que había. La app oficial de Discord recupera estos enlaces cuando se abre.",
+    ),
+    (
+        "That link cannot be opened with this account.",
+        "Ese enlace no se puede abrir con esta cuenta.",
+    ),
+    (
+        "Registering the link handler is only supported on Windows",
+        "Registrar el gestor de enlaces solo es posible en Windows",
+    ),
     ("Log Out", "Cerrar sesión"),
     ("Edit", "Editar"),
     ("My Account", "Mi cuenta"),

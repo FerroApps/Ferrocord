@@ -23,7 +23,7 @@ web-login = ["dep:wry", "dep:tao"]
 # The main binary links none of them.
 video = [
     "dep:openh264", "dep:symphonia", "dep:matroska-demuxer",
-    "dep:rusty_vp9", "dep:vp8-decoder", "dep:libloading", "dep:windows",
+    "dep:rusty_vp9", "dep:vp8-decoder", "dep:libloading",
 ]
 
 [workspace]
@@ -147,20 +147,25 @@ libloading = { version = "0.8", optional = true }
 # Registers the toast AppUserModelID (else toasts show as "PowerShell") and
 # attaches `--version` / `--help` output to the parent console, opens links
 # with ShellExecuteW (`app/opener.rs`), reads the voice shortcut keys
-# (`net/voice/keys.rs`); same version already in the tree via
-# the notification backend.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Com", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
-# Video helper only: Media Foundation decoder transforms (H.264, H.265, AV1, AAC)
-# through COM; same version already in the tree (iced_winit, wry, tao).
-windows = { version = "0.62", optional = true, features = [
+# (`net/voice/keys.rs`), the tray icon and the single-instance lock
+# (`tray/win.rs`, `tray/instance.rs`);
+# same version already in the tree via the notification backend.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Com", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# COM interfaces: the taskbar badge (`tray/taskbar.rs`) and, in the video
+# helper, Media Foundation decoder transforms (H.264, H.265, AV1, AAC); same
+# version already in the tree (iced_winit, wry, tao).
+windows = { version = "0.62", features = [
     "Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com",
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+# Renders the bundled SVG icon for the tray; already compiled for iced's svg.
+resvg = { version = "0.45", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # StatusNotifierItem tray (pure Rust over the zbus already in the tree).
 ksni = { version = "0.3.7", default-features = false, features = ["async-io"] }
-# Renders the bundled SVG icon to ARGB pixmaps; already compiled for iced's svg.
-resvg = { version = "0.45", default-features = false }
 # In-app updater: reads the release tarball (`update::extract`, our own
 # safe extraction on top of its header parser); no xattr support needed.
 tar = { version = "0.4", default-features = false }

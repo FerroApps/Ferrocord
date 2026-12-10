@@ -33,10 +33,6 @@ impl App {
                 let Some(id) = self.window_id.take() else {
                     return Task::none();
                 };
-                self.geometry = Some(Geometry {
-                    size: input::window_size(),
-                    position: input::window_position(),
-                });
                 // No Unfocused event arrives for a closed window; without
                 // this, notifications for the open chat would stay muted.
                 self.window_focused = false;
@@ -47,7 +43,7 @@ impl App {
                 self.release_view_caches();
                 // Stops the drop target while its surface still exists.
                 self.dnd = None;
-                iced::window::close(id)
+                remember_and_close(id)
             }
             Action::Raise => match self.window_id {
                 Some(id) => Task::batch([
@@ -82,7 +78,7 @@ impl App {
         self.settings.mic_test = None;
         self.dnd = None;
         let close = match self.window_id.take() {
-            Some(id) => iced::window::close(id),
+            Some(id) => remember_and_close(id),
             None => Task::none(),
         };
         self.persist_drafts();
@@ -108,7 +104,8 @@ impl App {
             },
             |()| Message::Done(Done::QuitReady),
         );
-        Task::batch([close, last_work])
+        // In order: the window's geometry is saved before the app exits.
+        close.chain(last_work)
     }
 
     /// Drops state that only exists to speed up drawing; it is rebuilt on
@@ -175,6 +172,18 @@ impl App {
     /// Whether a new mention flashes the taskbar now.
     pub(super) fn wants_flash(&self) -> bool {
         self.settings.local.taskbar_flash && !self.window_focused
+    }
+
+    /// The mention count to put on the Windows taskbar button, when it
+    /// differs from what is there (`None` in `taskbar_badge`: unknown).
+    pub(super) fn taskbar_badge_change(&mut self) -> Option<(iced::window::Id, u32)> {
+        let id = self.window_id?;
+        let count = self.tray_model().mentions;
+        if self.taskbar_badge == Some(count) {
+            return None;
+        }
+        self.taskbar_badge = Some(count);
+        Some((id, count))
     }
 
     /// Pushes the current state to the tray (a no-op when unchanged).
@@ -260,7 +269,82 @@ impl App {
                     |r| Message::Done(Done::AutostartChanged(r)),
                 )
             }
+            Ui::RememberWindow(now) => {
+                let geometry = Geometry::remember(self.geometry, now);
+                self.geometry = Some(geometry);
+                if self.cfg.screenshot.is_none()
+                    && let Err(e) = self.store.set_meta(window::KEY_WINDOW, &geometry.encode())
+                {
+                    tracing::warn!(error = %e, "window geometry not saved");
+                }
+                Task::none()
+            }
+            Ui::ToggleStartMenu => {
+                let want = !self.start_menu;
+                if self.cfg.mock {
+                    // Mock mode never writes to disk.
+                    self.start_menu = want;
+                    return Task::none();
+                }
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || tray::shortcut::set_enabled(want))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    |r| Message::Done(Done::StartMenuChanged(r)),
+                )
+            }
+            Ui::ToggleLinkHandler => {
+                let want = !self.link_handler;
+                if self.cfg.mock {
+                    // Mock mode never writes to the registry.
+                    self.link_handler = want;
+                    return Task::none();
+                }
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || tray::protocol::set_enabled(want))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    |r| Message::Done(Done::LinkHandlerChanged(r)),
+                )
+            }
             _ => Task::none(),
         }
     }
+}
+
+/// Draws the badge on the window's taskbar button.
+#[cfg(windows)]
+pub(super) fn apply_taskbar_badge(id: iced::window::Id, count: u32) -> Task<Message> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    iced::window::run(id, move |w| {
+        if let Ok(handle) = w.window_handle()
+            && let RawWindowHandle::Win32(h) = handle.as_raw()
+        {
+            tray::set_overlay(h.hwnd.get(), count);
+        }
+    })
+    .map(|()| Message::Done(Done::Ignored))
+}
+
+/// Only Windows has a taskbar overlay.
+#[cfg(not(windows))]
+pub(super) fn apply_taskbar_badge(_id: iced::window::Id, _count: u32) -> Task<Message> {
+    Task::none()
+}
+
+/// Closes the window after noting its size, position and maximized state.
+fn remember_and_close(id: iced::window::Id) -> Task<Message> {
+    let (size, position) = (input::window_size(), input::window_position());
+    iced::window::is_maximized(id).then(move |maximized| {
+        let geometry = Geometry {
+            size,
+            position,
+            maximized,
+        };
+        Task::done(Message::Ui(Ui::RememberWindow(geometry))).chain(iced::window::close(id))
+    })
 }

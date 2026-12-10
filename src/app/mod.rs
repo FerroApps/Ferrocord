@@ -12,6 +12,7 @@ pub mod compose;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
+pub mod deeplink;
 pub mod dms;
 pub mod dnd;
 pub mod embeds;
@@ -256,6 +257,8 @@ pub struct App {
     toast_generation: u64,
     /// Masked link waiting for confirmation ("Leaving Ferrocord").
     pub pending_link: Option<String>,
+    /// A `discord://` link waiting for the account's data.
+    pending_deep_link: Option<deeplink::Target>,
     /// Image shown full-window (a click on a chat image or GIF).
     pub lightbox: Option<lightbox::Lightbox>,
     /// Zoom factor of the open viewer.
@@ -283,6 +286,10 @@ pub struct App {
     pub prefs: Prefs,
     /// "Open at login" (the autostart file exists).
     pub autostart: bool,
+    /// `discord://` links are registered to Ferrocord (Windows).
+    pub link_handler: bool,
+    /// The Start menu shortcut exists (Windows).
+    pub start_menu: bool,
     pub settings_open: bool,
     /// User Settings screen: categories, synced and local settings.
     pub settings: settings::SettingsState,
@@ -292,6 +299,8 @@ pub struct App {
     pub profiles: profile::ProfileState,
     /// Handle to the running tray, once it registered.
     tray_control: Option<tray::Control>,
+    /// Count on the taskbar button; `None` until (re)drawn.
+    taskbar_badge: Option<u32>,
     /// Voice channels, calls and voice settings.
     pub voice: voice::Voice,
     /// The one video that is downloading or playing.
@@ -418,6 +427,13 @@ impl App {
         crate::i18n::apply(local_settings.language);
         let voice = voice::Voice::with_prefs(App::load_voice_prefs(&store));
         let updater = updates::new_updater(&cfg, &store);
+        let geometry = store
+            .meta(window::KEY_WINDOW)
+            .ok()
+            .flatten()
+            .filter(|_| cfg.screenshot.is_none())
+            .and_then(|s| window::Geometry::decode(&s))
+            .map(|g| g.on_screen(window::virtual_screen()));
         let start_hidden = cfg.minimized || prefs.start_minimized;
         let (win, first_action) = WindowState::boot(cfg.tray, start_hidden, prefs.close_to_tray);
         let mut app = App {
@@ -512,6 +528,7 @@ impl App {
             toast: None,
             toast_generation: 0,
             pending_link: None,
+            pending_deep_link: None,
             lightbox: None,
             lightbox_zoom: 1.0,
             previews: Default::default(),
@@ -525,14 +542,17 @@ impl App {
             win,
             window_id: None,
             dnd: None,
-            geometry: None,
+            geometry,
             prefs,
             autostart: false,
+            link_handler: false,
+            start_menu: false,
             settings_open: false,
             settings: settings::SettingsState::new(local_settings),
             anim: anim::AnimState::default(),
             profiles: profile::ProfileState::default(),
             tray_control: None,
+            taskbar_badge: None,
             voice,
             video: None,
             video_session: 0,
@@ -603,6 +623,29 @@ impl App {
                 Message::Done(Done::TokenRestored(r.map_err(|e| e.user_message())))
             })
         };
+        let link_handler = if app.cfg.mock || !tray::protocol::SUPPORTED {
+            Task::none()
+        } else {
+            Task::perform(
+                async { tokio::task::spawn_blocking(tray::protocol::current).await },
+                |r| Message::Done(Done::LinkHandlerLoaded(r.unwrap_or(false))),
+            )
+        };
+        let start_menu = if app.cfg.mock || !tray::shortcut::SUPPORTED {
+            Task::none()
+        } else {
+            Task::perform(
+                async { tokio::task::spawn_blocking(tray::shortcut::current).await },
+                |r| Message::Done(Done::StartMenuLoaded(r.unwrap_or(false))),
+            )
+        };
+        app.pending_deep_link = app.cfg.open_link.as_deref().and_then(deeplink::parse);
+        // Mock data is already there; an account waits for READY.
+        let link = if app.cfg.mock {
+            app.follow_pending_link(true)
+        } else {
+            Task::none()
+        };
         let sweep = app.sweep_videos();
         let plugins = app.boot_plugins();
         let hang = if app.cfg.mock_hang {
@@ -631,7 +674,10 @@ impl App {
                 fonts,
                 restore,
                 autostart,
+                link_handler,
+                start_menu,
                 sweep,
+                link,
                 plugins,
                 updater,
                 hang,
@@ -1356,6 +1402,10 @@ impl App {
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
         let toast_before = self.toast.clone();
+        // A new or refocused window may have lost its taskbar badge.
+        if matches!(msg, Message::Ui(Ui::WindowOpened | Ui::WindowFocus(_))) {
+            self.taskbar_badge = None;
+        }
         let task = match msg {
             Message::Ui(u) => self.update_ui(u),
             Message::Net(ev) => self.on_net(ev),
@@ -1371,6 +1421,10 @@ impl App {
             None => task,
         };
         self.sync_tray();
+        let task = match self.taskbar_badge_change() {
+            Some((id, count)) => Task::batch([task, background::apply_taskbar_badge(id, count)]),
+            None => task,
+        };
         // However the picker closed, its tile frames go with it.
         if self.gif_picker.is_none()
             && (self.gif_anims.scroll_y != 0.0 || !self.gif_anims.cache.is_empty())
@@ -1577,8 +1631,13 @@ impl App {
                 self.lightbox = None;
                 Task::none()
             }
+            Ui::OpenDeepLink(link) => self.open_deep_link(&link),
             Ui::OpenUrl(url) => {
                 self.pending_link = None;
+                // A channel link this account can show stays in the app.
+                if let Some(task) = deeplink::parse(&url).and_then(|t| self.follow_target(t)) {
+                    return task;
+                }
                 if !(url.starts_with("https://") || url.starts_with("http://")) || self.cfg.mock {
                     return Task::none();
                 }
@@ -1625,7 +1684,10 @@ impl App {
             | Ui::ToggleCloseToTray
             | Ui::ToggleStartMinimized
             | Ui::ToggleMuted
-            | Ui::ToggleAutostart => self.update_background(u),
+            | Ui::ToggleAutostart
+            | Ui::ToggleLinkHandler
+            | Ui::ToggleStartMenu
+            | Ui::RememberWindow(_) => self.update_background(u),
             Ui::Tick => {
                 self.chat.prune_typing(now_ms());
                 Task::none()
@@ -2232,6 +2294,7 @@ impl App {
             tasks.push(self.update_ui(Ui::SelectGuild(guild.id)));
         }
         if matches!(ev, Event::Ready(_)) {
+            tasks.push(self.follow_pending_link(true));
             // Re-sync the open channel after (re)connect.
             if let Some(c) = self.open_channel() {
                 if !self.chat.channels.contains_key(&c) {
@@ -2305,6 +2368,28 @@ impl App {
             Done::AutostartChanged(r) => {
                 match r {
                     Ok(on) => self.autostart = on,
+                    Err(e) => self.toast = Some(e),
+                }
+                Task::none()
+            }
+            Done::LinkHandlerLoaded(on) => {
+                self.link_handler = on;
+                Task::none()
+            }
+            Done::LinkHandlerChanged(r) => {
+                match r {
+                    Ok(on) => self.link_handler = on,
+                    Err(e) => self.toast = Some(e),
+                }
+                Task::none()
+            }
+            Done::StartMenuLoaded(on) => {
+                self.start_menu = on;
+                Task::none()
+            }
+            Done::StartMenuChanged(r) => {
+                match r {
+                    Ok(on) => self.start_menu = on,
                     Err(e) => self.toast = Some(e),
                 }
                 Task::none()
@@ -3125,8 +3210,10 @@ impl App {
         if self.cfg.tray {
             subs.push(Subscription::run(tray::events).map(Message::Tray));
             subs.push(
-                Subscription::run(tray::instance::show_requests)
-                    .map(|()| Message::Ui(Ui::ShowWindow)),
+                Subscription::run(tray::instance::requests).map(|r| match r {
+                    tray::instance::Request::Show => Message::Ui(Ui::ShowWindow),
+                    tray::instance::Request::Open(link) => Message::Ui(Ui::OpenDeepLink(link)),
+                }),
             );
         }
         if let Some(p) = self.plugin_subscription() {
@@ -3546,6 +3633,19 @@ mod tests {
         // Only a new login / logout changes the gateway's identity.
         a.gateway_generation += 1;
         assert!(!ids(&a).contains(&gateway[0]));
+    }
+
+    #[test]
+    fn the_taskbar_badge_is_redrawn_only_on_change() {
+        let (mut a, _) = App::boot(crate::config::Config::for_tests());
+        a.taskbar_badge = None;
+        let (_, count) = a.taskbar_badge_change().expect("unknown: draw");
+        assert_eq!(a.taskbar_badge_change(), None);
+        a.taskbar_badge = Some(count + 1);
+        assert!(a.taskbar_badge_change().is_some());
+        a.window_id = None;
+        a.taskbar_badge = None;
+        assert_eq!(a.taskbar_badge_change(), None, "hidden: no button");
     }
 
     #[test]

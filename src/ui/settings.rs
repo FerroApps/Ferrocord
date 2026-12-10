@@ -26,7 +26,7 @@ use crate::app::{App, Message, Ui};
 use crate::net::model::Presence;
 use crate::net::user_settings::{self as us, Synced, Theme, Value};
 use crate::net::voice::keys::Shortcut;
-use crate::tray::autostart;
+use crate::tray::{autostart, protocol, shortcut};
 
 fn su(s: SettingsUi) -> Message {
     ui(Ui::Settings(s))
@@ -1488,8 +1488,28 @@ fn advanced(app: &App) -> El<'_> {
             ui(Ui::ToggleAutostart),
         ));
     }
+    if shortcut::SUPPORTED {
+        col = col.push(toggle(
+            app,
+            tr("Add Ferrocord to the Start menu"),
+            tr("Creates a shortcut for your Windows user; turning this off removes it."),
+            app.start_menu,
+            ui(Ui::ToggleStartMenu),
+        ));
+    }
     if let Some(n) = tray_note {
         col = col.push(note(app, n));
+    }
+    if protocol::SUPPORTED {
+        col = col
+            .push(heading(app, tr("LINKS")))
+            .push(toggle(
+                app,
+                tr("Open discord:// links with Ferrocord"),
+                tr("Registers Ferrocord for your Windows user; turning this off restores what was there before. The official Discord app takes these links back when it starts."),
+                app.link_handler,
+                ui(Ui::ToggleLinkHandler),
+            ));
     }
     col.into()
 }
