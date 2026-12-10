@@ -1596,11 +1596,6 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
                 Some(crate::app::compose::ComposeUi::TogglePlus.into())
             )),
             input,
-            // Nitro gifts are bought on Discord's own page, never here.
-            tools_end(tool(
-                Icon::Gift,
-                Some(Ui::ConfirmLink("https://discord.com/nitro".to_owned()))
-            )),
             tools_end(tool(Icon::Gif, Some(Ui::OpenGifPicker))),
             tools_end(tool(Icon::Sticker, Some(Ui::OpenStickerPicker))),
             tools_end(tool(
