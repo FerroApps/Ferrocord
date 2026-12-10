@@ -774,6 +774,10 @@ pub static ES: &[(&str, &str)] = &[
         "The Start menu shortcut is only supported on Windows",
         "El acceso directo del menú Inicio solo es posible en Windows",
     ),
+    (
+        "cannot locate the Start menu folder",
+        "no se encuentra la carpeta del menú Inicio",
+    ),
     ("LINKS", "ENLACES"),
     (
         "Open discord:// links with Ferrocord",

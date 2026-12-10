@@ -32,7 +32,8 @@ pub fn current() -> bool {
 /// Creates or removes the shortcut. Blocking.
 #[cfg(windows)]
 pub fn set_enabled(on: bool) -> Result<bool, String> {
-    let link = path().ok_or_else(|| "no application data folder".to_owned())?;
+    let link =
+        path().ok_or_else(|| crate::i18n::tr("cannot locate the Start menu folder").to_owned())?;
     if on {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         create(&link, &exe).map_err(|e| e.to_string())?;

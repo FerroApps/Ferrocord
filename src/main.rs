@@ -41,7 +41,8 @@ fn main() -> iced::Result {
     );
 
     // One instance (and one tray icon): a second launch asks the running
-    // one to show its window (or follow its link) and exits. Screenshots never take the lock.
+    // one to show its window (or follow its link) and exits. Screenshots
+    // never take the lock.
     if cfg.tray {
         let name = if cfg.mock {
             format!("{APP_ID}.mock")

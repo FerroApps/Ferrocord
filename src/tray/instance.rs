@@ -181,7 +181,7 @@ mod imp {
     use std::time::Duration;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, LPARAM,
+        CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM,
     };
     use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
     use windows_sys::Win32::System::Threading::CreateMutexW;
@@ -296,16 +296,17 @@ mod imp {
             let spawned = std::thread::Builder::new()
                 .name("single-instance".into())
                 .spawn(move || {
-                    let handler: winmsg::Handler = Rc::new(move |_, msg, _, lp| {
-                        if msg != WM_COPYDATA {
-                            return None;
-                        }
-                        // SAFETY: `lp` belongs to this WM_COPYDATA.
-                        if let Some(r) = unsafe { received(lp) }.and_then(Request::parse) {
-                            on_request(r);
-                        }
-                        Some(1)
-                    });
+                    let handler: winmsg::Handler =
+                        Rc::new(move |_: HWND, msg: u32, _: WPARAM, lp: LPARAM| {
+                            if msg != WM_COPYDATA {
+                                return None;
+                            }
+                            // SAFETY: `lp` belongs to this WM_COPYDATA.
+                            if let Some(r) = unsafe { received(lp) }.and_then(Request::parse) {
+                                on_request(r);
+                            }
+                            Some(1)
+                        });
                     match winmsg::create(&class, handler) {
                         Ok(_) => winmsg::run_loop(),
                         Err(e) => {

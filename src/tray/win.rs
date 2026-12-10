@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 
 use futures::Stream;
 use tokio::sync::{mpsc, oneshot, watch};
-use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
     NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -200,7 +200,7 @@ fn serve(
     let taskbar_created = unsafe { RegisterWindowMessageW(name.as_ptr()) };
     let handler: Handler = {
         let (icons, tx) = (icons.clone(), tx.clone());
-        Rc::new(move |hwnd, msg, _, lp| {
+        Rc::new(move |hwnd: HWND, msg: u32, _: WPARAM, lp: LPARAM| {
             let current = model.borrow().clone();
             match msg {
                 WM_TRAY => match lp as u32 {
