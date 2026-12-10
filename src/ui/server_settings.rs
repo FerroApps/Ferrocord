@@ -59,6 +59,7 @@ pub fn screen(app: &App) -> Option<El<'_>> {
                 SettingsPage::Roles => super::roles::page(app, f.guild),
                 SettingsPage::Emojis => super::guild_settings::emojis_page(app, f.guild),
                 SettingsPage::Stickers => super::guild_settings::stickers_page(app, f.guild),
+                SettingsPage::Invites => super::guild_settings::invites_page(app),
                 SettingsPage::Bans => super::guild_settings::bans_page(app),
             })
             .max_width(theme::SETTINGS_CONTENT_MAX_W)
@@ -405,7 +406,7 @@ fn invite<'a>(app: &'a App, i: &'a crate::app::guild_admin::InviteState) -> El<'
                 .padding(Padding::from([6, 6]).left(12))
                 .style(theme::rounded_bg(p.bg_app, 4.0)),
             error_line(app, &i.error),
-            note(app, tr("Your invite link expires in 7 days.")),
+            super::guild_settings::invite_options(app, i),
         ],
         460.0,
     )

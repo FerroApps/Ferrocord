@@ -14,7 +14,7 @@ use super::servers::{NAME_MAX, NAME_MIN};
 use super::{App, Done, Message, Ui, View};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
-use crate::net::rest::guild::GuildEdit;
+use crate::net::rest::guild::{GuildEdit, InviteOptions};
 use crate::net::rest::server::GuildInfo;
 
 /// UI events of the admin dialogs and the Server Settings screen.
@@ -26,6 +26,8 @@ pub enum AdminUi {
     /// "Invite to Channel": the invite is made for this channel.
     OpenInviteTo(GuildId, ChannelId),
     CopyInvite,
+    /// The options of the invite dialog.
+    InviteOption(super::guild_settings::InviteOpt),
     OpenSettings(GuildId),
     CloseSettings,
     NameChanged(String),
@@ -55,6 +57,11 @@ pub enum AdminDone {
         name: Option<String>,
         result: Result<(), String>,
     },
+    InviteSent {
+        guild: GuildId,
+        user: UserId,
+        result: Result<(), String>,
+    },
     IconPicked(Option<Result<(PathBuf, String), String>>),
     Left {
         guild: GuildId,
@@ -82,6 +89,14 @@ pub struct InviteState {
     pub code: Option<String>,
     pub error: Option<String>,
     pub copied: bool,
+    /// Options for the next link.
+    pub options: InviteOptions,
+    /// Options of the link shown.
+    pub made: InviteOptions,
+    /// Filter of the friend list.
+    pub search: String,
+    /// Friends the shown link was sent (or is being sent) to.
+    pub sent: Vec<UserId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -315,6 +330,7 @@ impl App {
                 i.copied = true;
                 iced::clipboard::write(crate::net::rest::guild::invite_url(code))
             }
+            AdminUi::InviteOption(o) => self.update_invite_options(o),
             AdminUi::OpenSettings(g) => {
                 self.close_menus();
                 let Some(guild) = self.chat.guild(g) else {
@@ -437,6 +453,10 @@ impl App {
             code: None,
             error: None,
             copied: false,
+            options: InviteOptions::default(),
+            made: InviteOptions::default(),
+            search: String::new(),
+            sent: vec![],
         }));
         if self.cfg.mock {
             return Task::done(Message::Done(Done::Admin(AdminDone::Invite {
@@ -563,6 +583,22 @@ impl App {
                     match result {
                         Ok(code) => i.code = Some(code),
                         Err(e) => i.error = Some(e),
+                    }
+                }
+                Task::none()
+            }
+            AdminDone::InviteSent {
+                guild,
+                user,
+                result,
+            } => {
+                if let Err(e) = result {
+                    match self.admin.dialog.as_mut() {
+                        Some(AdminDialog::Invite(i)) if i.guild == guild => {
+                            i.sent.retain(|u| *u != user);
+                            i.error = Some(e);
+                        }
+                        _ => self.toast = Some(e),
                     }
                 }
                 Task::none()

@@ -16,11 +16,21 @@ pub const INVITE_MAX_AGE_S: u32 = 7 * 24 * 60 * 60;
 impl RestClient {
     /// `POST /channels/{c}/invites` — returns the invite code.
     pub async fn create_invite(&self, channel: ChannelId) -> Result<String> {
+        self.create_invite_with(channel, InviteOptions::default())
+            .await
+    }
+
+    /// [`create_invite`](Self::create_invite) with chosen options.
+    pub async fn create_invite_with(
+        &self,
+        channel: ChannelId,
+        options: InviteOptions,
+    ) -> Result<String> {
         let v = self
             .request(
                 Method::POST,
                 &format!("/channels/{channel}/invites"),
-                Some(invite_body()),
+                Some(invite_body(options)),
             )
             .await?;
         parse_invite_code(&v).ok_or_else(|| Error::Protocol("invite answer without a code".into()))
@@ -216,12 +226,34 @@ impl RestClient {
     }
 }
 
+/// How a new invite behaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InviteOptions {
+    /// Seconds; 0 = never expires.
+    pub max_age: u32,
+    /// 0 = no limit.
+    pub max_uses: u32,
+    /// Members who joined with it leave when they disconnect, unless they
+    /// were given a role.
+    pub temporary: bool,
+}
+
+impl Default for InviteOptions {
+    fn default() -> Self {
+        Self {
+            max_age: INVITE_MAX_AGE_S,
+            max_uses: 0,
+            temporary: false,
+        }
+    }
+}
+
 /// Body of `POST /channels/{c}/invites`.
-pub fn invite_body() -> Value {
+pub fn invite_body(o: InviteOptions) -> Value {
     json!({
-        "max_age": INVITE_MAX_AGE_S,
-        "max_uses": 0,
-        "temporary": false,
+        "max_age": o.max_age,
+        "max_uses": o.max_uses,
+        "temporary": o.temporary,
     })
 }
 
@@ -632,7 +664,7 @@ mod tests {
 
     #[test]
     fn invite_body_and_code() {
-        let b = invite_body();
+        let b = invite_body(InviteOptions::default());
         assert_eq!(b["max_age"], 604_800);
         assert_eq!(b["max_uses"], 0);
         assert_eq!(b["temporary"], false);

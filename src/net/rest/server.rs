@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use super::channel_settings::{Invite, parse_invites};
 use super::{Method, RestClient};
 use crate::error::{Error, Result};
 use crate::net::model::*;
@@ -103,6 +104,14 @@ impl RestClient {
         )
         .await
         .map(|_| ())
+    }
+
+    /// `GET /guilds/{g}/invites` — every invite of the server.
+    pub async fn guild_invites(&self, guild: GuildId) -> Result<Vec<ServerInvite>> {
+        let v = self
+            .request(Method::GET, &format!("/guilds/{guild}/invites"), None)
+            .await?;
+        Ok(parse_server_invites(&v))
     }
 
     /// `GET /guilds/{g}/bans` — up to the first [`BANS_MAX`].
@@ -243,6 +252,32 @@ pub fn parse_guild_info(v: &Value) -> GuildInfo {
         banner: v["banner"].is_string(),
         splash: v["splash"].is_string(),
     }
+}
+
+/// An invite with the name of the channel it leads to.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ServerInvite {
+    pub invite: Invite,
+    pub channel: String,
+}
+
+impl std::fmt::Debug for ServerInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.invite, f)
+    }
+}
+
+pub fn parse_server_invites(v: &Value) -> Vec<ServerInvite> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            let invite = parse_invites(&Value::Array(vec![i.clone()])).pop()?;
+            let channel = i["channel"]["name"].as_str().unwrap_or_default().to_owned();
+            Some(ServerInvite { invite, channel })
+        })
+        .take(500)
+        .collect()
 }
 
 #[cfg(test)]

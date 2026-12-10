@@ -1427,10 +1427,6 @@ pub static ES: &[(&str, &str)] = &[
         "Send a server invite link to a friend",
         "Envía un enlace de invitación al servidor a un amigo",
     ),
-    (
-        "Your invite link expires in 7 days.",
-        "Tu enlace de invitación caduca en 7 días.",
-    ),
     ("Leaving…", "Saliendo…"),
     ("Leave Server", "Salir del servidor"),
     ("Enter server name", "Escribe el nombre del servidor"),
@@ -2789,5 +2785,27 @@ pub static ES: &[(&str, &str)] = &[
     (
         "Delete the sticker {name}? This cannot be undone.",
         "¿Eliminar el sticker {name}? No se puede deshacer.",
+    ),
+    ("6 hours", "6 horas"),
+    ("12 hours", "12 horas"),
+    ("1 day", "1 día"),
+    ("7 days", "7 días"),
+    ("Never", "Nunca"),
+    (
+        "Link expires after: {age} · Uses: {uses}",
+        "El enlace caduca en: {age} · Usos: {uses}",
+    ),
+    ("Send to a friend", "Enviar a un amigo"),
+    ("Search friends", "Buscar amigos"),
+    ("Expire after", "Caduca en"),
+    ("Max uses", "Usos máximos"),
+    (
+        "They are removed when they disconnect unless given a role.",
+        "Se les expulsa al desconectarse salvo que tengan un rol.",
+    ),
+    ("Generate a new link", "Generar otro enlace"),
+    (
+        "This server has no invites.",
+        "Este servidor no tiene invitaciones.",
     ),
 ];

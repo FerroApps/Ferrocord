@@ -4,20 +4,22 @@
 use iced::widget::{Space, column, container, image, pick_list, row, text, text_input};
 use iced::{Alignment, Length};
 
-use super::channel_settings::{danger, row_button};
+use super::channel_settings::{danger, invite_details, row_button};
 use super::icons::{Icon, icon};
 use super::servers::{card, error_line, label, primary, secondary};
-use super::settings::{note, title};
+use super::settings::{note, title, toggle};
 use super::theme::{self, INTER, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::channel_settings::Fetch;
-use crate::app::guild_admin::{IconChange, SettingsForm};
+use crate::app::guild_admin::{AdminUi, IconChange, InviteState, SettingsForm};
 use crate::app::guild_settings::{
-    AFK_TIMEOUTS, BanUi, Choice, Confirm, EmojiUi, OverviewUi, ServerUi, StickerUi,
+    AFK_TIMEOUTS, BanUi, Choice, Confirm, EmojiUi, INVITE_AGES, INVITE_USES, InviteOpt, OverviewUi,
+    ServerInviteUi, ServerUi, StickerUi,
 };
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
+use crate::net::rest::guild::invite_url;
 
 fn su(u: impl Into<ServerUi>) -> Message {
     ui(Ui::Server(u.into()))
@@ -410,6 +412,141 @@ pub(super) fn stickers_page(app: &App, g: GuildId) -> El<'_> {
     col.into()
 }
 
+fn io(o: InviteOpt) -> Message {
+    ui(Ui::Admin(AdminUi::InviteOption(o)))
+}
+
+/// What the shown link allows.
+fn invite_summary(i: &InviteState) -> String {
+    let age = INVITE_AGES
+        .into_iter()
+        .find(|(s, _)| *s == i.made.max_age)
+        .map_or("", |(_, name)| tr(name));
+    let uses = if i.made.max_uses == 0 {
+        tr("No limit").to_owned()
+    } else {
+        i.made.max_uses.to_string()
+    };
+    trf(
+        tr("Link expires after: {age} · Uses: {uses}"),
+        &[("age", &age), ("uses", &uses)],
+    )
+}
+
+/// Under the link of the "Invite People" dialog: send it to a friend, and
+/// make another one with other options.
+pub(super) fn invite_options<'a>(app: &'a App, i: &'a InviteState) -> El<'a> {
+    let t = &app.theme;
+    let mut col = column![note(app, invite_summary(i))].spacing(8);
+    if i.code.is_some() {
+        col = col.push(label(app, tr("Send to a friend")));
+        col = col.push(field(app, tr("Search friends"), &i.search, |s| {
+            io(InviteOpt::Search(s))
+        }));
+        for (user, name) in app.invite_friends(&i.search).into_iter().take(4) {
+            let button: El<'a> = if i.sent.contains(&user) {
+                note(app, tr("Sent"))
+            } else {
+                secondary(
+                    app,
+                    tr("Send"),
+                    Ui::Admin(AdminUi::InviteOption(InviteOpt::Send(user))),
+                )
+            };
+            col = col.push(
+                row![
+                    text(name)
+                        .size(t.metrics.font_s)
+                        .color(t.palette.text_normal)
+                        .width(Length::Fill),
+                    button,
+                ]
+                .align_y(Alignment::Center),
+            );
+        }
+    }
+    let ages = INVITE_AGES
+        .into_iter()
+        .map(|(value, name)| Choice {
+            value,
+            label: tr(name).to_owned(),
+        })
+        .collect();
+    let uses = INVITE_USES
+        .into_iter()
+        .map(|value| Choice {
+            value,
+            label: if value == 0 {
+                tr("No limit").to_owned()
+            } else {
+                value.to_string()
+            },
+        })
+        .collect();
+    col = col.push(
+        row![
+            select(app, tr("Expire after"), ages, i.options.max_age, |s| io(
+                InviteOpt::MaxAge(s)
+            )),
+            select(app, tr("Max uses"), uses, i.options.max_uses, |n| io(
+                InviteOpt::MaxUses(n)
+            )),
+        ]
+        .spacing(8),
+    );
+    col = col.push(toggle(
+        app,
+        tr("Temporary membership"),
+        tr("They are removed when they disconnect unless given a role."),
+        i.options.temporary,
+        io(InviteOpt::Temporary(!i.options.temporary)),
+    ));
+    col.push(secondary(
+        app,
+        tr("Generate a new link"),
+        Ui::Admin(AdminUi::InviteOption(InviteOpt::Generate)),
+    ))
+    .into()
+}
+
+pub(super) fn invites_page(app: &App) -> El<'_> {
+    let mut col = column![
+        title(app, tr("Invites")),
+        error_line(app, &app.admin.server.error),
+    ]
+    .spacing(12);
+    match &app.admin.server.invites.list {
+        Fetch::Idle => {}
+        Fetch::Loading => col = col.push(note(app, tr("Loading…"))),
+        Fetch::Ready(list) => {
+            if list.is_empty() {
+                col = col.push(note(app, tr("This server has no invites.")));
+            }
+            let now = crate::mock::now_ms();
+            for i in list.iter().take(ROWS_MAX) {
+                let code = &i.invite.code;
+                let copy = row_button(
+                    app,
+                    Icon::Copy,
+                    Some(su(ServerInviteUi::Copy(code.clone()))),
+                );
+                let revoke = action(
+                    app,
+                    tr("Revoke"),
+                    su(ServerInviteUi::AskRevoke(code.clone())),
+                );
+                col = col.push(entry(
+                    app,
+                    invite_url(&code.0),
+                    format!("#{} · {}", i.channel, invite_details(&i.invite, now)),
+                    vec![copy, revoke],
+                ));
+            }
+        }
+    }
+    col.into()
+}
+
 /// The question asked before a destructive change.
 pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
     let t = &app.theme;
@@ -464,6 +601,14 @@ pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
                 tr("Delete"),
             )
         }
+        Confirm::RevokeInvite(code) => (
+            tr("Revoke Invite"),
+            trf(
+                tr("Revoke the invite {link}? Nobody will be able to join with it."),
+                &[("link", &invite_url(&code.0))],
+            ),
+            tr("Revoke"),
+        ),
     };
     card(
         app,
