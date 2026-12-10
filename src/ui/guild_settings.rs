@@ -13,8 +13,8 @@ use super::{El, ui};
 use crate::app::channel_settings::Fetch;
 use crate::app::guild_admin::{AdminUi, IconChange, InviteState, SettingsForm};
 use crate::app::guild_settings::{
-    AFK_TIMEOUTS, BanUi, Choice, Confirm, EmojiUi, INVITE_AGES, INVITE_USES, InviteOpt, MemberUi,
-    OverviewUi, PRUNE_DAYS, ServerInviteUi, ServerUi, StickerUi,
+    AFK_TIMEOUTS, AUDIT_ACTIONS, AuditUi, BanUi, Choice, Confirm, EmojiUi, INVITE_AGES,
+    INVITE_USES, InviteOpt, MemberUi, OverviewUi, PRUNE_DAYS, ServerInviteUi, ServerUi, StickerUi,
 };
 use crate::app::permissions::{BAN_MEMBERS, KICK_MEMBERS};
 use crate::app::role_admin::{ModKind, RoleUi};
@@ -22,6 +22,7 @@ use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
 use crate::net::rest::guild::invite_url;
+use crate::net::rest::server::AuditEntry;
 
 fn su(u: impl Into<ServerUi>) -> Message {
     ui(Ui::Server(u.into()))
@@ -649,6 +650,75 @@ pub(super) fn members_page(app: &App, g: GuildId) -> El<'_> {
                 col = col.push(entry(app, m.name.clone(), details.join(" · "), buttons));
             }
         }
+    }
+    col.into()
+}
+
+/// What an entry changed: the user, role or channel it names.
+fn audit_target(app: &App, g: GuildId, e: &AuditEntry) -> Option<String> {
+    if let Some(name) = &e.target {
+        return Some(name.clone());
+    }
+    let id = e.target_id?;
+    if let Some(c) = app.chat.channels.get(&id) {
+        return c.name.as_ref().map(|n| format!("#{n}"));
+    }
+    app.chat
+        .guild(g)
+        .and_then(|x| x.roles.iter().find(|r| r.id == id))
+        .map(|r| r.name.clone())
+}
+
+pub(super) fn audit_page(app: &App, g: GuildId) -> El<'_> {
+    let state = &app.admin.server.audit;
+    let mut choices = vec![Choice {
+        value: None,
+        label: tr("All actions").to_owned(),
+    }];
+    choices.extend(AUDIT_ACTIONS.into_iter().map(|(value, name)| Choice {
+        value: Some(value),
+        label: tr(name).to_owned(),
+    }));
+    let mut col = column![
+        title(app, tr("Audit Log")),
+        select(app, tr("Action"), choices, state.action, |a| su(
+            AuditUi::Filter(a)
+        )),
+        error_line(app, &app.admin.server.error),
+    ]
+    .spacing(12);
+    let now = crate::mock::now_ms();
+    for e in &state.entries {
+        let action = AUDIT_ACTIONS
+            .into_iter()
+            .find(|(a, _)| *a == e.action)
+            .map_or_else(
+                || trf(tr("Action {number}"), &[("number", &e.action)]),
+                |(_, name)| tr(name).to_owned(),
+            );
+        let heading = match audit_target(app, g, e) {
+            Some(target) => format!("{action}: {target}"),
+            None => action,
+        };
+        let mut details = vec![super::format_timestamp(e.id.timestamp_ms(), now)];
+        if !e.by.is_empty() {
+            details.push(trf(tr("By {name}"), &[("name", &e.by)]));
+        }
+        if let Some(r) = &e.reason {
+            details.push(trf(tr("Reason: {reason}"), &[("reason", r)]));
+        }
+        col = col.push(entry(app, heading, details.join(" · "), vec![]));
+    }
+    if state.loading {
+        col = col.push(note(app, tr("Loading…")));
+    } else if state.more {
+        col = col.push(secondary(
+            app,
+            tr("Load More"),
+            Ui::Server(AuditUi::LoadMore.into()),
+        ));
+    } else if state.entries.is_empty() {
+        col = col.push(note(app, tr("Nothing in the log.")));
     }
     col.into()
 }

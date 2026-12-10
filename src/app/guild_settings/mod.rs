@@ -3,6 +3,7 @@
 //! and anything destructive asks first. Every page is offered only with the
 //! permission Discord asks for, and Discord still has the last word.
 
+mod audit;
 mod bans;
 mod emojis;
 mod files;
@@ -15,6 +16,7 @@ use std::future::Future;
 
 use iced::Task;
 
+pub use audit::{AUDIT_ACTIONS, AuditDone, AuditState, AuditUi};
 pub use bans::{BanDone, BanUi, BansState};
 pub use emojis::{EmojiDone, EmojiUi, EmojisState};
 pub use files::PickedFile;
@@ -26,7 +28,9 @@ pub use overview::{AFK_TIMEOUTS, OverviewDone, OverviewUi};
 pub use stickers::{StickerDone, StickerUi, StickersState};
 
 use super::guild_admin::admin_error_text;
-use super::permissions::{BAN_MEMBERS, MANAGE_EXPRESSIONS, MANAGE_GUILD, MANAGE_ROLES};
+use super::permissions::{
+    BAN_MEMBERS, MANAGE_EXPRESSIONS, MANAGE_GUILD, MANAGE_ROLES, VIEW_AUDIT_LOG,
+};
 use super::role_admin::SettingsPage;
 use super::{App, Done, Message};
 use crate::net::model::*;
@@ -46,6 +50,7 @@ pub enum ServerUi {
     Stickers(StickerUi),
     Invites(ServerInviteUi),
     Members(MemberUi),
+    Audit(AuditUi),
 }
 
 /// Answers of their REST calls.
@@ -57,6 +62,7 @@ pub enum ServerDone {
     Stickers(StickerDone),
     Invites(ServerInviteDone),
     Members(MemberDone),
+    Audit(AuditDone),
 }
 
 /// One option of a drop-down list.
@@ -94,6 +100,7 @@ pub struct Pages {
     pub stickers: StickersState,
     pub invites: InvitesState,
     pub members: MembersState,
+    pub audit: AuditState,
 }
 
 impl App {
@@ -105,6 +112,7 @@ impl App {
             SettingsPage::Emojis | SettingsPage::Stickers => MANAGE_EXPRESSIONS,
             SettingsPage::Members | SettingsPage::Invites => MANAGE_GUILD,
             SettingsPage::Bans => BAN_MEMBERS,
+            SettingsPage::AuditLog => VIEW_AUDIT_LOG,
         };
         self.chat.can_in_guild(g, bits)
     }
@@ -156,6 +164,7 @@ impl App {
             SettingsPage::Members => self.load_members(g),
             SettingsPage::Invites => self.load_server_invites(g),
             SettingsPage::Bans => self.load_bans(g),
+            SettingsPage::AuditLog => self.load_audit(g, None),
         }
     }
 
@@ -171,6 +180,7 @@ impl App {
             ServerUi::Emojis(u) => self.update_emojis(u),
             ServerUi::Stickers(u) => self.update_stickers(u),
             ServerUi::Members(u) => self.update_members(u),
+            ServerUi::Audit(u) => self.update_audit(u),
             ServerUi::Invites(u) => self.update_server_invites(u),
         }
     }
@@ -230,6 +240,7 @@ impl App {
             ServerDone::Emojis(d) => return self.on_emojis_done(guild, d),
             ServerDone::Stickers(d) => return self.on_stickers_done(guild, d),
             ServerDone::Members(d) => return self.on_members_done(guild, d),
+            ServerDone::Audit(d) => self.on_audit_done(d),
             ServerDone::Invites(d) => self.on_server_invites_done(d),
         }
         Task::none()

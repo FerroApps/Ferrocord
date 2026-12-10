@@ -158,6 +158,19 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `GET /guilds/{g}/audit-logs`, a page older than `before`.
+    pub async fn audit_log(
+        &self,
+        guild: GuildId,
+        action: Option<u32>,
+        before: Option<Snowflake>,
+    ) -> Result<AuditPage> {
+        let v = self
+            .request(Method::GET, &audit_path(guild, action, before), None)
+            .await?;
+        Ok(parse_audit(&v))
+    }
+
     /// `GET /guilds/{g}/bans` — up to the first [`BANS_MAX`].
     pub async fn guild_bans(&self, guild: GuildId) -> Result<Vec<Ban>> {
         let v = self
@@ -376,6 +389,75 @@ pub fn parse_members(v: &Value) -> Vec<MemberEntry> {
         .collect()
 }
 
+/// Audit log entries per page.
+pub const AUDIT_PAGE: usize = 50;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct AuditEntry {
+    pub id: Snowflake,
+    pub action: u32,
+    /// Who did it.
+    pub by: String,
+    /// The affected user, when the answer names them.
+    pub target: Option<String>,
+    pub target_id: Option<Snowflake>,
+    pub reason: Option<String>,
+}
+
+impl std::fmt::Debug for AuditEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AuditEntry({}, {})", self.id, self.action)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditPage {
+    pub entries: Vec<AuditEntry>,
+    /// The page came back full: there may be older entries.
+    pub full: bool,
+}
+
+pub fn audit_path(guild: GuildId, action: Option<u32>, before: Option<Snowflake>) -> String {
+    let mut path = format!("/guilds/{guild}/audit-logs?limit={AUDIT_PAGE}");
+    if let Some(a) = action {
+        path.push_str(&format!("&action_type={a}"));
+    }
+    if let Some(b) = before {
+        path.push_str(&format!("&before={b}"));
+    }
+    path
+}
+
+pub fn parse_audit(v: &Value) -> AuditPage {
+    let users: std::collections::HashMap<Snowflake, String> = v["users"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|u| Some((id_of(&u["id"])?, names_of(u).0)))
+        .collect();
+    let raw = v["audit_log_entries"].as_array();
+    let full = raw.is_some_and(|l| l.len() >= AUDIT_PAGE);
+    let entries = raw
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let target_id = id_of(&e["target_id"]);
+            Some(AuditEntry {
+                id: id_of(&e["id"])?,
+                action: small(&e["action_type"]),
+                by: id_of(&e["user_id"])
+                    .and_then(|u| users.get(&u).cloned())
+                    .unwrap_or_default(),
+                target: target_id.and_then(|t| users.get(&t).cloned()),
+                target_id,
+                reason: e["reason"].as_str().map(str::to_owned),
+            })
+        })
+        .take(AUDIT_PAGE)
+        .collect();
+    AuditPage { entries, full }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +482,23 @@ mod tests {
         assert_eq!(list[0].name, "A");
         assert_eq!(list[0].roles, vec![Snowflake(7)]);
         assert_eq!(list[0].joined_ms, Some(1_767_312_000_000));
+    }
+
+    #[test]
+    fn audit_log_pages() {
+        assert_eq!(
+            audit_path(Snowflake(1), Some(22), Some(Snowflake(9))),
+            "/guilds/1/audit-logs?limit=50&action_type=22&before=9"
+        );
+        let page = parse_audit(&json!({
+            "users": [{"id": "2", "username": "ana"}, {"id": "3", "username": "bo"}],
+            "audit_log_entries": [
+                {"id": "10", "action_type": 22, "user_id": "2", "target_id": "3", "reason": "x"},
+            ],
+        }));
+        assert!(!page.full);
+        assert_eq!(page.entries[0].by, "ana");
+        assert_eq!(page.entries[0].target.as_deref(), Some("bo"));
     }
 
     #[test]
