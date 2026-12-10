@@ -11,9 +11,14 @@ use super::theme::{self, INTER_MEDIUM};
 use super::{El, ui};
 use crate::app::channel_admin::{ChannelUi, reorder};
 use crate::app::context::CtxTarget;
+use crate::app::friends::FriendsUi;
 use crate::app::guild_admin::AdminUi;
-use crate::app::permissions::{BAN_MEMBERS, KICK_MEMBERS, MODERATE_MEMBERS};
+use crate::app::people::{PeopleKind, PeopleUi};
+use crate::app::permissions::{
+    BAN_MEMBERS, CHANGE_NICKNAME, KICK_MEMBERS, MANAGE_NICKNAMES, MODERATE_MEMBERS,
+};
 use crate::app::role_admin::{ModKind, RoleUi};
+use crate::app::voice::VoiceUi;
 use crate::app::{App, Ui, input};
 use crate::net::extras::{MuteDuration, NotifyLevel};
 use crate::net::model::*;
@@ -148,6 +153,11 @@ fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
             Ui::MentionUser(user),
         ));
     }
+    let people = people_rows(app, user, guild);
+    if !people.is_empty() {
+        rows.push(Row::Separator);
+        rows.extend(people);
+    }
     if let Some(g) = guild {
         rows.extend(member_rows(app, g, user));
     }
@@ -167,6 +177,109 @@ fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
             tr("Copy User ID"),
             Ui::CopyToClipboard(user.to_string()),
         ));
+    }
+    rows
+}
+
+/// Message / call / friend / block / note / nickname items of a user menu.
+/// Each action starts only from its own click; the risky ones (remove a
+/// friend, block) open a confirmation first.
+fn people_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
+    let me = app.chat.me_id() == Some(user);
+    let mut rows = Vec::new();
+    if !me {
+        rows.push(Row::item(
+            Icon::MessageCircle,
+            tr("Message"),
+            Ui::Friends(FriendsUi::Message(user)),
+        ));
+        if let Some(dm) = app.dm_with(user) {
+            rows.push(Row::item(
+                Icon::Phone,
+                tr("Call"),
+                Ui::Voice(VoiceUi::StartCall(dm)),
+            ));
+        }
+        let bot = app.chat.users.get(&user).is_some_and(|u| u.bot);
+        let ask = |k: PeopleKind| Ui::People(PeopleUi::Ask(k));
+        match app.chat.relationship(user) {
+            Some(RelationshipKind::Friend) => {
+                rows.push(Row::item(
+                    Icon::Pencil,
+                    tr("Edit Friend Nickname"),
+                    ask(PeopleKind::FriendNick(user)),
+                ));
+                rows.push(Row::danger(
+                    Icon::X,
+                    tr("Remove Friend"),
+                    ask(PeopleKind::RemoveFriend(user)),
+                ));
+            }
+            Some(RelationshipKind::Incoming) => rows.push(Row::item(
+                Icon::UserPlus,
+                tr("Accept Friend Request"),
+                Ui::Friends(FriendsUi::Add(user)),
+            )),
+            Some(RelationshipKind::Outgoing) => rows.push(Row::item(
+                Icon::X,
+                tr("Cancel Friend Request"),
+                Ui::Friends(FriendsUi::Remove(user)),
+            )),
+            Some(RelationshipKind::Blocked) => {}
+            Some(RelationshipKind::Implicit) | None if !bot => rows.push(Row::item(
+                Icon::UserPlus,
+                tr("Add Friend"),
+                Ui::Friends(FriendsUi::Add(user)),
+            )),
+            Some(RelationshipKind::Implicit) | None => {}
+        }
+        if app.chat.relationship(user) == Some(RelationshipKind::Blocked) {
+            rows.push(Row::item(
+                Icon::UserRound,
+                tr("Unblock"),
+                Ui::People(PeopleUi::Unblock(user)),
+            ));
+        } else {
+            rows.push(Row::danger(
+                Icon::X,
+                tr("Block"),
+                ask(PeopleKind::Block(user)),
+            ));
+        }
+        rows.push(Row::item(
+            Icon::MessageSquareText,
+            tr("Note"),
+            ask(PeopleKind::Note(user)),
+        ));
+        let ignored = app.people.ignored.contains(&user);
+        rows.push(Row::item(
+            Icon::EyeOff,
+            if ignored {
+                tr("Unignore")
+            } else {
+                tr("Ignore")
+            },
+            Ui::People(PeopleUi::Ignore(user, !ignored)),
+        ));
+    }
+    if let Some(g) = guild {
+        let bit = if me {
+            CHANGE_NICKNAME
+        } else {
+            MANAGE_NICKNAMES
+        };
+        let allowed = if me {
+            app.chat.can_in_guild(g, bit)
+        } else {
+            app.can_moderate(g, user, bit)
+        };
+        if allowed {
+            rows.push(Row::item(
+                Icon::Pencil,
+                tr("Change Nickname"),
+                Ui::People(PeopleUi::Ask(PeopleKind::Nick { guild: g, user })),
+            ));
+        }
     }
     rows
 }
@@ -582,4 +695,61 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
     }
     rows.push(Row::Separator);
     rows
+}
+
+#[cfg(test)]
+mod people_tests {
+    use super::*;
+    use crate::mock::ME;
+
+    fn labels(rows: &[Row]) -> Vec<&str> {
+        rows.iter()
+            .filter_map(|r| match r {
+                Row::Item { label, .. } => Some(label.as_str()),
+                Row::Separator => None,
+            })
+            .collect()
+    }
+
+    fn app() -> App {
+        App::boot(crate::config::Config::for_tests()).0
+    }
+
+    #[test]
+    fn friend_menu_offers_message_call_remove_block_and_note() {
+        let app = app();
+        let rows = user_rows(&app, Snowflake(2), None);
+        let l = labels(&rows);
+        for want in [
+            "Message",
+            "Edit Friend Nickname",
+            "Remove Friend",
+            "Block",
+            "Note",
+        ] {
+            assert!(l.contains(&want), "{want} missing in {l:?}");
+        }
+        assert!(!l.contains(&"Add Friend"));
+    }
+
+    #[test]
+    fn strangers_and_requests_get_the_matching_friend_item() {
+        let app = app();
+        let incoming = user_rows(&app, Snowflake(7), None);
+        assert!(labels(&incoming).contains(&"Accept Friend Request"));
+        let outgoing = user_rows(&app, Snowflake(8), None);
+        assert!(labels(&outgoing).contains(&"Cancel Friend Request"));
+        let implicit = user_rows(&app, Snowflake(9), None);
+        assert!(labels(&implicit).contains(&"Add Friend"));
+    }
+
+    #[test]
+    fn own_menu_has_no_friend_or_block_items() {
+        let app = app();
+        let rows = user_rows(&app, ME, None);
+        let l = labels(&rows);
+        for no in ["Message", "Block", "Note", "Add Friend"] {
+            assert!(!l.contains(&no), "{no} in {l:?}");
+        }
+    }
 }

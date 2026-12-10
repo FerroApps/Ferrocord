@@ -21,6 +21,7 @@ pub mod login;
 pub mod markdown;
 pub mod members;
 mod message_actions;
+pub mod people;
 pub mod plugins;
 pub mod poll;
 pub mod popovers;
@@ -126,7 +127,11 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(server_settings::screen(app).unwrap_or_else(empty));
     layers.push(server_settings::dialog(app).unwrap_or_else(empty));
     layers.push(channel_admin::view(app).unwrap_or_else(empty));
-    layers.push(roles::dialog(app).unwrap_or_else(empty));
+    layers.push(
+        roles::dialog(app)
+            .or_else(|| people::dialog(app))
+            .unwrap_or_else(empty),
+    );
     layers.push(match &app.pending_link {
         Some(url) => leave_dialog(t, url),
         None => empty(),

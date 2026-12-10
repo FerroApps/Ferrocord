@@ -17,7 +17,7 @@ use crate::app::friends::{
 };
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
-use crate::net::cosmetics::ActivityKind;
+use crate::net::cosmetics::{self, Activity, ActivityKind};
 use crate::net::model::{Channel, ChannelKind, Presence, RelationshipKind, UserId};
 
 fn fu(f: FriendsUi) -> Message {
@@ -234,22 +234,37 @@ fn action<'a>(app: &'a App, i: Icon, tip: &'static str, msg: Option<FriendsUi>) 
     .into()
 }
 
-/// Second line of a friend row: custom status, else the presence.
+/// "Playing X" / "Listening to Y" for the lead activity of a friend.
+fn activity_line(list: &[Activity]) -> Option<String> {
+    let a = cosmetics::headline(list)?;
+    let verb = a.kind.verb();
+    Some(if verb.is_empty() {
+        a.name.clone()
+    } else {
+        format!("{verb} {}", a.name)
+    })
+}
+
+/// Second line of a friend row: custom status, else the lead activity,
+/// else the presence.
 fn status_line(app: &App, r: &FriendRow) -> String {
     match r.kind {
         RelationshipKind::Incoming => tr("Incoming Friend Request").into(),
         RelationshipKind::Outgoing => tr("Outgoing Friend Request").into(),
         RelationshipKind::Implicit | RelationshipKind::Blocked => r.username.clone(),
         RelationshipKind::Friend => {
-            let custom = app.chat.activities.get(&r.user).and_then(|v| {
+            let acts = app.chat.activities.get(&r.user).map(Vec::as_slice);
+            let custom = acts.and_then(|v| {
                 v.iter()
                     .find(|a| a.kind == ActivityKind::Custom)
                     .and_then(|a| a.state.clone())
             });
-            custom.unwrap_or_else(|| match app.chat.presence_of(r.user) {
-                Presence::Offline => tr("Offline").into(),
-                s => s.label().into(),
-            })
+            custom
+                .or_else(|| acts.and_then(activity_line))
+                .unwrap_or_else(|| match app.chat.presence_of(r.user) {
+                    Presence::Offline => tr("Offline").into(),
+                    s => s.label().into(),
+                })
         }
     }
 }

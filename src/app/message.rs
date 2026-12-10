@@ -306,6 +306,8 @@ pub enum Ui {
     Settings(super::settings::SettingsUi),
     /// Friends page, Message Requests, conversation switcher.
     Friends(super::friends::FriendsUi),
+    /// Remove / block / notes / nicknames of other people.
+    People(super::people::PeopleUi),
 }
 
 /// Completion of a `Task`.
@@ -395,6 +397,8 @@ pub enum Done {
     Settings(Box<super::settings::SettingsDone>),
     /// Friends / Message Requests calls.
     Friends(Box<super::friends::FriendsDone>),
+    /// Block / note / nickname calls.
+    People(Box<super::people::PeopleDone>),
     Upload {
         id: u64,
         event: UploadEvent,

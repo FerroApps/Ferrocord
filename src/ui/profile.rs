@@ -271,6 +271,9 @@ fn body<'a>(
         if guild.is_some() && !pr.roles.is_empty() {
             sections = sections.push(section(app, tr("ROLES"), roles(app, pr, guild)));
         }
+        if !pr.connections.is_empty() {
+            sections = sections.push(section(app, tr("CONNECTIONS"), connections(app, pr)));
+        }
         if !pr.mutual_guilds.is_empty() || pr.mutual_friends_count > 0 {
             sections = sections.push(mutual(app, pr));
         }
@@ -523,6 +526,73 @@ fn mutual<'a>(app: &'a App, pr: &Profile) -> El<'a> {
     col.into()
 }
 
+/// Display name of a connection service (`kind` is Discord's key).
+pub fn service_label(kind: &str) -> String {
+    let known = match kind {
+        "github" => "GitHub",
+        "steam" => "Steam",
+        "twitter" => "X",
+        "youtube" => "YouTube",
+        "twitch" => "Twitch",
+        "spotify" => "Spotify",
+        "reddit" => "Reddit",
+        "xbox" => "Xbox",
+        "playstation" => "PlayStation",
+        "battlenet" => "Battle.net",
+        "epicgames" => "Epic Games",
+        "tiktok" => "TikTok",
+        "bluesky" => "Bluesky",
+        "mastodon" => "Mastodon",
+        "instagram" => "Instagram",
+        "facebook" => "Facebook",
+        "domain" => "Website",
+        "ebay" => "eBay",
+        "leagueoflegends" => "League of Legends",
+        "riotgames" => "Riot Games",
+        "crunchyroll" => "Crunchyroll",
+        "paypal" => "PayPal",
+        "bungie" => "Bungie",
+        _ => "",
+    };
+    if !known.is_empty() {
+        return known.to_owned();
+    }
+    let mut cs = kind.chars();
+    match cs.next() {
+        Some(c) => c.to_uppercase().chain(cs).collect(),
+        None => String::new(),
+    }
+}
+
+/// The linked accounts: service and account name, a check when verified.
+fn connections<'a>(app: &'a App, pr: &Profile) -> El<'a> {
+    let p = app.theme.palette;
+    let mut col = column![].spacing(6);
+    for c in &pr.connections {
+        let mut line = row![
+            text(service_label(&c.kind))
+                .size(13)
+                .font(INTER_SEMIBOLD)
+                .color(p.text_secondary),
+            text(c.name.clone())
+                .size(14)
+                .color(p.text_normal)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if c.verified {
+            line = line.push(super::icons::icon(
+                super::icons::Icon::Check,
+                14.0,
+                p.accent,
+            ));
+        }
+        col = col.push(line);
+    }
+    col.into()
+}
+
 /// The profile-effect layers over the card, scaled so the effect canvas
 /// spans the card width.
 fn effect_overlay<'a>(app: &'a App, width: f32) -> El<'a> {
@@ -563,4 +633,18 @@ fn effect_overlay<'a>(app: &'a App, width: f32) -> El<'a> {
         );
     }
     stack.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::service_label;
+
+    #[test]
+    fn services_get_their_brand_name() {
+        assert_eq!(service_label("github"), "GitHub");
+        assert_eq!(service_label("twitter"), "X");
+        // Unknown services fall back to the capitalised key.
+        assert_eq!(service_label("newservice"), "Newservice");
+        assert_eq!(service_label(""), "");
+    }
 }
