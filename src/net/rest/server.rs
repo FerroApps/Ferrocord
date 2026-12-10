@@ -57,6 +57,54 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `POST /guilds/{g}/stickers` (multipart). `kind` is `png` or `gif`.
+    pub async fn create_sticker(
+        &self,
+        guild: GuildId,
+        name: &str,
+        tags: &str,
+        kind: &str,
+        file: &[u8],
+    ) -> Result<Sticker> {
+        let boundary = super::multipart_boundary();
+        let body = sticker_form(&boundary, name, tags, kind, file);
+        let path = format!("/guilds/{guild}/stickers");
+        let v = self
+            .send_with(Method::POST, &path, |req| {
+                req.header(
+                    reqwest::header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(body.clone())
+            })
+            .await?;
+        serde_json::from_value::<crate::net::types::WireSticker>(v)
+            .map(Into::into)
+            .map_err(|_| Error::Protocol("sticker answer without a sticker".into()))
+    }
+
+    /// `PATCH /guilds/{g}/stickers/{s}`.
+    pub async fn rename_sticker(&self, guild: GuildId, id: Snowflake, name: &str) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/stickers/{id}"),
+            Some(json!({ "name": name })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `DELETE /guilds/{g}/stickers/{s}`.
+    pub async fn delete_sticker(&self, guild: GuildId, id: Snowflake) -> Result<()> {
+        self.request(
+            Method::DELETE,
+            &format!("/guilds/{guild}/stickers/{id}"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `GET /guilds/{g}/bans` — up to the first [`BANS_MAX`].
     pub async fn guild_bans(&self, guild: GuildId) -> Result<Vec<Ban>> {
         let v = self
@@ -79,6 +127,30 @@ impl RestClient {
         .await
         .map(|_| ())
     }
+}
+
+/// The multipart body of a new sticker.
+fn sticker_form(boundary: &str, name: &str, tags: &str, kind: &str, file: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (field, value) in [("name", name), ("description", ""), ("tags", tags)] {
+        // A line break would let a value start another part.
+        let value = value.replace(['\r', '\n'], " ");
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sticker.{kind}\"\r\nContent-Type: image/{kind}\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(file);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
 }
 
 fn id_of(v: &Value) -> Option<Snowflake> {
@@ -176,6 +248,15 @@ pub fn parse_guild_info(v: &Value) -> GuildInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sticker_form_keeps_values_in_their_parts() {
+        let body = sticker_form("B", "cat\r\n--B", "smile", "png", b"PNG");
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("name=\"name\"\r\n\r\ncat  --B\r\n"));
+        assert!(text.contains("filename=\"sticker.png\""));
+        assert!(text.ends_with("PNG\r\n--B--\r\n"));
+    }
 
     #[test]
     fn guild_info_is_parsed() {

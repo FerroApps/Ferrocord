@@ -2967,6 +2967,13 @@ impl App {
         {
             urls.extend(g.emojis.iter().map(|e| emoji_url(&self.cfg.cdn_url, e.id)));
         }
+        if let Some(f) = &self.admin.settings
+            && self.admin.page == role_admin::SettingsPage::Stickers
+            && let Some(g) = self.chat.guild(f.guild)
+        {
+            let cdn = &self.cfg.cdn_url;
+            urls.extend(g.stickers.iter().filter_map(|s| s.image_url(cdn)));
+        }
         if self.sticker_picker.is_some() {
             for g in &self.chat.guilds {
                 urls.extend(

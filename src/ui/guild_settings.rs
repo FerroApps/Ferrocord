@@ -13,7 +13,7 @@ use super::{El, ui};
 use crate::app::channel_settings::Fetch;
 use crate::app::guild_admin::{IconChange, SettingsForm};
 use crate::app::guild_settings::{
-    AFK_TIMEOUTS, BanUi, Choice, Confirm, EmojiUi, OverviewUi, ServerUi,
+    AFK_TIMEOUTS, BanUi, Choice, Confirm, EmojiUi, OverviewUi, ServerUi, StickerUi,
 };
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
@@ -357,6 +357,59 @@ pub(super) fn emojis_page(app: &App, g: GuildId) -> El<'_> {
     col.into()
 }
 
+pub(super) fn stickers_page(app: &App, g: GuildId) -> El<'_> {
+    let state = &app.admin.server.stickers;
+    let upload = (state.can_upload() && !app.admin.server.busy)
+        .then_some(Ui::Server(StickerUi::Upload.into()));
+    let mut col = column![
+        title(app, tr("Stickers")),
+        note(app, tr("PNG, APNG or GIF of 320×320, 512 KB at most.")),
+        row![
+            field(app, tr("Sticker name"), &state.name, |s| su(
+                StickerUi::NewName(s)
+            )),
+            field(app, tr("Related emoji"), &state.tags, |s| su(
+                StickerUi::NewTags(s)
+            )),
+            primary(app, tr("Upload Sticker"), upload),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+        error_line(app, &app.admin.server.error),
+    ]
+    .spacing(12);
+    let stickers = app
+        .chat
+        .guild(g)
+        .map(|x| x.stickers.as_slice())
+        .unwrap_or(&[]);
+    if stickers.is_empty() {
+        col = col.push(note(app, tr("This server has no stickers.")));
+    }
+    for s in stickers {
+        let renaming = state
+            .renaming
+            .as_ref()
+            .filter(|(id, _)| *id == s.id)
+            .map(|(_, n)| n.as_str());
+        let url = s.image_url(&app.cfg.cdn_url);
+        col = col.push(asset_row(
+            app,
+            thumb(app, url.as_deref().and_then(|u| app.image(u))),
+            &s.name,
+            renaming,
+            [
+                su(StickerUi::Edit(Some(s.id))),
+                su(StickerUi::SaveName),
+                su(StickerUi::Edit(None)),
+                su(StickerUi::AskDelete(s.id)),
+            ],
+            |new| su(StickerUi::Rename(new)),
+        ));
+    }
+    col.into()
+}
+
 /// The question asked before a destructive change.
 pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
     let t = &app.theme;
@@ -393,6 +446,19 @@ pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
                 tr("Delete Emoji"),
                 trf(
                     tr("Delete the emoji {name}? This cannot be undone."),
+                    &[("name", &name)],
+                ),
+                tr("Delete"),
+            )
+        }
+        Confirm::DeleteSticker(id) => {
+            let name = guild
+                .and_then(|g| g.stickers.iter().find(|s| s.id == *id))
+                .map_or_else(String::new, |s| s.name.clone());
+            (
+                tr("Delete Sticker"),
+                trf(
+                    tr("Delete the sticker {name}? This cannot be undone."),
                     &[("name", &name)],
                 ),
                 tr("Delete"),

@@ -58,6 +58,7 @@ pub fn screen(app: &App) -> Option<El<'_>> {
                 SettingsPage::Overview => overview(app, f),
                 SettingsPage::Roles => super::roles::page(app, f.guild),
                 SettingsPage::Emojis => super::guild_settings::emojis_page(app, f.guild),
+                SettingsPage::Stickers => super::guild_settings::stickers_page(app, f.guild),
                 SettingsPage::Bans => super::guild_settings::bans_page(app),
             })
             .max_width(theme::SETTINGS_CONTENT_MAX_W)

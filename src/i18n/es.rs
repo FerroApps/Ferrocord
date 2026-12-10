@@ -2767,4 +2767,27 @@ pub static ES: &[(&str, &str)] = &[
         "Delete the emoji {name}? This cannot be undone.",
         "¿Eliminar el emoji {name}? No se puede deshacer.",
     ),
+    ("Choose a sticker image", "Elige una imagen para el sticker"),
+    (
+        "Sticker names need at least 2 characters.",
+        "Los nombres de sticker necesitan al menos 2 caracteres.",
+    ),
+    ("Pick a PNG or GIF image.", "Elige una imagen PNG o GIF."),
+    ("Stickers", "Stickers"),
+    (
+        "PNG, APNG or GIF of 320×320, 512 KB at most.",
+        "PNG, APNG o GIF de 320×320, 512 KB como máximo.",
+    ),
+    ("Sticker name", "Nombre del sticker"),
+    ("Related emoji", "Emoji relacionado"),
+    ("Upload Sticker", "Subir sticker"),
+    (
+        "This server has no stickers.",
+        "Este servidor no tiene stickers.",
+    ),
+    ("Delete Sticker", "Eliminar sticker"),
+    (
+        "Delete the sticker {name}? This cannot be undone.",
+        "¿Eliminar el sticker {name}? No se puede deshacer.",
+    ),
 ];

@@ -7,6 +7,7 @@ mod bans;
 mod emojis;
 mod files;
 mod overview;
+mod stickers;
 
 use std::future::Future;
 
@@ -16,6 +17,7 @@ pub use bans::{BanDone, BanUi, BansState};
 pub use emojis::{EmojiDone, EmojiUi, EmojisState};
 pub use files::PickedFile;
 pub use overview::{AFK_TIMEOUTS, OverviewDone, OverviewUi};
+pub use stickers::{StickerDone, StickerUi, StickersState};
 
 use super::guild_admin::admin_error_text;
 use super::permissions::{BAN_MEMBERS, MANAGE_EXPRESSIONS, MANAGE_GUILD, MANAGE_ROLES};
@@ -34,6 +36,7 @@ pub enum ServerUi {
     Bans(BanUi),
     Overview(OverviewUi),
     Emojis(EmojiUi),
+    Stickers(StickerUi),
 }
 
 /// Answers of their REST calls.
@@ -42,6 +45,7 @@ pub enum ServerDone {
     Bans(BanDone),
     Overview(OverviewDone),
     Emojis(EmojiDone),
+    Stickers(StickerDone),
 }
 
 /// One option of a drop-down list.
@@ -62,6 +66,7 @@ impl<T> std::fmt::Display for Choice<T> {
 pub enum Confirm {
     Unban(UserId),
     DeleteEmoji(Snowflake),
+    DeleteSticker(Snowflake),
 }
 
 /// State of the open page; replaced when another page is opened.
@@ -73,6 +78,7 @@ pub struct Pages {
     pub confirm: Option<Confirm>,
     pub bans: BansState,
     pub emojis: EmojisState,
+    pub stickers: StickersState,
 }
 
 impl App {
@@ -81,7 +87,7 @@ impl App {
         let bits = match page {
             SettingsPage::Overview => MANAGE_GUILD,
             SettingsPage::Roles => MANAGE_ROLES,
-            SettingsPage::Emojis => MANAGE_EXPRESSIONS,
+            SettingsPage::Emojis | SettingsPage::Stickers => MANAGE_EXPRESSIONS,
             SettingsPage::Bans => BAN_MEMBERS,
         };
         self.chat.can_in_guild(g, bits)
@@ -130,7 +136,7 @@ impl App {
         self.admin.server = Pages::default();
         match page {
             SettingsPage::Overview => self.load_guild_info(g),
-            SettingsPage::Roles | SettingsPage::Emojis => Task::none(),
+            SettingsPage::Roles | SettingsPage::Emojis | SettingsPage::Stickers => Task::none(),
             SettingsPage::Bans => self.load_bans(g),
         }
     }
@@ -145,6 +151,7 @@ impl App {
             ServerUi::Bans(u) => self.update_bans(u),
             ServerUi::Overview(u) => self.update_overview(u),
             ServerUi::Emojis(u) => self.update_emojis(u),
+            ServerUi::Stickers(u) => self.update_stickers(u),
         }
     }
 
@@ -168,6 +175,7 @@ impl App {
         match confirm {
             Confirm::Unban(user) => self.unban(g, user),
             Confirm::DeleteEmoji(id) => self.delete_emoji(g, id),
+            Confirm::DeleteSticker(id) => self.delete_sticker(g, id),
         }
     }
 
@@ -198,6 +206,7 @@ impl App {
             ServerDone::Bans(d) => self.on_bans_done(d),
             ServerDone::Overview(d) => self.on_overview_done(d),
             ServerDone::Emojis(d) => return self.on_emojis_done(guild, d),
+            ServerDone::Stickers(d) => return self.on_stickers_done(guild, d),
         }
         Task::none()
     }
