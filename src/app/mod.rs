@@ -6,6 +6,7 @@ pub mod actions;
 pub mod anim;
 mod background;
 pub mod channel_admin;
+pub mod channel_settings;
 pub mod clipboard;
 pub mod compose;
 pub mod composer;

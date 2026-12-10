@@ -21,6 +21,7 @@ pub const MENTION_EVERYONE: u64 = 1 << 17;
 pub const CHANGE_NICKNAME: u64 = 1 << 26;
 pub const MANAGE_NICKNAMES: u64 = 1 << 27;
 pub const MANAGE_ROLES: u64 = 1 << 28;
+pub const MANAGE_WEBHOOKS: u64 = 1 << 29;
 pub const MANAGE_THREADS: u64 = 1 << 34;
 pub const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
 pub const CREATE_PRIVATE_THREADS: u64 = 1 << 36;
@@ -179,6 +180,61 @@ pub fn editable() -> Vec<(&'static str, Vec<PermissionInfo>)> {
             )],
         ),
     ]
+}
+
+/// A heading and its (bit, name) permissions.
+pub type OverwriteGroup = (&'static str, Vec<(u64, &'static str)>);
+
+/// The permissions a channel overwrite offers, grouped, for a channel of
+/// `kind` (a category offers both the text and the voice ones).
+pub fn overwrite_groups(kind: ChannelKind) -> Vec<OverwriteGroup> {
+    let general = (
+        tr("General"),
+        vec![
+            (VIEW_CHANNEL, tr("View Channel")),
+            (MANAGE_CHANNELS, tr("Manage Channel")),
+            (MANAGE_ROLES, tr("Manage Permissions")),
+            (MANAGE_WEBHOOKS, tr("Manage Webhooks")),
+            (CREATE_INSTANT_INVITE, tr("Create Invite")),
+        ],
+    );
+    let messages = (
+        tr("Messages"),
+        vec![
+            (SEND_MESSAGES, tr("Send Messages")),
+            (SEND_MESSAGES_IN_THREADS, tr("Send Messages in Threads")),
+            (CREATE_PUBLIC_THREADS, tr("Create Public Threads")),
+            (CREATE_PRIVATE_THREADS, tr("Create Private Threads")),
+            (1 << 14, tr("Embed Links")),
+            (1 << 15, tr("Attach Files")),
+            (1 << 6, tr("Add Reactions")),
+            (1 << 18, tr("Use External Emoji")),
+            (
+                MENTION_EVERYONE,
+                tr("Mention @everyone, @here, and All Roles"),
+            ),
+            (MANAGE_MESSAGES, tr("Manage Messages")),
+            (MANAGE_THREADS, tr("Manage Threads")),
+            (1 << 16, tr("Read Message History")),
+            (SEND_POLLS, tr("Create Polls")),
+        ],
+    );
+    let voice = (
+        tr("Voice"),
+        vec![
+            (1 << 20, tr("Connect")),
+            (1 << 21, tr("Speak")),
+            (1 << 9, tr("Video")),
+            (MUTE_MEMBERS, tr("Mute Members")),
+            (DEAFEN_MEMBERS, tr("Deafen Members")),
+            (MOVE_MEMBERS, tr("Move Members")),
+        ],
+    );
+    match kind {
+        ChannelKind::Category => vec![general, messages, voice],
+        ChannelKind::Voice | ChannelKind::Stage => vec![general, voice],
+        _ => vec![general, messages],
+    }
 }
 
 /// Highest role position of a member: `None` for the owner (above every

@@ -278,6 +278,8 @@ pub struct WireChannel {
     pub user_limit: Option<u32>,
     #[serde(default)]
     pub rtc_region: Option<String>,
+    #[serde(default)]
+    pub default_auto_archive_duration: Option<u32>,
     #[serde(rename = "type", default)]
     pub kind: u8,
     #[serde(default)]
@@ -410,6 +412,7 @@ impl WireChannel {
                     user_limit: self.user_limit.unwrap_or(0),
                     region: self.rtc_region,
                 },
+                default_auto_archive: self.default_auto_archive_duration.unwrap_or(0),
             },
             users,
         )

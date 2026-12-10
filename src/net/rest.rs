@@ -19,6 +19,7 @@ use crate::auth::secrets::Secret;
 use crate::error::{Error, Result};
 
 mod access;
+pub mod channel_settings;
 mod ext;
 mod friends;
 pub mod guild;
@@ -556,18 +557,23 @@ impl RestClient {
     }
 
     /// `POST /channels/{c}/messages/{m}/threads` — a public thread on a
-    /// message, archived after three days without activity. Returns its id.
+    /// message, archived after `archive_minutes` without activity. Returns
+    /// its id.
     pub async fn create_thread(
         &self,
         channel: ChannelId,
         message: MessageId,
         name: &str,
+        archive_minutes: u32,
     ) -> Result<ChannelId> {
         let v = self
             .request(
                 Method::POST,
                 &format!("/channels/{channel}/messages/{message}/threads"),
-                Some(serde_json::json!({ "name": name, "auto_archive_duration": 4320 })),
+                Some(serde_json::json!({
+                    "name": name,
+                    "auto_archive_duration": archive_minutes,
+                })),
             )
             .await?;
         // A thread started from a message has the message's id.
@@ -579,7 +585,12 @@ impl RestClient {
 
     /// `POST /channels/{c}/threads` — a public thread without a starter
     /// message. Returns its id.
-    pub async fn create_channel_thread(&self, channel: ChannelId, name: &str) -> Result<ChannelId> {
+    pub async fn create_channel_thread(
+        &self,
+        channel: ChannelId,
+        name: &str,
+        archive_minutes: u32,
+    ) -> Result<ChannelId> {
         let v = self
             .request(
                 Method::POST,
@@ -587,7 +598,7 @@ impl RestClient {
                 Some(serde_json::json!({
                     "name": name,
                     "type": 11,
-                    "auto_archive_duration": 4320,
+                    "auto_archive_duration": archive_minutes,
                 })),
             )
             .await?;

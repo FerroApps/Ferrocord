@@ -3,7 +3,7 @@
 //! the dialog opens.
 
 use iced::widget::{
-    Space, button, column, container, pick_list, radio, row, slider, text, text_input,
+    Space, button, column, container, pick_list, radio, row, scrollable, slider, text, text_input,
 };
 use iced::{Alignment, Length, Padding};
 
@@ -13,9 +13,10 @@ use super::settings::{note, toggle};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::channel_admin::{
-    ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, max_bitrate_kbps,
-    parent_choices, region_choices,
+    ArchiveChoice, ChannelDialog, ChannelUi, CreateForm, DeleteConfirm, EditForm, SlowmodeChoice,
+    archive_choices, max_bitrate_kbps, parent_choices, region_choices, slowmode_choices,
 };
+use crate::app::channel_settings::ChannelTab;
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
@@ -39,7 +40,7 @@ pub fn view(app: &App) -> Option<El<'_>> {
     Some(modal(body, Ui::Channel(ChannelUi::Close)))
 }
 
-fn title_row<'a>(app: &'a App, title: String, sub: Option<String>) -> El<'a> {
+pub(super) fn title_row<'a>(app: &'a App, title: String, sub: Option<String>) -> El<'a> {
     let t = &app.theme;
     let p = t.palette;
     let mut col = column![
@@ -87,6 +88,7 @@ fn kind_icon(kind: ChannelKind) -> Icon {
     match kind {
         ChannelKind::Voice | ChannelKind::Stage => Icon::Volume2,
         ChannelKind::Announcement => Icon::Megaphone,
+        ChannelKind::Forum => Icon::MessageSquareText,
         ChannelKind::Category => Icon::Folder,
         _ => Icon::Hash,
     }
@@ -137,6 +139,13 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
                 label(app, tr("Channel Type")),
                 choice(NewKind::Text, tr("Text"), Icon::Hash),
                 choice(NewKind::Voice, tr("Voice"), Icon::Volume2),
+                choice(NewKind::Announcement, tr("Announcement"), Icon::Megaphone),
+                choice(NewKind::Forum, tr("Forum"), Icon::MessageSquareText),
+                choice(NewKind::Stage, tr("Stage"), Icon::Users),
+                note(
+                    app,
+                    tr("Announcement, forum and stage channels need a Community server.")
+                ),
             ]
             .spacing(8),
         );
@@ -155,6 +164,9 @@ fn create<'a>(app: &'a App, f: &'a CreateForm) -> El<'a> {
     let kind = match f.kind {
         NewKind::Text => ChannelKind::Text,
         NewKind::Voice => ChannelKind::Voice,
+        NewKind::Announcement => ChannelKind::Announcement,
+        NewKind::Stage => ChannelKind::Stage,
+        NewKind::Forum => ChannelKind::Forum,
         NewKind::Category => ChannelKind::Category,
     };
     col = col.push(
@@ -210,8 +222,34 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
         tr("Channel")
     };
     let guild = app.chat.channels.get(&f.channel).and_then(|c| c.guild_id);
-    let mut col = column![
-        title_row(app, trf(tr("Edit {what}"), &[("what", &what)]), None),
+    if let Some(question) = &f.confirm {
+        return super::channel_settings::confirm(app, f, question);
+    }
+    let mut col = column![title_row(
+        app,
+        trf(tr("Edit {what}"), &[("what", &what)]),
+        None
+    )];
+    if let Some(bar) = super::channel_settings::tab_bar(app, f) {
+        col = col.push(bar);
+    }
+    match f.tab {
+        ChannelTab::Overview => {}
+        ChannelTab::Permissions => {
+            let page = super::channel_settings::permissions_page(app, f);
+            return card(app, col.push(page), 640.0);
+        }
+        ChannelTab::Invites => {
+            let page = super::channel_settings::invites_page(app, f);
+            return card(app, col.push(page), 560.0);
+        }
+        ChannelTab::Integrations => {
+            let page = super::channel_settings::integrations_page(app, f);
+            return card(app, col.push(page), 560.0);
+        }
+    }
+    let mut fields = column![].spacing(16);
+    fields = fields.push(
         column![
             label(
                 app,
@@ -230,9 +268,9 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             ),
         ]
         .spacing(8),
-    ];
+    );
     if f.has_topic() {
-        col = col.push(
+        fields = fields.push(
             column![
                 label(app, tr("Channel Topic")),
                 text_input(tr("Let everyone know how to use this channel!"), &f.topic)
@@ -251,7 +289,7 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
     {
         let choices = parent_choices(&app.chat, g);
         let selected = choices.iter().find(|c| c.id == f.parent).cloned();
-        col = col.push(
+        fields = fields.push(
             column![
                 label(app, tr("Category")),
                 pick_list(choices, selected, |c| cu(ChannelUi::EditParent(c)))
@@ -262,7 +300,7 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
         );
     }
     if f.has_topic() {
-        col = col.push(toggle(
+        fields = fields.push(toggle(
             app,
             tr("Age-Restricted Channel"),
             tr("Users will need to confirm they are of legal age to view the content in this channel."),
@@ -270,9 +308,53 @@ fn edit<'a>(app: &'a App, f: &'a EditForm) -> El<'a> {
             cu(ChannelUi::EditNsfw(!f.nsfw)),
         ));
     }
-    if matches!(f.kind, ChannelKind::Voice | ChannelKind::Stage) {
-        col = col.push(voice_settings(app, f));
+    if f.has_slowmode() {
+        fields = fields.push(
+            column![
+                label(app, tr("Slowmode")),
+                pick_list(
+                    slowmode_choices(f.slowmode),
+                    Some(SlowmodeChoice(f.slowmode)),
+                    |c: SlowmodeChoice| cu(ChannelUi::EditSlowmode(c.0))
+                )
+                .text_size(t.metrics.font_s)
+                .width(Length::Fill),
+                note(
+                    app,
+                    tr("Members can send one message in this time, unless they can bypass it.")
+                ),
+            ]
+            .spacing(8),
+        );
     }
+    if f.has_auto_archive() {
+        fields = fields.push(
+            column![
+                label(app, tr("Default Auto-Archive")),
+                pick_list(
+                    archive_choices(),
+                    Some(ArchiveChoice(f.auto_archive)),
+                    |c: ArchiveChoice| cu(ChannelUi::EditAutoArchive(c.0))
+                )
+                .text_size(t.metrics.font_s)
+                .width(Length::Fill),
+                note(
+                    app,
+                    tr("New threads are archived after this time without activity.")
+                ),
+            ]
+            .spacing(8),
+        );
+    }
+    if matches!(f.kind, ChannelKind::Voice | ChannelKind::Stage) {
+        fields = fields.push(voice_settings(app, f));
+    }
+    col = col.push(
+        container(scrollable(
+            container(fields).padding(Padding::default().right(12)),
+        ))
+        .max_height(super::channel_settings::TAB_HEIGHT),
+    );
     col = col.push(error_line(app, &f.error));
     col = col.push(
         row![
