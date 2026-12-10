@@ -41,11 +41,12 @@ pub enum SettingsPage {
     Bans,
     AuditLog,
     AutoMod,
+    Safety,
 }
 
 impl SettingsPage {
     /// Every page, in the order of the sidebar.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Overview,
         Self::Roles,
         Self::Emojis,
@@ -55,6 +56,7 @@ impl SettingsPage {
         Self::Bans,
         Self::AuditLog,
         Self::AutoMod,
+        Self::Safety,
     ];
 
     pub fn label(self) -> &'static str {
@@ -68,6 +70,7 @@ impl SettingsPage {
             Self::Bans => tr("Bans"),
             Self::AuditLog => tr("Audit Log"),
             Self::AutoMod => tr("AutoMod"),
+            Self::Safety => tr("Safety Setup"),
         }
     }
 }
@@ -425,7 +428,7 @@ impl App {
                 if self.can_open_page(g, p) {
                     self.admin.page = p;
                     self.admin.roles = RolesPage::default();
-                    if p == SettingsPage::Overview
+                    if matches!(p, SettingsPage::Overview | SettingsPage::Safety)
                         && let Some(f) = self.admin.settings.as_mut()
                     {
                         f.reset();

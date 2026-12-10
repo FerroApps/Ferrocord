@@ -2901,4 +2901,31 @@ pub static ES: &[(&str, &str)] = &[
         "Delete the AutoMod rule {name}? This cannot be undone.",
         "¿Eliminar la regla de AutoMod {name}? No se puede deshacer.",
     ),
+    ("Safety Setup", "Seguridad"),
+    ("Verification Level", "Nivel de verificación"),
+    ("Low: verified email", "Bajo: correo verificado"),
+    (
+        "Medium: registered for 5 minutes",
+        "Medio: registrado hace 5 minutos",
+    ),
+    (
+        "High: member for 10 minutes",
+        "Alto: miembro desde hace 10 minutos",
+    ),
+    ("Highest: verified phone", "Máximo: teléfono verificado"),
+    ("Sensitive Media Filter", "Filtro de contenido sensible"),
+    ("Don't scan any media", "No analizar nada"),
+    (
+        "Scan members without roles",
+        "Analizar a miembros sin roles",
+    ),
+    ("Scan all members", "Analizar a todos"),
+    ("Pause for 24 hours", "Pausar 24 horas"),
+    (
+        "Direct messages between members",
+        "Mensajes directos entre miembros",
+    ),
+    ("Resume", "Reanudar"),
+    ("Paused until {time}", "En pausa hasta {time}"),
+    ("Allowed", "Permitido"),
 ];

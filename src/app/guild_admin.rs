@@ -198,6 +198,9 @@ impl SettingsForm {
                 (now.system_channel != was.system_channel).then_some(now.system_channel);
             edit.notifications =
                 (now.notifications != was.notifications).then_some(now.notifications);
+            edit.verification = (now.verification != was.verification).then_some(now.verification);
+            edit.content_filter =
+                (now.content_filter != was.content_filter).then_some(now.content_filter);
         }
         edit
     }

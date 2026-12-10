@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use super::channel_settings::{Invite, parse_invites};
+use super::guild::iso_utc;
 use super::{Method, RestClient};
 use crate::error::{Error, Result};
 use crate::net::model::*;
@@ -233,6 +234,26 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `PUT /guilds/{g}/incident-actions` — pauses invites and direct
+    /// messages between members until the given times (`None` resumes).
+    pub async fn set_incident_actions(
+        &self,
+        guild: GuildId,
+        invites_until_ms: Option<u64>,
+        dms_until_ms: Option<u64>,
+    ) -> Result<()> {
+        self.request(
+            Method::PUT,
+            &format!("/guilds/{guild}/incident-actions"),
+            Some(json!({
+                "invites_disabled_until": invites_until_ms.map(iso_utc),
+                "dms_disabled_until": dms_until_ms.map(iso_utc),
+            })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `GET /guilds/{g}/bans` — up to the first [`BANS_MAX`].
     pub async fn guild_bans(&self, guild: GuildId) -> Result<Vec<Ban>> {
         let v = self
@@ -342,6 +363,13 @@ pub struct GuildInfo {
     pub notifications: u8,
     pub banner: bool,
     pub splash: bool,
+    /// 0 (none) to 4 (verified phone).
+    pub verification: u8,
+    /// 0 = off, 1 = members without roles, 2 = everyone.
+    pub content_filter: u8,
+    /// Until when invites / direct messages are paused (Unix ms).
+    pub invites_paused_ms: Option<u64>,
+    pub dms_paused_ms: Option<u64>,
 }
 
 impl std::fmt::Debug for GuildInfo {
@@ -370,6 +398,10 @@ pub fn parse_guild_info(v: &Value) -> GuildInfo {
         notifications: level(&v["default_message_notifications"]),
         banner: v["banner"].is_string(),
         splash: v["splash"].is_string(),
+        verification: level(&v["verification_level"]),
+        content_filter: level(&v["explicit_content_filter"]),
+        invites_paused_ms: millis(&v["incidents_data"]["invites_disabled_until"]),
+        dms_paused_ms: millis(&v["incidents_data"]["dms_disabled_until"]),
     }
 }
 

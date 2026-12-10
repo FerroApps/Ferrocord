@@ -62,6 +62,7 @@ pub fn screen(app: &App) -> Option<El<'_>> {
                 SettingsPage::Members => super::guild_settings::members_page(app, f.guild),
                 SettingsPage::Invites => super::guild_settings::invites_page(app),
                 SettingsPage::Bans => super::guild_settings::bans_page(app),
+                SettingsPage::Safety => super::guild_settings::safety_page(app, f),
                 SettingsPage::AutoMod => super::guild_settings::automod_page(app),
                 SettingsPage::AuditLog => super::guild_settings::audit_page(app, f.guild),
             })
@@ -79,7 +80,9 @@ pub fn screen(app: &App) -> Option<El<'_>> {
             .height(Length::Fill),
     ];
     match app.admin.page {
-        SettingsPage::Overview if f.dirty() => body = body.push(unsaved_bar(app, f)),
+        SettingsPage::Overview | SettingsPage::Safety if f.dirty() => {
+            body = body.push(unsaved_bar(app, f));
+        }
         SettingsPage::Roles => {
             if let Some(bar) = super::roles::unsaved_bar(app) {
                 body = body.push(bar);

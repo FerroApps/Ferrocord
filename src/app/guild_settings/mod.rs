@@ -116,7 +116,10 @@ impl App {
             SettingsPage::Overview => MANAGE_GUILD,
             SettingsPage::Roles => MANAGE_ROLES,
             SettingsPage::Emojis | SettingsPage::Stickers => MANAGE_EXPRESSIONS,
-            SettingsPage::Members | SettingsPage::Invites | SettingsPage::AutoMod => MANAGE_GUILD,
+            SettingsPage::Members
+            | SettingsPage::Invites
+            | SettingsPage::AutoMod
+            | SettingsPage::Safety => MANAGE_GUILD,
             SettingsPage::Bans => BAN_MEMBERS,
             SettingsPage::AuditLog => VIEW_AUDIT_LOG,
         };
@@ -165,7 +168,7 @@ impl App {
     pub(super) fn load_page(&mut self, g: GuildId, page: SettingsPage) -> Task<Message> {
         self.admin.server = Pages::default();
         match page {
-            SettingsPage::Overview => self.load_guild_info(g),
+            SettingsPage::Overview | SettingsPage::Safety => self.load_guild_info(g),
             SettingsPage::Roles | SettingsPage::Emojis | SettingsPage::Stickers => Task::none(),
             SettingsPage::Members => self.load_members(g),
             SettingsPage::Invites => self.load_server_invites(g),

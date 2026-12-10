@@ -789,6 +789,87 @@ pub(super) fn automod_page(app: &App) -> El<'_> {
     col.into()
 }
 
+/// Verification level, media filter and the pauses against raids.
+pub(super) fn safety_page<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
+    let mut col = column![title(app, tr("Safety Setup"))].spacing(20);
+    if f.info.is_none() {
+        col = col.push(error_line(app, &f.error));
+        return col.push(note(app, tr("Loading…"))).into();
+    }
+    let choices = |names: &[&'static str]| -> Vec<Choice<u8>> {
+        names
+            .iter()
+            .zip(0..)
+            .map(|(name, value)| Choice {
+                value,
+                label: tr(name).to_owned(),
+            })
+            .collect()
+    };
+    col = col.push(select(
+        app,
+        tr("Verification Level"),
+        choices(&[
+            "None",
+            "Low: verified email",
+            "Medium: registered for 5 minutes",
+            "High: member for 10 minutes",
+            "Highest: verified phone",
+        ]),
+        f.draft.verification,
+        |v| su(OverviewUi::Verification(v)),
+    ));
+    col = col.push(select(
+        app,
+        tr("Sensitive Media Filter"),
+        choices(&[
+            "Don't scan any media",
+            "Scan members without roles",
+            "Scan all members",
+        ]),
+        f.draft.content_filter,
+        |c| su(OverviewUi::ContentFilter(c)),
+    ));
+    let now = crate::mock::now_ms();
+    for (invites, until) in [
+        (true, f.draft.invites_paused_ms),
+        (false, f.draft.dms_paused_ms),
+    ] {
+        let paused = until.filter(|t| *t > now);
+        let (name, button) = match (invites, paused.is_some()) {
+            (true, false) => (tr("Invites"), tr("Pause for 24 hours")),
+            (false, false) => (
+                tr("Direct messages between members"),
+                tr("Pause for 24 hours"),
+            ),
+            (true, true) => (tr("Invites"), tr("Resume")),
+            (false, true) => (tr("Direct messages between members"), tr("Resume")),
+        };
+        let status = match paused {
+            Some(t) => trf(
+                tr("Paused until {time}"),
+                &[("time", &super::format_timestamp(t, now))],
+            ),
+            None => tr("Allowed").to_owned(),
+        };
+        let on = paused.is_none();
+        let message = if invites {
+            OverviewUi::PauseInvites(on)
+        } else {
+            OverviewUi::PauseDms(on)
+        };
+        col = col.push(entry(
+            app,
+            name.to_owned(),
+            status,
+            vec![secondary(app, button, Ui::Server(message.into()))],
+        ));
+    }
+    col.push(error_line(app, &app.admin.server.error))
+        .push(error_line(app, &f.error))
+        .into()
+}
+
 /// The question asked before a destructive change.
 pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
     let t = &app.theme;

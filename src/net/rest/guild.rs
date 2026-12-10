@@ -281,6 +281,8 @@ pub struct GuildEdit {
     /// Like `icon`.
     pub banner: Option<Option<String>>,
     pub splash: Option<Option<String>>,
+    pub verification: Option<u8>,
+    pub content_filter: Option<u8>,
 }
 
 impl std::fmt::Debug for GuildEdit {
@@ -338,6 +340,12 @@ impl GuildEdit {
         }
         if let Some(s) = &self.splash {
             m.insert("splash".into(), json!(s));
+        }
+        if let Some(v) = self.verification {
+            m.insert("verification_level".into(), json!(v));
+        }
+        if let Some(c) = self.content_filter {
+            m.insert("explicit_content_filter".into(), json!(c));
         }
         Value::Object(m)
     }
