@@ -171,6 +171,68 @@ impl RestClient {
         Ok(parse_audit(&v))
     }
 
+    /// `GET /guilds/{g}/auto-moderation/rules`.
+    pub async fn automod_rules(&self, guild: GuildId) -> Result<Vec<AutoModRule>> {
+        let v = self
+            .request(
+                Method::GET,
+                &format!("/guilds/{guild}/auto-moderation/rules"),
+                None,
+            )
+            .await?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(parse_automod_rule)
+            .take(50)
+            .collect())
+    }
+
+    /// `POST /guilds/{g}/auto-moderation/rules`: block messages that have
+    /// one of `words`.
+    pub async fn create_keyword_rule(
+        &self,
+        guild: GuildId,
+        name: &str,
+        words: &[String],
+    ) -> Result<AutoModRule> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/guilds/{guild}/auto-moderation/rules"),
+                Some(keyword_rule_body(name, words)),
+            )
+            .await?;
+        parse_automod_rule(&v).ok_or_else(|| Error::Protocol("rule answer without a rule".into()))
+    }
+
+    /// `PATCH /guilds/{g}/auto-moderation/rules/{r}` — on or off.
+    pub async fn enable_automod_rule(
+        &self,
+        guild: GuildId,
+        rule: Snowflake,
+        on: bool,
+    ) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/auto-moderation/rules/{rule}"),
+            Some(json!({ "enabled": on })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `DELETE /guilds/{g}/auto-moderation/rules/{r}`.
+    pub async fn delete_automod_rule(&self, guild: GuildId, rule: Snowflake) -> Result<()> {
+        self.request(
+            Method::DELETE,
+            &format!("/guilds/{guild}/auto-moderation/rules/{rule}"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `GET /guilds/{g}/bans` — up to the first [`BANS_MAX`].
     pub async fn guild_bans(&self, guild: GuildId) -> Result<Vec<Ban>> {
         let v = self
@@ -456,6 +518,51 @@ pub fn parse_audit(v: &Value) -> AuditPage {
         .take(AUDIT_PAGE)
         .collect();
     AuditPage { entries, full }
+}
+
+/// One AutoMod rule.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AutoModRule {
+    pub id: Snowflake,
+    pub name: String,
+    pub enabled: bool,
+    /// Discord's trigger type (1 = words, 3 = spam, 4 = preset lists,
+    /// 5 = mention spam).
+    pub trigger: u32,
+    pub words: Vec<String>,
+}
+
+impl std::fmt::Debug for AutoModRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AutoModRule({}, {})", self.id, self.trigger)
+    }
+}
+
+pub fn parse_automod_rule(v: &Value) -> Option<AutoModRule> {
+    Some(AutoModRule {
+        id: id_of(&v["id"])?,
+        name: v["name"].as_str().unwrap_or_default().to_owned(),
+        enabled: v["enabled"].as_bool().unwrap_or(false),
+        trigger: small(&v["trigger_type"]),
+        words: v["trigger_metadata"]["keyword_filter"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|w| w.as_str().map(str::to_owned))
+            .collect(),
+    })
+}
+
+/// A rule on sent messages that blocks them.
+pub fn keyword_rule_body(name: &str, words: &[String]) -> Value {
+    json!({
+        "name": name,
+        "event_type": 1,
+        "trigger_type": 1,
+        "trigger_metadata": { "keyword_filter": words },
+        "actions": [{ "type": 1 }],
+        "enabled": true,
+    })
 }
 
 #[cfg(test)]

@@ -2873,4 +2873,32 @@ pub static ES: &[(&str, &str)] = &[
     ("Reason: {reason}", "Motivo: {reason}"),
     ("Load More", "Cargar más"),
     ("Nothing in the log.", "No hay nada en el registro."),
+    ("AutoMod rule created.", "Regla de AutoMod creada."),
+    ("AutoMod", "AutoMod"),
+    (
+        "A new rule blocks messages with any of its words and is on right away.",
+        "Una regla nueva bloquea los mensajes con cualquiera de sus palabras y se activa al momento.",
+    ),
+    ("Rule name", "Nombre de la regla"),
+    (
+        "Blocked words, separated by commas",
+        "Palabras bloqueadas, separadas por comas",
+    ),
+    ("Create Rule", "Crear regla"),
+    (
+        "This server has no AutoMod rules.",
+        "Este servidor no tiene reglas de AutoMod.",
+    ),
+    ("Blocked words", "Palabras bloqueadas"),
+    ("Preset word lists", "Listas de palabras predefinidas"),
+    ("Mention spam", "Spam de menciones"),
+    ("Other rule", "Otra regla"),
+    ("On", "Activada"),
+    ("Turn Off", "Desactivar"),
+    ("Turn On", "Activar"),
+    ("Delete Rule", "Eliminar regla"),
+    (
+        "Delete the AutoMod rule {name}? This cannot be undone.",
+        "¿Eliminar la regla de AutoMod {name}? No se puede deshacer.",
+    ),
 ];

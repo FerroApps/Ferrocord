@@ -62,6 +62,7 @@ pub fn screen(app: &App) -> Option<El<'_>> {
                 SettingsPage::Members => super::guild_settings::members_page(app, f.guild),
                 SettingsPage::Invites => super::guild_settings::invites_page(app),
                 SettingsPage::Bans => super::guild_settings::bans_page(app),
+                SettingsPage::AutoMod => super::guild_settings::automod_page(app),
                 SettingsPage::AuditLog => super::guild_settings::audit_page(app, f.guild),
             })
             .max_width(theme::SETTINGS_CONTENT_MAX_W)

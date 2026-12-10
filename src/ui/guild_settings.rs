@@ -13,7 +13,7 @@ use super::{El, ui};
 use crate::app::channel_settings::Fetch;
 use crate::app::guild_admin::{AdminUi, IconChange, InviteState, SettingsForm};
 use crate::app::guild_settings::{
-    AFK_TIMEOUTS, AUDIT_ACTIONS, AuditUi, BanUi, Choice, Confirm, EmojiUi, INVITE_AGES,
+    AFK_TIMEOUTS, AUDIT_ACTIONS, AuditUi, AutoModUi, BanUi, Choice, Confirm, EmojiUi, INVITE_AGES,
     INVITE_USES, InviteOpt, MemberUi, OverviewUi, PRUNE_DAYS, ServerInviteUi, ServerUi, StickerUi,
 };
 use crate::app::permissions::{BAN_MEMBERS, KICK_MEMBERS};
@@ -723,6 +723,72 @@ pub(super) fn audit_page(app: &App, g: GuildId) -> El<'_> {
     col.into()
 }
 
+pub(super) fn automod_page(app: &App) -> El<'_> {
+    let state = &app.admin.server.automod;
+    let busy = app.admin.server.busy;
+    let create = (state.can_create() && !busy).then_some(Ui::Server(AutoModUi::Create.into()));
+    let mut col = column![
+        title(app, tr("AutoMod")),
+        note(
+            app,
+            tr("A new rule blocks messages with any of its words and is on right away."),
+        ),
+        field(app, tr("Rule name"), &state.name, |s| su(AutoModUi::Name(
+            s
+        ))),
+        field(
+            app,
+            tr("Blocked words, separated by commas"),
+            &state.words,
+            |s| su(AutoModUi::Words(s)),
+        ),
+        primary(app, tr("Create Rule"), create),
+        error_line(app, &app.admin.server.error),
+    ]
+    .spacing(12);
+    match &state.list {
+        Fetch::Idle => {}
+        Fetch::Loading => col = col.push(note(app, tr("Loading…"))),
+        Fetch::Ready(list) => {
+            if list.is_empty() {
+                col = col.push(note(app, tr("This server has no AutoMod rules.")));
+            }
+            for r in list {
+                let kind = match r.trigger {
+                    1 => tr("Blocked words"),
+                    3 => tr("Spam"),
+                    4 => tr("Preset word lists"),
+                    5 => tr("Mention spam"),
+                    _ => tr("Other rule"),
+                };
+                let state_name = if r.enabled { tr("On") } else { tr("Off") };
+                let mut details = format!("{kind} · {state_name}");
+                if !r.words.is_empty() {
+                    details.push_str(" · ");
+                    details.push_str(&super::ellipsize(
+                        &r.words.join(", "),
+                        300.0,
+                        app.theme.metrics.font_s,
+                        false,
+                    ));
+                }
+                let flip = secondary(
+                    app,
+                    if r.enabled {
+                        tr("Turn Off")
+                    } else {
+                        tr("Turn On")
+                    },
+                    Ui::Server(AutoModUi::Enable(r.id, !r.enabled).into()),
+                );
+                let delete = action(app, tr("Delete"), su(AutoModUi::AskDelete(r.id)));
+                col = col.push(entry(app, r.name.clone(), details, vec![flip, delete]));
+            }
+        }
+    }
+    col.into()
+}
+
 /// The question asked before a destructive change.
 pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
     let t = &app.theme;
@@ -795,6 +861,21 @@ pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
             ),
             tr("Prune Members"),
         ),
+        Confirm::DeleteRule(id) => {
+            let name = match &app.admin.server.automod.list {
+                Fetch::Ready(list) => list.iter().find(|r| r.id == *id).map(|r| r.name.clone()),
+                _ => None,
+            }
+            .unwrap_or_default();
+            (
+                tr("Delete Rule"),
+                trf(
+                    tr("Delete the AutoMod rule {name}? This cannot be undone."),
+                    &[("name", &name)],
+                ),
+                tr("Delete"),
+            )
+        }
     };
     card(
         app,

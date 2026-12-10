@@ -4,6 +4,7 @@
 //! permission Discord asks for, and Discord still has the last word.
 
 mod audit;
+mod automod;
 mod bans;
 mod emojis;
 mod files;
@@ -17,6 +18,7 @@ use std::future::Future;
 use iced::Task;
 
 pub use audit::{AUDIT_ACTIONS, AuditDone, AuditState, AuditUi};
+pub use automod::{AutoModDone, AutoModState, AutoModUi};
 pub use bans::{BanDone, BanUi, BansState};
 pub use emojis::{EmojiDone, EmojiUi, EmojisState};
 pub use files::PickedFile;
@@ -51,6 +53,7 @@ pub enum ServerUi {
     Invites(ServerInviteUi),
     Members(MemberUi),
     Audit(AuditUi),
+    AutoMod(AutoModUi),
 }
 
 /// Answers of their REST calls.
@@ -63,6 +66,7 @@ pub enum ServerDone {
     Invites(ServerInviteDone),
     Members(MemberDone),
     Audit(AuditDone),
+    AutoMod(AutoModDone),
 }
 
 /// One option of a drop-down list.
@@ -86,6 +90,7 @@ pub enum Confirm {
     DeleteSticker(Snowflake),
     RevokeInvite(InviteCode),
     Prune { days: u32, count: u32 },
+    DeleteRule(Snowflake),
 }
 
 /// State of the open page; replaced when another page is opened.
@@ -101,6 +106,7 @@ pub struct Pages {
     pub invites: InvitesState,
     pub members: MembersState,
     pub audit: AuditState,
+    pub automod: AutoModState,
 }
 
 impl App {
@@ -110,7 +116,7 @@ impl App {
             SettingsPage::Overview => MANAGE_GUILD,
             SettingsPage::Roles => MANAGE_ROLES,
             SettingsPage::Emojis | SettingsPage::Stickers => MANAGE_EXPRESSIONS,
-            SettingsPage::Members | SettingsPage::Invites => MANAGE_GUILD,
+            SettingsPage::Members | SettingsPage::Invites | SettingsPage::AutoMod => MANAGE_GUILD,
             SettingsPage::Bans => BAN_MEMBERS,
             SettingsPage::AuditLog => VIEW_AUDIT_LOG,
         };
@@ -165,6 +171,7 @@ impl App {
             SettingsPage::Invites => self.load_server_invites(g),
             SettingsPage::Bans => self.load_bans(g),
             SettingsPage::AuditLog => self.load_audit(g, None),
+            SettingsPage::AutoMod => self.load_automod(g),
         }
     }
 
@@ -181,6 +188,7 @@ impl App {
             ServerUi::Stickers(u) => self.update_stickers(u),
             ServerUi::Members(u) => self.update_members(u),
             ServerUi::Audit(u) => self.update_audit(u),
+            ServerUi::AutoMod(u) => self.update_automod(u),
             ServerUi::Invites(u) => self.update_server_invites(u),
         }
     }
@@ -208,6 +216,7 @@ impl App {
             Confirm::DeleteSticker(id) => self.delete_sticker(g, id),
             Confirm::RevokeInvite(code) => self.revoke_server_invite(g, code),
             Confirm::Prune { days, .. } => self.prune(g, days),
+            Confirm::DeleteRule(id) => self.delete_rule(g, id),
         }
     }
 
@@ -241,6 +250,7 @@ impl App {
             ServerDone::Stickers(d) => return self.on_stickers_done(guild, d),
             ServerDone::Members(d) => return self.on_members_done(guild, d),
             ServerDone::Audit(d) => self.on_audit_done(d),
+            ServerDone::AutoMod(d) => self.on_automod_done(d),
             ServerDone::Invites(d) => self.on_server_invites_done(d),
         }
         Task::none()

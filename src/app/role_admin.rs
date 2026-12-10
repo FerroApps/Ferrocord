@@ -40,11 +40,12 @@ pub enum SettingsPage {
     Invites,
     Bans,
     AuditLog,
+    AutoMod,
 }
 
 impl SettingsPage {
     /// Every page, in the order of the sidebar.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Overview,
         Self::Roles,
         Self::Emojis,
@@ -53,6 +54,7 @@ impl SettingsPage {
         Self::Invites,
         Self::Bans,
         Self::AuditLog,
+        Self::AutoMod,
     ];
 
     pub fn label(self) -> &'static str {
@@ -65,6 +67,7 @@ impl SettingsPage {
             Self::Invites => tr("Invites"),
             Self::Bans => tr("Bans"),
             Self::AuditLog => tr("Audit Log"),
+            Self::AutoMod => tr("AutoMod"),
         }
     }
 }
