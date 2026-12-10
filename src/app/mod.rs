@@ -10,6 +10,7 @@ pub mod compose;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
+pub mod dms;
 pub mod dnd;
 pub mod embeds;
 pub mod emoji;
@@ -224,6 +225,8 @@ pub struct App {
     pub friends: friends::FriendsState,
     /// Remove-friend / block / note / nickname dialog.
     pub people: people::PeopleState,
+    /// Pinned DMs and the group DM dialogs.
+    pub dms: dms::DmState,
     pub discover: Option<servers::DiscoverState>,
     /// Server rail interaction (folders, drag and drop, menus).
     pub rail: rail::RailUi,
@@ -385,6 +388,12 @@ impl App {
             .into_iter()
             .map(Snowflake)
             .collect();
+        let pinned_dms = store
+            .meta(dms::PINNED_KEY)
+            .ok()
+            .flatten()
+            .map(|j| dms::pins_from_json(&j))
+            .unwrap_or_default();
         let drafts = store
             .meta(composer::DRAFTS_KEY)
             .ok()
@@ -473,6 +482,10 @@ impl App {
             people: people::PeopleState {
                 ignored,
                 ..Default::default()
+            },
+            dms: dms::DmState {
+                pinned: pinned_dms,
+                dialog: None,
             },
             discover: None,
             rail: rail::RailUi::default(),
@@ -1557,6 +1570,7 @@ impl App {
             Ui::Roles(r) => self.update_roles(r),
             Ui::Friends(f) => self.update_friends(f),
             Ui::People(p) => self.update_people(p),
+            Ui::Dms(d) => self.update_dms(d),
             Ui::Media(m) => self.update_media(m),
             Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
@@ -2276,6 +2290,7 @@ impl App {
             Done::Settings(d) => self.on_settings_done(*d),
             Done::Friends(d) => self.on_friends_done(*d),
             Done::People(d) => self.on_people_done(*d),
+            Done::Dms(d) => self.on_dms_done(*d),
             Done::ScreenshotReady => iced::window::latest()
                 .and_then(iced::window::screenshot)
                 .map(|s| Message::Done(Done::Screenshot(s))),

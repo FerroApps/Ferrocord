@@ -46,6 +46,7 @@ impl App {
                         | super::friends::FriendsUi::Remove(_)
                 )
                 | Ui::Voice(super::voice::VoiceUi::StartCall(_))
+                | Ui::Dms(_)
         ) {
             // Picked from a context menu: close it, the usual handler runs.
             self.ctx_menu = None;
