@@ -25,6 +25,7 @@ mod friends;
 pub mod guild;
 mod own_profile;
 mod people;
+pub mod server;
 mod settings;
 mod threads;
 pub use access::{AuthorizedApp, DeviceSession};

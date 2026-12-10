@@ -2,7 +2,7 @@
 //! timeout, kick, ban). Text fields are bound to the forms in
 //! `app::role_admin`; roles outside the user's reach show a lock.
 
-use iced::widget::{Space, button, column, container, radio, row, text, text_input};
+use iced::widget::{Space, button, column, container, pick_list, radio, row, text, text_input};
 use iced::{Alignment, Length, Padding};
 
 use super::icons::{Icon, icon};
@@ -10,6 +10,7 @@ use super::servers::{card, close_button, error_line, label, modal, primary, seco
 use super::settings::{note, rule, title, toggle};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
+use crate::app::guild_settings::Choice;
 use crate::app::permissions::editable;
 use crate::app::role_admin::{
     MemberDialog, ModForm, ModKind, ROLE_COLORS, RoleForm, RoleUi, sorted_roles,
@@ -163,6 +164,28 @@ fn editor<'a>(app: &'a App, g: GuildId, f: &'a RoleForm) -> El<'a> {
             }
         }
         col = col.push(column![label(app, tr("Role Colour")), first, second].spacing(8));
+        col = col.push(toggle(
+            app,
+            tr("Display separately"),
+            tr("Show members with this role apart from the others in the member list."),
+            f.hoist,
+            ru(RoleUi::Hoist(!f.hoist)),
+        ));
+        col = col.push(toggle(
+            app,
+            tr("Allow @mention"),
+            tr("Anyone can @mention this role."),
+            f.mentionable,
+            ru(RoleUi::Mentionable(!f.mentionable)),
+        ));
+        let mut order = row![].spacing(8);
+        for (up, name) in [(true, tr("Move Up")), (false, tr("Move Down"))] {
+            if !app.admin.roles.moving && app.role_move(g, f.role, up).is_some() {
+                order = order.push(secondary(app, name, Ui::Roles(RoleUi::Move(up))));
+            }
+        }
+        col = col.push(order);
+        col = col.push(role_members(app, g, f.role));
     } else {
         col = col.push(note(
             app,
@@ -229,6 +252,66 @@ fn editor<'a>(app: &'a App, g: GuildId, f: &'a RoleForm) -> El<'a> {
             .padding(Padding::from([8, 0]))
             .on_press(ru(RoleUi::AskDelete))
             .style(theme::link_button(p)),
+        );
+    }
+    col.into()
+}
+
+/// Who has the role, with buttons to take it away or give it to someone.
+fn role_members<'a>(app: &'a App, g: GuildId, role: RoleId) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let Some(m) = app.admin.roles.members.as_ref().filter(|m| m.role == role) else {
+        return secondary(app, tr("Manage Members"), Ui::Roles(RoleUi::ShowMembers));
+    };
+    let Some(ids) = &m.ids else {
+        return note(app, tr("Loading…"));
+    };
+    let name = |u: UserId| {
+        app.chat
+            .name_in(Some(g), u)
+            .map_or_else(|| u.to_string(), str::to_owned)
+    };
+    let mut col = column![label(app, tr("Members"))].spacing(6);
+    if ids.is_empty() {
+        col = col.push(note(app, tr("Nobody has this role.")));
+    }
+    for u in ids.iter().copied().take(100) {
+        let mut line = row![
+            text(name(u))
+                .size(t.metrics.font_s)
+                .color(p.text_normal)
+                .width(Length::Fill)
+        ]
+        .align_y(Alignment::Center);
+        if !m.pending.contains(&u) {
+            line = line.push(secondary(
+                app,
+                tr("Remove"),
+                Ui::Roles(RoleUi::RoleMember(u, false)),
+            ));
+        }
+        col = col.push(line);
+    }
+    let mut others: Vec<Choice<UserId>> = app
+        .chat
+        .member_roles
+        .keys()
+        .filter(|(x, u)| *x == g && !ids.contains(u))
+        .map(|(_, u)| Choice {
+            value: *u,
+            label: name(*u),
+        })
+        .collect();
+    others.sort_by_key(|c| c.label.to_lowercase());
+    others.truncate(200);
+    if !others.is_empty() {
+        col = col.push(
+            pick_list(others, None::<Choice<UserId>>, |c: Choice<UserId>| {
+                ru(RoleUi::RoleMember(c.value, true))
+            })
+            .placeholder(tr("Add…"))
+            .text_size(t.metrics.font_s),
         );
     }
     col.into()

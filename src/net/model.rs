@@ -295,6 +295,12 @@ pub struct Role {
     /// Permission bits (server-wide; channel overwrites are not applied).
     #[serde(default)]
     pub permissions: u64,
+    /// Members with it are listed on their own in the member list.
+    #[serde(default)]
+    pub hoist: bool,
+    /// Anyone can @mention it.
+    #[serde(default)]
+    pub mentionable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

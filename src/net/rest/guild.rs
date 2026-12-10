@@ -16,11 +16,21 @@ pub const INVITE_MAX_AGE_S: u32 = 7 * 24 * 60 * 60;
 impl RestClient {
     /// `POST /channels/{c}/invites` — returns the invite code.
     pub async fn create_invite(&self, channel: ChannelId) -> Result<String> {
+        self.create_invite_with(channel, InviteOptions::default())
+            .await
+    }
+
+    /// [`create_invite`](Self::create_invite) with chosen options.
+    pub async fn create_invite_with(
+        &self,
+        channel: ChannelId,
+        options: InviteOptions,
+    ) -> Result<String> {
         let v = self
             .request(
                 Method::POST,
                 &format!("/channels/{channel}/invites"),
-                Some(invite_body()),
+                Some(invite_body(options)),
             )
             .await?;
         parse_invite_code(&v).ok_or_else(|| Error::Protocol("invite answer without a code".into()))
@@ -133,6 +143,33 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `PATCH /guilds/{g}/roles` — new positions of several roles.
+    pub async fn reorder_roles(&self, guild: GuildId, moves: &[(RoleId, i32)]) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/roles"),
+            Some(reorder_body(moves)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `GET /guilds/{g}/roles/{r}/member-ids` — who has the role.
+    pub async fn role_member_ids(&self, guild: GuildId, role: RoleId) -> Result<Vec<UserId>> {
+        let v = self
+            .request(
+                Method::GET,
+                &format!("/guilds/{guild}/roles/{role}/member-ids"),
+                None,
+            )
+            .await?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().and_then(|s| s.parse().ok()).map(Snowflake))
+            .collect())
+    }
+
     /// `DELETE /guilds/{g}/roles/{r}`.
     pub async fn delete_role(&self, guild: GuildId, role: RoleId) -> Result<()> {
         self.request(
@@ -189,12 +226,34 @@ impl RestClient {
     }
 }
 
+/// How a new invite behaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InviteOptions {
+    /// Seconds; 0 = never expires.
+    pub max_age: u32,
+    /// 0 = no limit.
+    pub max_uses: u32,
+    /// Members who joined with it leave when they disconnect, unless they
+    /// were given a role.
+    pub temporary: bool,
+}
+
+impl Default for InviteOptions {
+    fn default() -> Self {
+        Self {
+            max_age: INVITE_MAX_AGE_S,
+            max_uses: 0,
+            temporary: false,
+        }
+    }
+}
+
 /// Body of `POST /channels/{c}/invites`.
-pub fn invite_body() -> Value {
+pub fn invite_body(o: InviteOptions) -> Value {
     json!({
-        "max_age": INVITE_MAX_AGE_S,
-        "max_uses": 0,
-        "temporary": false,
+        "max_age": o.max_age,
+        "max_uses": o.max_uses,
+        "temporary": o.temporary,
     })
 }
 
@@ -211,6 +270,19 @@ pub struct GuildEdit {
     pub name: Option<String>,
     /// `Some(None)` removes the icon, `Some(Some(uri))` sets a `data:` URI.
     pub icon: Option<Option<String>>,
+    /// `Some("")` clears the description.
+    pub description: Option<String>,
+    /// `Some(None)` = no inactive channel.
+    pub afk_channel: Option<Option<ChannelId>>,
+    pub afk_timeout: Option<u32>,
+    /// `Some(None)` = no system messages channel.
+    pub system_channel: Option<Option<ChannelId>>,
+    pub notifications: Option<u8>,
+    /// Like `icon`.
+    pub banner: Option<Option<String>>,
+    pub splash: Option<Option<String>>,
+    pub verification: Option<u8>,
+    pub content_filter: Option<u8>,
 }
 
 impl std::fmt::Debug for GuildEdit {
@@ -224,13 +296,16 @@ impl std::fmt::Debug for GuildEdit {
                     .as_ref()
                     .map(|i| if i.is_some() { "<set>" } else { "<removed>" }),
             )
-            .finish()
+            .field("afk_channel", &self.afk_channel)
+            .field("system_channel", &self.system_channel)
+            .field("notifications", &self.notifications)
+            .finish_non_exhaustive()
     }
 }
 
 impl GuildEdit {
     pub fn is_empty(&self) -> bool {
-        self.name.is_none() && self.icon.is_none()
+        *self == Self::default()
     }
 
     pub fn body(&self) -> Value {
@@ -240,6 +315,37 @@ impl GuildEdit {
         }
         if let Some(i) = &self.icon {
             m.insert("icon".into(), json!(i));
+        }
+        if let Some(d) = &self.description {
+            let d = d.trim();
+            m.insert(
+                "description".into(),
+                if d.is_empty() { Value::Null } else { json!(d) },
+            );
+        }
+        if let Some(c) = self.afk_channel {
+            m.insert("afk_channel_id".into(), json!(c.map(|c| c.to_string())));
+        }
+        if let Some(t) = self.afk_timeout {
+            m.insert("afk_timeout".into(), json!(t));
+        }
+        if let Some(c) = self.system_channel {
+            m.insert("system_channel_id".into(), json!(c.map(|c| c.to_string())));
+        }
+        if let Some(n) = self.notifications {
+            m.insert("default_message_notifications".into(), json!(n));
+        }
+        if let Some(b) = &self.banner {
+            m.insert("banner".into(), json!(b));
+        }
+        if let Some(s) = &self.splash {
+            m.insert("splash".into(), json!(s));
+        }
+        if let Some(v) = self.verification {
+            m.insert("verification_level".into(), json!(v));
+        }
+        if let Some(c) = self.content_filter {
+            m.insert("explicit_content_filter".into(), json!(c));
         }
         Value::Object(m)
     }
@@ -566,7 +672,7 @@ mod tests {
 
     #[test]
     fn invite_body_and_code() {
-        let b = invite_body();
+        let b = invite_body(InviteOptions::default());
         assert_eq!(b["max_age"], 604_800);
         assert_eq!(b["max_uses"], 0);
         assert_eq!(b["temporary"], false);
@@ -714,17 +820,17 @@ mod tests {
         assert_eq!(GuildEdit::default().body(), json!({}));
         let e = GuildEdit {
             name: Some("  New  ".into()),
-            icon: None,
+            ..Default::default()
         };
         assert_eq!(e.body(), json!({"name": "New"}));
         let e = GuildEdit {
-            name: None,
             icon: Some(None),
+            ..Default::default()
         };
         assert_eq!(e.body(), json!({"icon": null}));
         let e = GuildEdit {
-            name: None,
             icon: Some(Some("data:image/png;base64,AA".into())),
+            ..Default::default()
         };
         assert_eq!(e.body(), json!({"icon": "data:image/png;base64,AA"}));
         assert!(!format!("{e:?}").contains("base64"));

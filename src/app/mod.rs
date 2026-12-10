@@ -22,6 +22,7 @@ pub mod friends;
 pub mod gif_anim;
 pub mod gifs;
 pub mod guild_admin;
+pub mod guild_settings;
 pub mod highlight;
 pub mod hotkeys;
 pub mod images;
@@ -1589,6 +1590,7 @@ impl App {
             Ui::Access(a) => self.update_access(a),
             Ui::OwnProfile(p) => self.update_own_profile(p),
             Ui::Admin(a) => self.update_admin(a),
+            Ui::Server(u) => self.update_server(u),
             Ui::Channel(c) => self.update_channel_admin(c),
             Ui::Roles(r) => self.update_roles(r),
             Ui::Friends(f) => self.update_friends(f),
@@ -2648,6 +2650,7 @@ impl App {
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),
             Done::Admin(d) => self.on_admin_done(d),
+            Done::Server { guild, done } => self.on_server_done(guild, done),
             Done::Media(d) => self.on_media_done(d),
             Done::InviteCard(code, found) => self.on_invite_card(code, found),
             Done::EventCard(event, found) => {
@@ -2956,6 +2959,20 @@ impl App {
                     urls.push(u);
                 }
             }
+        }
+        // The emoji of the server whose settings list them.
+        if let Some(f) = &self.admin.settings
+            && self.admin.page == role_admin::SettingsPage::Emojis
+            && let Some(g) = self.chat.guild(f.guild)
+        {
+            urls.extend(g.emojis.iter().map(|e| emoji_url(&self.cfg.cdn_url, e.id)));
+        }
+        if let Some(f) = &self.admin.settings
+            && self.admin.page == role_admin::SettingsPage::Stickers
+            && let Some(g) = self.chat.guild(f.guild)
+        {
+            let cdn = &self.cfg.cdn_url;
+            urls.extend(g.stickers.iter().filter_map(|s| s.image_url(cdn)));
         }
         if self.sticker_picker.is_some() {
             for g in &self.chat.guilds {
