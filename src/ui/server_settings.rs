@@ -59,6 +59,7 @@ pub fn screen(app: &App) -> Option<El<'_>> {
                 SettingsPage::Roles => super::roles::page(app, f.guild),
                 SettingsPage::Emojis => super::guild_settings::emojis_page(app, f.guild),
                 SettingsPage::Stickers => super::guild_settings::stickers_page(app, f.guild),
+                SettingsPage::Integrations => super::guild_settings::integrations_page(app),
                 SettingsPage::Members => super::guild_settings::members_page(app, f.guild),
                 SettingsPage::Invites => super::guild_settings::invites_page(app),
                 SettingsPage::Bans => super::guild_settings::bans_page(app),

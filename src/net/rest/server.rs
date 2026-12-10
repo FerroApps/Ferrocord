@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::channel_settings::{Invite, parse_invites};
+use super::channel_settings::{Invite, Webhook, parse_invites, parse_webhook};
 use super::guild::iso_utc;
 use super::{Method, RestClient};
 use crate::error::{Error, Result};
@@ -249,6 +249,33 @@ impl RestClient {
                 "invites_disabled_until": invites_until_ms.map(iso_utc),
                 "dms_disabled_until": dms_until_ms.map(iso_utc),
             })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `GET /guilds/{g}/webhooks` — the webhooks of every channel.
+    pub async fn guild_webhooks(&self, guild: GuildId) -> Result<Vec<ServerHook>> {
+        let v = self
+            .request(Method::GET, &format!("/guilds/{guild}/webhooks"), None)
+            .await?;
+        Ok(parse_server_hooks(&v))
+    }
+
+    /// `GET /guilds/{g}/integrations` — apps and connected services.
+    pub async fn guild_integrations(&self, guild: GuildId) -> Result<Vec<Integration>> {
+        let v = self
+            .request(Method::GET, &format!("/guilds/{guild}/integrations"), None)
+            .await?;
+        Ok(parse_integrations(&v))
+    }
+
+    /// `DELETE /guilds/{g}/integrations/{i}`.
+    pub async fn delete_integration(&self, guild: GuildId, id: Snowflake) -> Result<()> {
+        self.request(
+            Method::DELETE,
+            &format!("/guilds/{guild}/integrations/{id}"),
+            None,
         )
         .await
         .map(|_| ())
@@ -595,6 +622,57 @@ pub fn keyword_rule_body(name: &str, words: &[String]) -> Value {
         "actions": [{ "type": 1 }],
         "enabled": true,
     })
+}
+
+/// A webhook and the channel it posts in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerHook {
+    pub hook: Webhook,
+    pub channel: Option<ChannelId>,
+}
+
+pub fn parse_server_hooks(v: &Value) -> Vec<ServerHook> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|h| {
+            Some(ServerHook {
+                hook: parse_webhook(h)?,
+                channel: id_of(&h["channel_id"]),
+            })
+        })
+        .take(500)
+        .collect()
+}
+
+/// An app, bot or service added to the server.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Integration {
+    pub id: Snowflake,
+    pub name: String,
+    /// Discord's `type`: `discord` for apps, else the service.
+    pub kind: String,
+}
+
+impl std::fmt::Debug for Integration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Integration({})", self.id)
+    }
+}
+
+pub fn parse_integrations(v: &Value) -> Vec<Integration> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            Some(Integration {
+                id: id_of(&i["id"])?,
+                name: i["name"].as_str().unwrap_or_default().to_owned(),
+                kind: i["type"].as_str().unwrap_or_default().to_owned(),
+            })
+        })
+        .take(200)
+        .collect()
 }
 
 #[cfg(test)]

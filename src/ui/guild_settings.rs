@@ -14,7 +14,8 @@ use crate::app::channel_settings::Fetch;
 use crate::app::guild_admin::{AdminUi, IconChange, InviteState, SettingsForm};
 use crate::app::guild_settings::{
     AFK_TIMEOUTS, AUDIT_ACTIONS, AuditUi, AutoModUi, BanUi, Choice, Confirm, EmojiUi, INVITE_AGES,
-    INVITE_USES, InviteOpt, MemberUi, OverviewUi, PRUNE_DAYS, ServerInviteUi, ServerUi, StickerUi,
+    INVITE_USES, IntegrationUi, InviteOpt, MemberUi, OverviewUi, PRUNE_DAYS, ServerInviteUi,
+    ServerUi, StickerUi,
 };
 use crate::app::permissions::{BAN_MEMBERS, KICK_MEMBERS};
 use crate::app::role_admin::{ModKind, RoleUi};
@@ -870,6 +871,75 @@ pub(super) fn safety_page<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
         .into()
 }
 
+pub(super) fn integrations_page(app: &App) -> El<'_> {
+    let state = &app.admin.server.integrations;
+    let mut col = column![
+        title(app, tr("Integrations")),
+        error_line(app, &app.admin.server.error),
+    ]
+    .spacing(12);
+    if state.hooks != Fetch::Idle {
+        col = col.push(label(app, tr("Webhooks")));
+    }
+    match &state.hooks {
+        Fetch::Idle => {}
+        Fetch::Loading => col = col.push(note(app, tr("Loading…"))),
+        Fetch::Ready(list) => {
+            if list.is_empty() {
+                col = col.push(note(app, tr("This server has no webhooks.")));
+            }
+            for h in list {
+                let channel = h
+                    .channel
+                    .and_then(|c| app.chat.channels.get(&c))
+                    .and_then(|c| c.name.as_ref())
+                    .map(|n| format!("#{n}"))
+                    .unwrap_or_default();
+                let details = match &h.hook.source {
+                    Some(source) => format!("{channel} · {source}"),
+                    None => channel,
+                };
+                let mut buttons = Vec::new();
+                if h.hook.token.is_some() {
+                    buttons.push(row_button(
+                        app,
+                        Icon::Link,
+                        Some(su(IntegrationUi::CopyUrl(h.hook.id))),
+                    ));
+                }
+                buttons.push(action(
+                    app,
+                    tr("Delete"),
+                    su(IntegrationUi::AskDeleteHook(h.hook.id)),
+                ));
+                col = col.push(entry(app, h.hook.name.clone(), details, buttons));
+            }
+        }
+    }
+    if state.apps != Fetch::Idle {
+        col = col.push(label(app, tr("Bots and Apps")));
+    }
+    match &state.apps {
+        Fetch::Idle => {}
+        Fetch::Loading => col = col.push(note(app, tr("Loading…"))),
+        Fetch::Ready(list) => {
+            if list.is_empty() {
+                col = col.push(note(app, tr("This server has no integrations.")));
+            }
+            for i in list {
+                let remove = action(app, tr("Remove"), su(IntegrationUi::AskRemove(i.id)));
+                let kind = if i.kind == "discord" {
+                    tr("Discord app").to_owned()
+                } else {
+                    i.kind.clone()
+                };
+                col = col.push(entry(app, i.name.clone(), kind, vec![remove]));
+            }
+        }
+    }
+    col.into()
+}
+
 /// The question asked before a destructive change.
 pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
     let t = &app.theme;
@@ -942,6 +1012,41 @@ pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
             ),
             tr("Prune Members"),
         ),
+        Confirm::DeleteServerHook(id) => {
+            let name = match &app.admin.server.integrations.hooks {
+                Fetch::Ready(list) => list
+                    .iter()
+                    .find(|h| h.hook.id == *id)
+                    .map(|h| h.hook.name.clone()),
+                _ => None,
+            }
+            .unwrap_or_default();
+            (
+                tr("Delete Webhook"),
+                trf(
+                    tr("Delete the webhook {name}? Anything posting with its URL stops working."),
+                    &[("name", &name)],
+                ),
+                tr("Delete Webhook"),
+            )
+        }
+        Confirm::RemoveIntegration(id) => {
+            let name = match &app.admin.server.integrations.apps {
+                Fetch::Ready(list) => list.iter().find(|i| i.id == *id).map(|i| i.name.clone()),
+                _ => None,
+            }
+            .unwrap_or_default();
+            (
+                tr("Remove Integration"),
+                trf(
+                    tr(
+                        "Remove {name} from this server? Its bot leaves and its webhooks stop working.",
+                    ),
+                    &[("name", &name)],
+                ),
+                tr("Remove"),
+            )
+        }
         Confirm::DeleteRule(id) => {
             let name = match &app.admin.server.automod.list {
                 Fetch::Ready(list) => list.iter().find(|r| r.id == *id).map(|r| r.name.clone()),

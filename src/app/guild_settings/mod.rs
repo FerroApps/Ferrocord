@@ -8,6 +8,7 @@ mod automod;
 mod bans;
 mod emojis;
 mod files;
+mod integrations;
 mod invites;
 mod members;
 mod overview;
@@ -22,6 +23,7 @@ pub use automod::{AutoModDone, AutoModState, AutoModUi};
 pub use bans::{BanDone, BanUi, BansState};
 pub use emojis::{EmojiDone, EmojiUi, EmojisState};
 pub use files::PickedFile;
+pub use integrations::{IntegrationDone, IntegrationUi, IntegrationsState};
 pub use invites::{
     INVITE_AGES, INVITE_USES, InviteOpt, InvitesState, ServerInviteDone, ServerInviteUi,
 };
@@ -31,7 +33,7 @@ pub use stickers::{StickerDone, StickerUi, StickersState};
 
 use super::guild_admin::admin_error_text;
 use super::permissions::{
-    BAN_MEMBERS, MANAGE_EXPRESSIONS, MANAGE_GUILD, MANAGE_ROLES, VIEW_AUDIT_LOG,
+    BAN_MEMBERS, MANAGE_EXPRESSIONS, MANAGE_GUILD, MANAGE_ROLES, MANAGE_WEBHOOKS, VIEW_AUDIT_LOG,
 };
 use super::role_admin::SettingsPage;
 use super::{App, Done, Message};
@@ -54,6 +56,7 @@ pub enum ServerUi {
     Members(MemberUi),
     Audit(AuditUi),
     AutoMod(AutoModUi),
+    Integrations(IntegrationUi),
 }
 
 /// Answers of their REST calls.
@@ -67,6 +70,7 @@ pub enum ServerDone {
     Members(MemberDone),
     Audit(AuditDone),
     AutoMod(AutoModDone),
+    Integrations(IntegrationDone),
 }
 
 /// One option of a drop-down list.
@@ -91,6 +95,8 @@ pub enum Confirm {
     RevokeInvite(InviteCode),
     Prune { days: u32, count: u32 },
     DeleteRule(Snowflake),
+    DeleteServerHook(Snowflake),
+    RemoveIntegration(Snowflake),
 }
 
 /// State of the open page; replaced when another page is opened.
@@ -107,6 +113,7 @@ pub struct Pages {
     pub members: MembersState,
     pub audit: AuditState,
     pub automod: AutoModState,
+    pub integrations: IntegrationsState,
 }
 
 impl App {
@@ -122,6 +129,8 @@ impl App {
             | SettingsPage::Safety => MANAGE_GUILD,
             SettingsPage::Bans => BAN_MEMBERS,
             SettingsPage::AuditLog => VIEW_AUDIT_LOG,
+            // Either one: each list asks for its own.
+            SettingsPage::Integrations => MANAGE_GUILD | MANAGE_WEBHOOKS,
         };
         self.chat.can_in_guild(g, bits)
     }
@@ -175,6 +184,7 @@ impl App {
             SettingsPage::Bans => self.load_bans(g),
             SettingsPage::AuditLog => self.load_audit(g, None),
             SettingsPage::AutoMod => self.load_automod(g),
+            SettingsPage::Integrations => self.load_integrations(g),
         }
     }
 
@@ -192,6 +202,7 @@ impl App {
             ServerUi::Members(u) => self.update_members(u),
             ServerUi::Audit(u) => self.update_audit(u),
             ServerUi::AutoMod(u) => self.update_automod(u),
+            ServerUi::Integrations(u) => self.update_integrations(u),
             ServerUi::Invites(u) => self.update_server_invites(u),
         }
     }
@@ -220,6 +231,8 @@ impl App {
             Confirm::RevokeInvite(code) => self.revoke_server_invite(g, code),
             Confirm::Prune { days, .. } => self.prune(g, days),
             Confirm::DeleteRule(id) => self.delete_rule(g, id),
+            Confirm::DeleteServerHook(id) => self.delete_server_hook(g, id),
+            Confirm::RemoveIntegration(id) => self.remove_integration(g, id),
         }
     }
 
@@ -254,6 +267,7 @@ impl App {
             ServerDone::Members(d) => return self.on_members_done(guild, d),
             ServerDone::Audit(d) => self.on_audit_done(d),
             ServerDone::AutoMod(d) => self.on_automod_done(d),
+            ServerDone::Integrations(d) => self.on_integrations_done(d),
             ServerDone::Invites(d) => self.on_server_invites_done(d),
         }
         Task::none()

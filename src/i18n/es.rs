@@ -2928,4 +2928,19 @@ pub static ES: &[(&str, &str)] = &[
     ("Resume", "Reanudar"),
     ("Paused until {time}", "En pausa hasta {time}"),
     ("Allowed", "Permitido"),
+    (
+        "This server has no webhooks.",
+        "Este servidor no tiene webhooks.",
+    ),
+    ("Bots and Apps", "Bots y aplicaciones"),
+    (
+        "This server has no integrations.",
+        "Este servidor no tiene integraciones.",
+    ),
+    ("Discord app", "Aplicación de Discord"),
+    ("Remove Integration", "Quitar integración"),
+    (
+        "Remove {name} from this server? Its bot leaves and its webhooks stop working.",
+        "¿Quitar {name} de este servidor? Su bot se va y sus webhooks dejan de funcionar.",
+    ),
 ];
