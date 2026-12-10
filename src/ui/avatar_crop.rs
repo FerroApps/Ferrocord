@@ -195,19 +195,18 @@ where
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
             | Event::Touch(touch::Event::FingerLifted { .. })
             | Event::Touch(touch::Event::FingerLost { .. }) => {
-                if state.drag.take().is_some() {
+                let dragged = state.drag.take().is_some();
+                if dragged {
                     shell.request_redraw();
                 }
             }
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
-                if cursor.is_over(bounds) {
-                    let notches = match delta {
-                        mouse::ScrollDelta::Lines { y, .. } => *y,
-                        mouse::ScrollDelta::Pixels { y, .. } => *y / 50.0,
-                    };
-                    shell.publish((self.on_wheel)(notches));
-                    shell.capture_event();
-                }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
+                let notches = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => *y,
+                    mouse::ScrollDelta::Pixels { y, .. } => *y / 50.0,
+                };
+                shell.publish((self.on_wheel)(notches));
+                shell.capture_event();
             }
             _ => {}
         }
