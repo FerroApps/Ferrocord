@@ -754,11 +754,13 @@ instead of downloading: no network, no disk, no helper. Screenshots:
 short silent MP4; like the official client it loops muted, with no controls,
 and several can play at once. It does not use the viewer above:
 `app::media_anim` treats the MP4 (`gifv_source`) as one more animated
-message asset (class `Gifv`) of the newest 30 messages, at most 6 clips. The
+message asset (class `Gifv`) of the newest 30 messages, at most 4 clips. The
 file is downloaded (16 MB cap, allowlisted hosts) to a scratch file, and the
-helper runs once in *frames mode* (`ferrocord-player --frames <w>x<h>
+helper runs once in *frames mode* (`ferrocord-player --frames <w>x<h>@<pct>
 <frames> <bytes> <file>`, `media::gifv`): picture track only, decoded as fast
-as possible, fitted to 400x300, evenly spaced frames within 48 frames / 6 MB
+as possible, fitted to 360x270 and shrunk further (down to `pct` %, MP4 only,
+`FrameSpec::frame_size`) when that keeps every frame, then evenly spaced
+frames within 150 frames / 16 MB
 (`gifv::Sampler`, at most ~30 fps and the first 30 s), each written as a `P`
 message (time + RGBA), then it exits and the file is deleted. Delays come
 from the frame times; the frames become an `Anim` drawn by
@@ -877,7 +879,7 @@ produced); keybind editing; translating Ferrocord's own UI (English only;
 the Language page sets the account locale); `USER_SETTINGS_PROTO_UPDATE`
 is not handled (the screen re-reads the proto when it opens instead).
 
-## 15. Permissions and server administration (`app/permissions.rs`, `app/guild_admin.rs`, `app/channel_admin.rs`, `app/role_admin.rs`, `net/rest/guild.rs`, `ui/server_settings.rs`, `ui/channel_admin.rs`, `ui/roles.rs`)
+## 15. Permissions and server administration (`app/permissions.rs`, `app/guild_admin.rs`, `app/channel_admin.rs`, `app/channel_settings.rs`, `app/role_admin.rs`, `net/rest/guild.rs`, `ui/server_settings.rs`, `ui/channel_admin.rs`, `ui/roles.rs`)
 
 **Permissions.** Computed like the official client: the owner and
 Administrator get everything; otherwise the server-wide bits are the union of
@@ -948,7 +950,28 @@ the owner). The optional reason goes in `X-Audit-Log-Reason`
 | Kick | Kick Members | `DELETE /guilds/{id}/members/{user}`. |
 | Ban (delete none / 1 h / 24 h / 7 days of messages) | Ban Members | `PUT /guilds/{id}/bans/{user} {delete_message_seconds}`. |
 
-Not implemented yet: channel permission overwrites editing, role
-reordering, hoist/mentionable switches, drag-and-drop channel reordering,
-unban list, emoji/sticker uploads, audit log, ownership transfer.
+Not implemented yet: role icons, drag-and-drop channel reordering, bulk delete
+(the endpoint is bot-only), ownership transfer.
 
+
+### Edit Channel tabs (`net/rest/channel_settings.rs`)
+
+- Permissions: `PUT` / `DELETE /channels/{c}/permissions/{id}` (`type` 0 role, 1 member; `allow` / `deny` as
+  decimal strings). "Sync with category" is `PATCH /channels/{c}` with the category's `permission_overwrites`.
+- Invites: `GET` / `POST /channels/{c}/invites`, `DELETE /invites/{code}`.
+- Integrations: `GET` / `POST /channels/{c}/webhooks`, `PATCH` / `DELETE /webhooks/{id}`. Type 2 entries are
+  followed announcement channels. The token is only used to build the URL the user copies: never log it.
+- Channel fields: `rate_limit_per_user` (slow mode), `default_auto_archive_duration`; new channel types 5
+  (announcement), 13 (stage) and 15 (forum) need a Community server.
+- Lists are fetched when their tab opens; every change needs a press, destructive ones a confirmation.
+
+### Server Settings pages (`app/guild_settings/`, `net/rest/server.rs`, `ui/guild_settings.rs`)
+
+- Roles: `PATCH /guilds/{g}/roles` (positions), `GET /guilds/{g}/roles/{r}/member-ids`.
+- Expressions: `/guilds/{g}/emojis` (JSON with a data URI), `/guilds/{g}/stickers` (multipart).
+- Moderation: `GET` / `DELETE /guilds/{g}/bans`, `GET /guilds/{g}/invites`, `POST /guilds/{g}/members-search`,
+  `GET` / `POST /guilds/{g}/prune`, `GET /guilds/{g}/audit-logs`, `/guilds/{g}/auto-moderation/rules`,
+  `PUT /guilds/{g}/incident-actions`.
+- Integrations: `GET /guilds/{g}/webhooks`, `GET` / `DELETE /guilds/{g}/integrations`.
+- `members-search`, `member-ids` and `incident-actions` are user-client endpoints without public documentation.
+- A page fetches only when opened; destructive changes are sent only from their confirmation.

@@ -13,7 +13,7 @@
 //! video and ends it when the video closes, so a decoder never outlives its
 //! video and the main process links no codec.
 //!
-//! `ferrocord-player --frames <w>x<h> <frames> <bytes> <file>` is the
+//! `ferrocord-player --frames <w>x<h>@<pct> <frames> <bytes> <file>` is the
 //! *frames mode* used for `gifv` embeds (`ferrocord::media::gifv`): picture
 //! only, decoded as fast as possible, scaled to fit `w` x `h`, evenly
 //! spaced frames within the budget written as timed pictures, then exit.
@@ -40,7 +40,7 @@ mod yuv;
 fn main() {
     ferrocord::cli::handle_info_flags(
         "ferrocord-player",
-        "ferrocord-player <file> | --frames <w>x<h> <frames> <bytes> <file> | --backends",
+        "ferrocord-player <file> | --frames <w>x<h>@<pct> <frames> <bytes> <file> | --backends",
     );
     player::run();
 }
@@ -145,7 +145,7 @@ mod player {
 
     fn usage() -> ! {
         eprintln!(
-            "usage: ferrocord-player [--frames <w>x<h> <frames> <bytes>] <file>\n       \
+            "usage: ferrocord-player [--frames <w>x<h>@<pct> <frames> <bytes>] <file>\n       \
              ferrocord-player --backends\n       \
              ferrocord-player --version | -V"
         );
@@ -161,7 +161,7 @@ mod player {
         let container = source::detect(path).map_err(track_failure)?;
         let duration_ms = match container {
             Container::Mp4 => mp4::duration_ms(path).map_err(track_failure)?,
-            Container::Webm => 0,
+            _ => 0,
         };
         let Some(mut v) = open_picture(path, container, spec.max_w as usize, spec.max_h as usize)?
         else {
@@ -172,6 +172,19 @@ mod player {
         } else {
             duration_ms
         };
+        // A clip with more pictures than fit at this size is decoded a bit
+        // smaller instead of dropping frames (MP4 only: its sample table
+        // says how many there are).
+        if container == Container::Mp4 {
+            let frames = mp4::frame_count(path).map_err(track_failure)?;
+            let fitted = (v.out_w as u32, v.out_h as u32);
+            let (w, h) = spec.frame_size(fitted.0, fitted.1, frames, duration_ms);
+            if (w, h) != fitted
+                && let Some(smaller) = open_picture(path, container, w as usize, h as usize)?
+            {
+                v = smaller;
+            }
+        }
         let (w, h) = (v.out_w as u32, v.out_h as u32);
         let Some(mut sampler) = Sampler::new(spec, duration_ms, u64::from(w) * u64::from(h) * 4)
         else {
@@ -541,6 +554,9 @@ mod player {
     }
 
     fn open_video(path: &Path, container: Container) -> Result<Opened, TrackError> {
+        if container.sound_only() {
+            return Ok(None);
+        }
         Ok(match container {
             Container::Mp4 => mp4::Mp4Video::open(path)?.map(|v| {
                 let info = v.info.clone();
@@ -550,6 +566,7 @@ mod player {
                 let info = v.info.clone();
                 (Box::new(v) as Box<dyn PacketSource>, info)
             }),
+            _ => None,
         })
     }
 
@@ -561,7 +578,7 @@ mod player {
             let container = source::detect(path).map_err(track_failure)?;
             let mut duration_ms = match container {
                 Container::Mp4 => mp4::duration_ms(path).map_err(track_failure)?,
-                Container::Webm => 0,
+                _ => 0,
             };
             let video = open_picture(path, container, MAX_W, MAX_H)?;
             if duration_ms == 0
@@ -577,6 +594,11 @@ mod player {
                     None
                 }
             };
+            if duration_ms == 0
+                && let Some(a) = &audio
+            {
+                duration_ms = a.duration_ms();
+            }
             if video.is_none() && audio.is_none() {
                 return Err(fail("the file has no playable video or audio"));
             }

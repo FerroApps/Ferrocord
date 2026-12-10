@@ -9,7 +9,7 @@ use super::emoji_font::emoji_text;
 use super::icons::{Icon, icon};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, format_timestamp, ui};
-use crate::app::panels::Popover;
+use crate::app::panels::{InboxFilter, InboxTab, Popover};
 use crate::app::{App, Ui, View, input, now_ms};
 use crate::net::extras::{MuteDuration, NotifyLevel};
 use crate::net::model::{self as model, Message as Msg, truncate_chars};
@@ -52,6 +52,7 @@ pub fn size_of(app: &App, kind: Popover) -> Size {
     match kind {
         Popover::Bell => Size::new(BELL_W, bell_height(app)),
         Popover::Pins => Size::new(PINS_W, MAX_H),
+        Popover::Threads => Size::new(PINS_W, MAX_H),
         Popover::Inbox => Size::new(INBOX_W, MAX_H),
     }
 }
@@ -73,6 +74,7 @@ pub fn view<'a>(app: &'a App, kind: Popover) -> El<'a> {
     match kind {
         Popover::Bell => bell(app),
         Popover::Pins => pins(app),
+        Popover::Threads => threads(app),
         Popover::Inbox => inbox(app),
     }
 }
@@ -395,12 +397,13 @@ fn inbox(app: &App) -> El<'_> {
             .size(16)
             .font(INTER_SEMIBOLD)
             .color(p.header_text),
-        text(tr("Mentions")).size(13).color(p.text_secondary),
+        inbox_tab(app, tr("Mentions"), InboxTab::Mentions),
+        inbox_tab(app, tr("Unread"), InboxTab::Unread),
         Space::new().width(Length::Fill),
     ]
-    .spacing(12)
+    .spacing(8)
     .align_y(Alignment::Center);
-    if in_guild {
+    if in_guild && s.tab == InboxTab::Mentions {
         head = head.push(
             button(
                 row![
@@ -433,6 +436,26 @@ fn inbox(app: &App) -> El<'_> {
     let header = container(head)
         .padding(Padding::from([12, 16]))
         .width(Length::Fill);
+
+    if s.tab == InboxTab::Unread {
+        return inbox_unread(app, header.into());
+    }
+    let filters = row![
+        filter_chip(
+            app,
+            tr("Hide @everyone"),
+            s.hide_everyone,
+            InboxFilter::Everyone
+        ),
+        filter_chip(
+            app,
+            tr("Hide role mentions"),
+            s.hide_roles,
+            InboxFilter::Roles
+        ),
+    ]
+    .spacing(6)
+    .padding(Padding::from([0, 16]));
 
     let mut col = column![].spacing(8).padding(Padding::from([4, 12]));
     if s.loading && s.items.is_empty() {
@@ -492,8 +515,165 @@ fn inbox(app: &App) -> El<'_> {
     } else if s.loading && !s.items.is_empty() {
         col = col.push(text(tr("Loading\u{2026}")).size(13).color(p.text_muted));
     }
+    container(column![header, filters, scroller(app, col)].spacing(6))
+        .width(INBOX_W)
+        .max_height(MAX_H)
+        .style(theme::popup(p))
+        .into()
+}
+
+fn inbox_tab<'a>(app: &App, label: &'static str, tab: InboxTab) -> El<'a> {
+    let p = app.theme.palette;
+    let on = app.panels.inbox.tab == tab;
+    button(text(label).size(13).font(INTER_SEMIBOLD))
+        .padding(Padding::from([4, 8]))
+        .on_press(ui(Ui::InboxTab(tab)))
+        .style(move |t, st| {
+            let mut b = theme::icon_button(p)(t, st);
+            if on {
+                b.background = Some(iced::Background::Color(p.bg_selected));
+            }
+            b.text_color = if on { p.text_normal } else { p.text_secondary };
+            b
+        })
+        .into()
+}
+
+fn filter_chip<'a>(app: &App, label: &'static str, on: bool, f: InboxFilter) -> El<'a> {
+    let p = app.theme.palette;
+    button(
+        row![
+            icon(
+                if on { Icon::Check } else { Icon::Hash },
+                12.0,
+                p.text_normal
+            ),
+            text(label).size(12).font(INTER_SEMIBOLD),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([3, 8]))
+    .on_press(ui(Ui::InboxFilter(f)))
+    .style(move |t, st| {
+        let mut b = theme::icon_button(p)(t, st);
+        if on {
+            b.background = Some(iced::Background::Color(p.bg_selected));
+        }
+        b.text_color = p.text_normal;
+        b
+    })
+    .into()
+}
+
+/// The "Unread" tab: channels with unread messages, newest first.
+fn inbox_unread<'a>(app: &'a App, header: El<'a>) -> El<'a> {
+    let p = app.theme.palette;
+    let mut col = column![].spacing(4).padding(Padding::from([4, 12]));
+    let list = app.chat.unread_channels(50);
+    if list.is_empty() {
+        col = col.push(empty_state(
+            app,
+            Icon::Inbox,
+            tr("You're all caught up"),
+            tr("Channels with unread messages will show up here."),
+        ));
+    }
+    for (c, mentions) in list {
+        let place = match c.guild_id.and_then(|g| app.chat.guild(g)) {
+            Some(g) => g.name.clone(),
+            None => tr("Direct Messages").to_owned(),
+        };
+        let mut r = row![
+            column![
+                text(channel_label(app, c))
+                    .size(14)
+                    .font(INTER_SEMIBOLD)
+                    .color(p.header_text),
+                text(place).size(12).color(p.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+        ]
+        .align_y(Alignment::Center)
+        .spacing(8);
+        if mentions > 0 {
+            r = r.push(text(mentions.to_string()).size(12).color(p.danger));
+        }
+        col = col.push(
+            button(r)
+                .padding(Padding::from([8, 10]))
+                .width(Length::Fill)
+                .on_press(ui(Ui::SelectChannel(c.id)))
+                .style(theme::menu_item(p, false)),
+        );
+    }
     container(column![header, scroller(app, col)])
         .width(INBOX_W)
+        .max_height(MAX_H)
+        .style(theme::popup(p))
+        .into()
+}
+
+/// Thread list of the open channel: active threads first, then archived.
+fn threads(app: &App) -> El<'_> {
+    let p = app.theme.palette;
+    let s = &app.threads;
+    let parent = s.list_for;
+    let mut col = column![].spacing(2).padding(Padding::from([4, 8]));
+    let list = parent.map(|c| app.chat.threads_of(c)).unwrap_or_default();
+    if s.loading && list.is_empty() {
+        col = col.push(
+            container(text(tr("Loading\u{2026}")).size(14).color(p.text_muted))
+                .padding(24)
+                .center_x(Length::Fill),
+        );
+    } else if let Some(e) = &s.error {
+        col = col.push(
+            container(text(e.clone()).size(14).color(p.danger))
+                .padding(24)
+                .center_x(Length::Fill),
+        );
+    } else if list.is_empty() {
+        col = col.push(empty_state(
+            app,
+            Icon::MessageSquareText,
+            tr("No threads"),
+            tr("There are no threads in this channel yet."),
+        ));
+    }
+    let mut archived_shown = false;
+    for (i, t) in list.iter().enumerate() {
+        let info = t.thread.unwrap_or_default();
+        if info.archived && !archived_shown {
+            archived_shown = true;
+            col = col.push(section(app, tr("Archived").into()));
+        } else if i == 0 {
+            col = col.push(section(app, tr("Active").into()));
+        }
+        let mut r = row![
+            icon(Icon::MessageSquareText, 16.0, p.channel_icon),
+            text(t.name.clone().unwrap_or_default())
+                .size(14)
+                .font(INTER_MEDIUM)
+                .color(p.text_normal)
+                .width(Length::Fill),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if info.locked {
+            r = r.push(icon(Icon::Lock, 12.0, p.text_muted));
+        }
+        col = col.push(
+            button(r)
+                .padding(Padding::from([8, 10]))
+                .width(Length::Fill)
+                .on_press(ui(Ui::Thread(crate::app::threads::ThreadUi::Open(t.id))))
+                .style(theme::menu_item(p, false)),
+        );
+    }
+    container(column![title(app, tr("Threads")), scroller(app, col)])
+        .width(PINS_W)
         .max_height(MAX_H)
         .style(theme::popup(p))
         .into()

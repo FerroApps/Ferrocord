@@ -219,6 +219,7 @@ fn decorations_follow_observed_messages() {
         attachments: None,
         flags: None,
         edited: true,
+        ..Default::default()
     };
     let _ = h
         .app

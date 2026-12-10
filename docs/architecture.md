@@ -299,18 +299,35 @@ Metrics are in `ui::theme::Metrics::DEFAULT` and `docs/protocol.md` §7.
 
 **Tray and background mode (`src/tray/`, `app/window.rs`, `app/background.rs`).**
 The app is an `iced::daemon`. A pure state machine (`app::window::WindowState`)
-decides between show / hide / quit: with a StatusNotifierWatcher on the bus,
+decides between show / hide / quit: with a tray (a StatusNotifierWatcher on
+the bus, or the Windows notification area),
 closing the window CLOSES it (renderer and surfaces are freed, the gateway
 stays connected); without one, closing quits. `tray::sni` (Linux, `ksni`)
 exports the StatusNotifierItem: left click toggles, menu = Show/Hide, Status
 (Online / Idle / Do Not Disturb / Invisible), Mute notifications, Start
 minimized, Quit; `NeedsAttention` plus a red-badge icon and the mention count
-in the tooltip while `ChatState::attention_count() > 0`. Other platforms use
-`tray::stub` (no tray; not implemented). `tray::instance` is a Unix-socket
-single-instance lock (a second launch shows the window); `tray::autostart`
+in the tooltip while `ChatState::attention_count() > 0`. `tray::win`
+(Windows) is a `Shell_NotifyIconW` icon on its own thread and hidden window:
+left click shows the window, right click opens the same menu
+(`tray::menu`), and
+`tray::taskbar` draws the mention count on the taskbar button
+(`ITaskbarList3`). Other platforms use `tray::stub` (no tray). `tray::instance` is the
+single-instance lock (a Unix socket, or on Windows a named mutex and a
+hidden window that takes `WM_COPYDATA`): a second launch shows the window.
+`tray::autostart`
 writes `~/.config/autostart/dev.ferro.ferrocord.desktop` with `--minimized`.
-Preferences live in SQLite `meta` under `pref.*` (kept on logout). Flags:
-`--minimized`, `--no-tray`.
+Preferences live in SQLite `meta` under `pref.*` (kept on logout), including
+the window's size, position and maximized state (`pref.window`, saved when
+it closes). Flags:
+`--minimized`, `--no-tray`, `--url <discord://link>`.
+
+**Links into Discord (`app/deeplink.rs`).** A clicked
+`https://discord.com/channels/...` link and a `discord://` one (from `--url`,
+or passed on by a second launch) navigate inside the app when the account's
+data has the target; otherwise a web link opens in the browser. Following a
+link only navigates. On Windows, Advanced → "Open discord:// links with
+Ferrocord" (off by default) registers the handler for the user and restores
+the previous one when turned off (`tray/protocol.rs`).
 
 **Quitting (`App::quit`, `src/shutdown.rs`).** Tray "Quit", Ctrl+Q and a lost
 tray while hidden all end in `App::quit`: the window closes at once, the video

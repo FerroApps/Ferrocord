@@ -22,26 +22,45 @@ fn load(a: &AtomicU32) -> f32 {
     f32::from_bits(a.load(Ordering::Relaxed))
 }
 
-/// Records the parts of `event` we care about.
-pub fn record(event: &iced::Event) {
+/// A minimized window reports no size on Windows: keep the last real one.
+fn record_size(size: iced::Size) {
+    if size.width > 0.0 && size.height > 0.0 {
+        WIN_W.store(size.width.to_bits(), Ordering::Relaxed);
+        WIN_H.store(size.height.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// A minimized window is parked far off screen on Windows (-32000, scaled).
+fn record_position(p: Point) {
+    if p.x > -15000.0 && p.y > -15000.0 {
+        WIN_X.store(p.x.to_bits(), Ordering::Relaxed);
+        WIN_Y.store(p.y.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// Records the parts of `event` we care about. `true` when Shift was just
+/// pressed or released: the one change a view shows (extra message tools).
+pub fn record(event: &iced::Event) -> bool {
+    let mut shift_changed = false;
     match event {
         iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
             CURSOR_X.store(position.x.to_bits(), Ordering::Relaxed);
             CURSOR_Y.store(position.y.to_bits(), Ordering::Relaxed);
         }
         iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m)) => {
-            SHIFT.store(m.shift(), Ordering::Relaxed);
+            shift_changed = SHIFT.swap(m.shift(), Ordering::Relaxed) != m.shift();
         }
-        iced::Event::Window(iced::window::Event::Resized(size)) => {
-            WIN_W.store(size.width.to_bits(), Ordering::Relaxed);
-            WIN_H.store(size.height.to_bits(), Ordering::Relaxed);
+        iced::Event::Window(iced::window::Event::Opened { position, size }) => {
+            record_size(*size);
+            if let Some(p) = position {
+                record_position(*p);
+            }
         }
-        iced::Event::Window(iced::window::Event::Moved(p)) => {
-            WIN_X.store(p.x.to_bits(), Ordering::Relaxed);
-            WIN_Y.store(p.y.to_bits(), Ordering::Relaxed);
-        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => record_size(*size),
+        iced::Event::Window(iced::window::Event::Moved(p)) => record_position(*p),
         _ => {}
     }
+    shift_changed
 }
 
 /// Last reported window position; `None` where the platform never reports

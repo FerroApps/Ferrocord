@@ -6,6 +6,9 @@
 
 use iced::Task;
 
+use super::channel_settings::{
+    ChannelTab, Confirm, Fetch, HookDone, HookUi, InviteDone, InviteUi, PermChange, PermUi,
+};
 use super::guild_admin::admin_error_text;
 use super::permissions::MANAGE_CHANNELS;
 use super::state::ChatState;
@@ -13,6 +16,7 @@ use super::{App, Done, Message, View};
 use crate::i18n::{tr, trf};
 use crate::net::Event;
 use crate::net::model::*;
+use crate::net::rest::channel_settings::{Invite, Webhook};
 use crate::net::rest::guild::{ChannelEdit, NewChannel, NewKind};
 
 /// Longest channel name Discord accepts.
@@ -29,6 +33,8 @@ pub enum ChannelUi {
         parent: Option<ChannelId>,
         category: bool,
     },
+    /// "Duplicate Channel": the create dialog filled in from a channel.
+    Duplicate(ChannelId),
     CreateKind(NewKind),
     CreateName(String),
     CreateParent(ParentChoice),
@@ -38,17 +44,144 @@ pub enum ChannelUi {
     EditTopic(String),
     EditNsfw(bool),
     EditParent(ParentChoice),
+    /// Voice channels: bitrate in kb/s.
+    EditBitrate(u32),
+    EditUserLimit(u32),
+    EditRegion(RegionChoice),
+    /// Text channels: seconds between two messages.
+    EditSlowmode(u32),
+    /// Minutes before new threads of the channel archive.
+    EditAutoArchive(u32),
     SubmitEdit,
     AskDelete(ChannelId),
     ConfirmDelete,
     /// Moves a channel (or category) one place up (-1) or down (+1).
     Move(ChannelId, i32),
+    /// Another page of Edit Channel.
+    Tab(ChannelTab),
+    Perm(PermUi),
+    Invite(InviteUi),
+    Hook(HookUi),
+    /// Answers the question of [`Confirm`].
+    Confirm,
+    CancelConfirm,
     Close,
+}
+
+/// Slow mode delays the official client offers, in seconds.
+const SLOWMODES: [u32; 14] = [
+    0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600,
+];
+
+/// An entry of the slow mode picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlowmodeChoice(pub u32);
+
+impl std::fmt::Display for SlowmodeChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = self.0;
+        let (n, unit) = if s == 0 {
+            return f.write_str(tr("Off"));
+        } else if s.is_multiple_of(3600) {
+            (s / 3600, tr("{n} h"))
+        } else if s.is_multiple_of(60) {
+            (s / 60, tr("{n} min"))
+        } else {
+            (s, tr("{n} s"))
+        };
+        f.write_str(&trf(unit, &[("n", &n)]))
+    }
+}
+
+/// The slow mode picker, with `current` added if it is not a usual value.
+pub fn slowmode_choices(current: u32) -> Vec<SlowmodeChoice> {
+    let mut v = SLOWMODES.to_vec();
+    if !v.contains(&current) {
+        v.push(current);
+        v.sort_unstable();
+    }
+    v.into_iter().map(SlowmodeChoice).collect()
+}
+
+/// Auto-archive durations Discord offers for threads, in minutes.
+const ARCHIVE_MINUTES: [u32; 4] = [60, 1440, 4320, 10080];
+/// What new threads get when their channel sets nothing: three days.
+const ARCHIVE_FALLBACK: u32 = 4320;
+
+/// An entry of the default auto-archive picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchiveChoice(pub u32);
+
+impl std::fmt::Display for ArchiveChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            60 => tr("1 hour"),
+            1440 => tr("24 hours"),
+            10080 => tr("1 week"),
+            _ => tr("3 days"),
+        })
+    }
+}
+
+pub fn archive_choices() -> Vec<ArchiveChoice> {
+    ARCHIVE_MINUTES.map(ArchiveChoice).to_vec()
+}
+
+/// An entry of the voice region picker (`None`: automatic).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegionChoice {
+    pub id: Option<String>,
+    pub name: String,
+}
+
+impl std::fmt::Display for RegionChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// The region picker: "Automatic", the offered regions and the channel's
+/// current one if it is not among them.
+pub fn region_choices(regions: &[VoiceRegion], current: Option<&str>) -> Vec<RegionChoice> {
+    let mut v = vec![RegionChoice {
+        id: None,
+        name: tr("Automatic").into(),
+    }];
+    v.extend(
+        regions
+            .iter()
+            .filter(|r| !r.deprecated || current == Some(r.id.as_str()))
+            .map(|r| RegionChoice {
+                id: Some(r.id.clone()),
+                name: r.name.clone(),
+            }),
+    );
+    if let Some(c) = current
+        && !v.iter().any(|r| r.id.as_deref() == Some(c))
+    {
+        v.push(RegionChoice {
+            id: Some(c.to_owned()),
+            name: c.to_owned(),
+        });
+    }
+    v
+}
+
+/// Highest bitrate (kb/s) a server's boost level allows.
+pub fn max_bitrate_kbps(kind: ChannelKind, premium_tier: u8) -> u32 {
+    match (kind, premium_tier) {
+        (ChannelKind::Stage, _) => 64,
+        (_, 0) => 96,
+        (_, 1) => 128,
+        (_, 2) => 256,
+        _ => 384,
+    }
 }
 
 /// Answers of the channel REST calls.
 #[derive(Debug, Clone)]
 pub enum ChannelDone {
+    Regions(Result<Vec<VoiceRegion>, String>),
     Created {
         guild: GuildId,
         result: Result<Channel, String>,
@@ -66,6 +199,19 @@ pub enum ChannelDone {
         /// Positions before the move, restored on failure.
         previous: Vec<(ChannelId, i32)>,
         result: Result<(), String>,
+    },
+    Overwrites {
+        channel: ChannelId,
+        change: PermChange,
+        result: Result<(), String>,
+    },
+    Invites {
+        channel: ChannelId,
+        done: InviteDone,
+    },
+    Webhooks {
+        channel: ChannelId,
+        done: HookDone,
     },
 }
 
@@ -135,6 +281,23 @@ pub struct EditForm {
     pub parent: Option<ChannelId>,
     /// Values when the dialog opened.
     original: (String, String, bool, Option<ChannelId>),
+    pub voice: VoiceChannelSettings,
+    original_voice: VoiceChannelSettings,
+    pub slowmode: u32,
+    original_slowmode: u32,
+    pub auto_archive: u32,
+    original_auto_archive: u32,
+    pub tab: ChannelTab,
+    /// Permissions tab: the selected role's or member's overwrite as edited.
+    pub draft: Option<PermissionOverwrite>,
+    pub invites: Fetch<Invite>,
+    pub hooks: Fetch<Webhook>,
+    /// The name of the webhook being typed.
+    pub new_hook: String,
+    /// The webhook being renamed and its new name.
+    pub renaming: Option<(Snowflake, String)>,
+    /// A question to answer before something destructive is sent.
+    pub confirm: Option<Confirm>,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -151,6 +314,19 @@ impl EditForm {
             nsfw: c.nsfw,
             parent,
             original: (name, topic, c.nsfw, parent),
+            voice: c.voice.clone(),
+            original_voice: c.voice.clone(),
+            slowmode: c.slowmode,
+            original_slowmode: c.slowmode,
+            auto_archive: archive_or_fallback(c.default_auto_archive),
+            original_auto_archive: archive_or_fallback(c.default_auto_archive),
+            tab: ChannelTab::Overview,
+            draft: None,
+            invites: Fetch::Idle,
+            hooks: Fetch::Idle,
+            new_hook: String::new(),
+            renaming: None,
+            confirm: None,
             busy: false,
             error: None,
         }
@@ -159,6 +335,18 @@ impl EditForm {
     /// Text-like channels have a topic and the NSFW switch.
     pub fn has_topic(&self) -> bool {
         matches!(self.kind, ChannelKind::Text | ChannelKind::Announcement)
+    }
+
+    pub fn has_slowmode(&self) -> bool {
+        self.kind == ChannelKind::Text
+    }
+
+    /// Channels whose threads (or posts) archive themselves.
+    pub fn has_auto_archive(&self) -> bool {
+        matches!(
+            self.kind,
+            ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Forum
+        )
     }
 
     pub fn is_category(&self) -> bool {
@@ -174,6 +362,15 @@ impl EditForm {
                 .then(|| self.topic.trim().to_owned()),
             nsfw: (self.has_topic() && self.nsfw != *nsfw).then_some(self.nsfw),
             parent: (!self.is_category() && self.parent != *parent).then_some(self.parent),
+            bitrate: (self.voice.bitrate != self.original_voice.bitrate)
+                .then_some(self.voice.bitrate),
+            user_limit: (self.voice.user_limit != self.original_voice.user_limit)
+                .then_some(self.voice.user_limit),
+            region: (self.voice.region != self.original_voice.region)
+                .then(|| self.voice.region.clone()),
+            slowmode: (self.slowmode != self.original_slowmode).then_some(self.slowmode),
+            auto_archive: (self.auto_archive != self.original_auto_archive)
+                .then_some(self.auto_archive),
         }
     }
 
@@ -192,8 +389,28 @@ pub struct DeleteConfirm {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChannelDialog {
     Create(CreateForm),
-    Edit(EditForm),
+    Edit(Box<EditForm>),
     Delete(DeleteConfirm),
+}
+
+/// Why a channel could not be created. A server without Community gets a
+/// plain 400 for the kinds that need it, so say so.
+fn create_error_text(kind: NewKind, e: &crate::error::Error) -> String {
+    match e {
+        crate::error::Error::Http { status: 400, .. } if kind.needs_community() => {
+            tr("Discord refused. Announcement, forum and stage channels need a Community server.")
+                .to_owned()
+        }
+        other => admin_error_text(other),
+    }
+}
+
+fn archive_or_fallback(minutes: u32) -> u32 {
+    if ARCHIVE_MINUTES.contains(&minutes) {
+        minutes
+    } else {
+        ARCHIVE_FALLBACK
+    }
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -211,7 +428,10 @@ pub fn text_channel_input(s: &str) -> String {
 }
 
 fn takes_text_names(kind: ChannelKind) -> bool {
-    matches!(kind, ChannelKind::Text | ChannelKind::Announcement)
+    matches!(
+        kind,
+        ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Forum
+    )
 }
 
 /// The category `c` is listed under (a parent that is not a known
@@ -285,6 +505,16 @@ impl App {
         self.chat.can_in_guild(g, MANAGE_CHANNELS)
     }
 
+    /// How long a new thread of `c` stays open without activity.
+    pub(super) fn thread_archive_minutes(&self, c: ChannelId) -> u32 {
+        let set = self
+            .chat
+            .channels
+            .get(&c)
+            .map_or(0, |ch| ch.default_auto_archive);
+        archive_or_fallback(set)
+    }
+
     /// Whether the user may edit, move or delete `c` (a server channel).
     pub fn can_manage_channel(&self, c: ChannelId) -> bool {
         self.chat
@@ -319,13 +549,40 @@ impl App {
                 }));
                 iced::widget::operation::focus(crate::ui::channel_admin::create_name_id())
             }
+            ChannelUi::Duplicate(c) => {
+                let Some(ch) = self.chat.channels.get(&c).cloned() else {
+                    return Task::none();
+                };
+                let kind = match ch.kind {
+                    ChannelKind::Text => NewKind::Text,
+                    ChannelKind::Voice => NewKind::Voice,
+                    _ => return Task::none(),
+                };
+                let Some(guild) = ch.guild_id else {
+                    return Task::none();
+                };
+                self.close_overlays();
+                if !self.can_manage_channels(guild) {
+                    return Task::none();
+                }
+                let name = format!("{}-copy", ch.name.unwrap_or_default());
+                self.channel_dialog = Some(ChannelDialog::Create(CreateForm {
+                    guild,
+                    kind,
+                    name: name.chars().take(NAME_MAX).collect(),
+                    parent: ch.parent_id,
+                    busy: false,
+                    error: None,
+                }));
+                iced::widget::operation::focus(crate::ui::channel_admin::create_name_id())
+            }
             ChannelUi::CreateKind(k) => {
                 if let Some(ChannelDialog::Create(f)) = self.channel_dialog.as_mut()
                     && f.kind != NewKind::Category
                     && k != NewKind::Category
                 {
                     f.kind = k;
-                    if k == NewKind::Text {
+                    if k.text_name() {
                         f.name = text_channel_input(&f.name);
                     }
                 }
@@ -333,7 +590,7 @@ impl App {
             }
             ChannelUi::CreateName(s) => {
                 if let Some(ChannelDialog::Create(f)) = self.channel_dialog.as_mut() {
-                    f.name = if f.kind == NewKind::Text {
+                    f.name = if f.kind.text_name() {
                         text_channel_input(&s)
                     } else {
                         s.chars().take(NAME_MAX).collect()
@@ -358,7 +615,54 @@ impl App {
                     return Task::none();
                 };
                 let parent = listed_parent(&self.chat, ch);
-                self.channel_dialog = Some(ChannelDialog::Edit(EditForm::new(ch, parent)));
+                let voice = is_voice(ch.kind);
+                let form = EditForm::new(ch, parent);
+                self.channel_dialog = Some(ChannelDialog::Edit(Box::new(form)));
+                if voice {
+                    self.load_voice_regions()
+                } else {
+                    Task::none()
+                }
+            }
+            ChannelUi::EditBitrate(kbps) => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && is_voice(f.kind)
+                {
+                    f.voice.bitrate = kbps.clamp(8, 384) * 1000;
+                }
+                Task::none()
+            }
+            ChannelUi::EditUserLimit(n) => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && f.kind == ChannelKind::Voice
+                {
+                    f.voice.user_limit = n.min(99);
+                }
+                Task::none()
+            }
+            ChannelUi::EditRegion(r) => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && is_voice(f.kind)
+                {
+                    f.voice.region = r.id;
+                }
+                Task::none()
+            }
+            ChannelUi::EditSlowmode(s) => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && f.has_slowmode()
+                {
+                    f.slowmode = s.min(21_600);
+                }
+                Task::none()
+            }
+            ChannelUi::EditAutoArchive(minutes) => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && f.has_auto_archive()
+                    && ARCHIVE_MINUTES.contains(&minutes)
+                {
+                    f.auto_archive = minutes;
+                }
                 Task::none()
             }
             ChannelUi::EditName(s) => {
@@ -408,7 +712,24 @@ impl App {
                 self.close_overlays();
                 self.move_channel(c, delta)
             }
+            ChannelUi::Tab(tab) => self.set_channel_tab(tab),
+            ChannelUi::Perm(u) => self.update_channel_perms(u),
+            ChannelUi::Invite(u) => self.update_channel_invites(u),
+            ChannelUi::Hook(u) => self.update_channel_webhooks(u),
+            ChannelUi::Confirm => self.confirm_channel_change(),
+            ChannelUi::CancelConfirm => {
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut() {
+                    f.confirm = None;
+                }
+                Task::none()
+            }
             ChannelUi::Close => {
+                // Escape or an outside click first backs out of a question.
+                if let Some(ChannelDialog::Edit(f)) = self.channel_dialog.as_mut()
+                    && f.confirm.take().is_some()
+                {
+                    return Task::none();
+                }
                 let busy = match &self.channel_dialog {
                     Some(ChannelDialog::Create(f)) => f.busy,
                     Some(ChannelDialog::Edit(f)) => f.busy,
@@ -421,6 +742,29 @@ impl App {
                 Task::none()
             }
         }
+    }
+
+    /// Fetches the voice regions once, for the region picker.
+    fn load_voice_regions(&mut self) -> Task<Message> {
+        if !self.voice_regions.is_empty() {
+            return Task::none();
+        }
+        if self.cfg.mock {
+            self.voice_regions = [("rotterdam", "Rotterdam"), ("us-east", "US East")]
+                .map(|(id, name)| VoiceRegion {
+                    id: id.into(),
+                    name: name.into(),
+                    deprecated: false,
+                })
+                .into();
+            return Task::none();
+        }
+        let rest = self.rest.clone();
+        Task::perform(async move { rest.voice_regions().await }, |r| {
+            Message::Done(Done::Channel(ChannelDone::Regions(
+                r.map_err(|e| admin_error_text(&e)),
+            )))
+        })
     }
 
     fn submit_create_channel(&mut self) -> Task<Message> {
@@ -449,6 +793,10 @@ impl App {
                 overwrites: vec![],
                 message_request: false,
                 spam: false,
+                slowmode: 0,
+                voice: Default::default(),
+                default_auto_archive: 0,
+                thread: None,
             };
             return Task::done(Message::Done(Done::Channel(ChannelDone::Created {
                 guild,
@@ -456,12 +804,13 @@ impl App {
             })));
         }
         let rest = self.rest.clone();
+        let kind = req.kind;
         Task::perform(
             async move { rest.create_channel(guild, &req).await },
             move |r| {
                 Message::Done(Done::Channel(ChannelDone::Created {
                     guild,
-                    result: r.map_err(|e| admin_error_text(&e)),
+                    result: r.map_err(|e| create_error_text(kind, &e)),
                 }))
             },
         )
@@ -576,6 +925,14 @@ impl App {
 
     pub(super) fn on_channel_done(&mut self, d: ChannelDone) -> Task<Message> {
         match d {
+            ChannelDone::Regions(result) => {
+                match result {
+                    Ok(r) => self.voice_regions = r.into_iter().take(100).collect(),
+                    // The picker then offers "Automatic" and the current one.
+                    Err(e) => tracing::debug!(error = %e, "voice regions failed"),
+                }
+                Task::none()
+            }
             ChannelDone::Created { guild, result } => match result {
                 Ok(ch) => {
                     self.channel_dialog = None;
@@ -622,6 +979,21 @@ impl App {
                             }
                             if let Some(p) = edit.parent {
                                 ch.parent_id = p;
+                            }
+                            if let Some(b) = edit.bitrate {
+                                ch.voice.bitrate = b;
+                            }
+                            if let Some(l) = edit.user_limit {
+                                ch.voice.user_limit = l;
+                            }
+                            if let Some(r) = edit.region {
+                                ch.voice.region = r;
+                            }
+                            if let Some(s) = edit.slowmode {
+                                ch.slowmode = s;
+                            }
+                            if let Some(a) = edit.auto_archive {
+                                ch.default_auto_archive = a;
                             }
                             let ctx = self.ctx();
                             let _ = self
@@ -672,6 +1044,22 @@ impl App {
                     let _ = self.apply_positions(&previous);
                     self.toast = Some(trf(tr("Could not move the channel: {e}"), &[("e", &e)]));
                 }
+                Task::none()
+            }
+            ChannelDone::Overwrites {
+                channel,
+                change,
+                result,
+            } => {
+                self.on_overwrites_done(channel, change, result);
+                Task::none()
+            }
+            ChannelDone::Invites { channel, done } => {
+                self.on_invite_done(channel, done);
+                Task::none()
+            }
+            ChannelDone::Webhooks { channel, done } => {
+                self.on_hook_done(channel, done);
                 Task::none()
             }
         }
@@ -757,6 +1145,22 @@ mod tests {
     }
 
     #[test]
+    fn duplicating_a_channel_prefills_the_create_dialog() {
+        let mut a = app();
+        cu(&mut a, ChannelUi::Duplicate(Snowflake(412)));
+        let Some(ChannelDialog::Create(f)) = &a.channel_dialog else {
+            panic!("no dialog");
+        };
+        assert_eq!(f.name, "help-copy");
+        assert_eq!(f.kind, NewKind::Text);
+        assert_eq!(f.parent, a.chat.channels[&Snowflake(412)].parent_id);
+        // A category cannot be duplicated this way.
+        let mut a = app();
+        cu(&mut a, ChannelUi::Duplicate(Snowflake(410)));
+        assert!(a.channel_dialog.is_none());
+    }
+
+    #[test]
     fn create_a_channel_in_a_category() {
         let mut a = app();
         cu(
@@ -790,6 +1194,10 @@ mod tests {
             overwrites: vec![],
             message_request: false,
             spam: false,
+            slowmode: 0,
+            voice: Default::default(),
+            default_auto_archive: 0,
+            thread: None,
         };
         let _ = a.on_channel_done(ChannelDone::Created {
             guild: G,
@@ -872,6 +1280,79 @@ mod tests {
         assert!(
             matches!(&a.channel_dialog, Some(ChannelDialog::Edit(f)) if !f.busy && f.error.is_some())
         );
+    }
+
+    #[test]
+    fn slow_mode_is_sent_when_changed() {
+        let mut a = app();
+        cu(&mut a, ChannelUi::OpenEdit(Snowflake(412)));
+        cu(&mut a, ChannelUi::EditSlowmode(30));
+        let Some(ChannelDialog::Edit(f)) = &a.channel_dialog else {
+            panic!("no dialog");
+        };
+        let edit = f.edit();
+        assert_eq!(edit.slowmode, Some(30));
+        let _ = a.on_channel_done(ChannelDone::Edited {
+            channel: Snowflake(412),
+            edit,
+            result: Ok(()),
+        });
+        assert_eq!(a.chat.channels[&Snowflake(412)].slowmode, 30);
+        assert!(slowmode_choices(45).contains(&SlowmodeChoice(45)));
+        assert_eq!(slowmode_choices(0).len(), SLOWMODES.len());
+    }
+
+    #[test]
+    fn default_auto_archive_is_sent_and_used_by_new_threads() {
+        let mut a = app();
+        let c = Snowflake(412);
+        assert_eq!(a.thread_archive_minutes(c), ARCHIVE_FALLBACK);
+        cu(&mut a, ChannelUi::OpenEdit(c));
+        cu(&mut a, ChannelUi::EditAutoArchive(7));
+        cu(&mut a, ChannelUi::EditAutoArchive(1440));
+        let Some(ChannelDialog::Edit(f)) = &a.channel_dialog else {
+            panic!("no dialog");
+        };
+        let edit = f.edit();
+        assert_eq!(edit.auto_archive, Some(1440));
+        let _ = a.on_channel_done(ChannelDone::Edited {
+            channel: c,
+            edit,
+            result: Ok(()),
+        });
+        assert_eq!(a.thread_archive_minutes(c), 1440);
+    }
+
+    #[test]
+    fn announcement_forum_and_stage_can_be_created() {
+        for (kind, name, made) in [
+            (NewKind::Announcement, "big-news", ChannelKind::Announcement),
+            (NewKind::Forum, "big-news", ChannelKind::Forum),
+            (NewKind::Stage, "Big News", ChannelKind::Stage),
+        ] {
+            let mut a = app();
+            cu(
+                &mut a,
+                ChannelUi::OpenCreate {
+                    guild: G,
+                    parent: None,
+                    category: false,
+                },
+            );
+            cu(&mut a, ChannelUi::CreateKind(kind));
+            cu(&mut a, ChannelUi::CreateName("Big News".into()));
+            let Some(ChannelDialog::Create(f)) = &a.channel_dialog else {
+                panic!("no dialog");
+            };
+            assert_eq!(f.name, name);
+            assert_eq!(ChannelKind::from_wire(f.request().kind.wire()), made);
+        }
+        let refused = crate::error::Error::Http {
+            status: 400,
+            message: "Invalid Form Body".into(),
+        };
+        assert!(create_error_text(NewKind::Forum, &refused).contains("Community"));
+        assert!(!create_error_text(NewKind::Text, &refused).contains("Community"));
     }
 
     #[test]

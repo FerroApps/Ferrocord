@@ -9,11 +9,13 @@ use std::path::PathBuf;
 use iced::Task;
 
 use super::permissions::MANAGE_GUILD;
+use super::role_admin::SettingsPage;
 use super::servers::{NAME_MAX, NAME_MIN};
 use super::{App, Done, Message, Ui, View};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
-use crate::net::rest::guild::GuildEdit;
+use crate::net::rest::guild::{GuildEdit, InviteOptions};
+use crate::net::rest::server::GuildInfo;
 
 /// UI events of the admin dialogs and the Server Settings screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,7 +23,11 @@ pub enum AdminUi {
     /// Header chevron: opens (or closes) the server dropdown.
     ToggleMenu(GuildId),
     OpenInvite(GuildId),
+    /// "Invite to Channel": the invite is made for this channel.
+    OpenInviteTo(GuildId, ChannelId),
     CopyInvite,
+    /// The options of the invite dialog.
+    InviteOption(super::guild_settings::InviteOpt),
     OpenSettings(GuildId),
     CloseSettings,
     NameChanged(String),
@@ -51,6 +57,11 @@ pub enum AdminDone {
         name: Option<String>,
         result: Result<(), String>,
     },
+    InviteSent {
+        guild: GuildId,
+        user: UserId,
+        result: Result<(), String>,
+    },
     IconPicked(Option<Result<(PathBuf, String), String>>),
     Left {
         guild: GuildId,
@@ -78,6 +89,14 @@ pub struct InviteState {
     pub code: Option<String>,
     pub error: Option<String>,
     pub copied: bool,
+    /// Options for the next link.
+    pub options: InviteOptions,
+    /// Options of the link shown.
+    pub made: InviteOptions,
+    /// Filter of the friend list.
+    pub search: String,
+    /// Friends the shown link was sent (or is being sent) to.
+    pub sent: Vec<UserId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -114,6 +133,17 @@ pub enum IconChange {
     },
 }
 
+impl IconChange {
+    /// What to send: nothing, a removal or the new `data:` URI.
+    fn sent(&self) -> Option<Option<String>> {
+        match self {
+            Self::Keep => None,
+            Self::Remove => Some(None),
+            Self::Set { uri, .. } => Some(Some(uri.clone())),
+        }
+    }
+}
+
 /// The Server Settings screen ("Overview").
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsForm {
@@ -122,6 +152,12 @@ pub struct SettingsForm {
     pub saved_name: String,
     pub name: String,
     pub icon: IconChange,
+    /// The other settings as Discord has them; `None` until fetched.
+    pub info: Option<GuildInfo>,
+    /// Their edited values.
+    pub draft: GuildInfo,
+    pub banner: IconChange,
+    pub splash: IconChange,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -133,6 +169,10 @@ impl SettingsForm {
             saved_name: guild.name.clone(),
             name: guild.name.clone(),
             icon: IconChange::Keep,
+            info: None,
+            draft: GuildInfo::default(),
+            banner: IconChange::Keep,
+            splash: IconChange::Keep,
             busy: false,
             error: None,
         }
@@ -141,14 +181,49 @@ impl SettingsForm {
     /// What "Save Changes" sends.
     pub fn edit(&self) -> GuildEdit {
         let name = self.name.trim();
-        GuildEdit {
+        let mut edit = GuildEdit {
             name: (name != self.saved_name.trim()).then(|| name.to_owned()),
-            icon: match &self.icon {
-                IconChange::Keep => None,
-                IconChange::Remove => Some(None),
-                IconChange::Set { uri, .. } => Some(Some(uri.clone())),
-            },
+            icon: self.icon.sent(),
+            banner: self.banner.sent(),
+            splash: self.splash.sent(),
+            ..Default::default()
+        };
+        if let Some(was) = &self.info {
+            let now = &self.draft;
+            edit.description =
+                (now.description.trim() != was.description.trim()).then(|| now.description.clone());
+            edit.afk_channel = (now.afk_channel != was.afk_channel).then_some(now.afk_channel);
+            edit.afk_timeout = (now.afk_timeout != was.afk_timeout).then_some(now.afk_timeout);
+            edit.system_channel =
+                (now.system_channel != was.system_channel).then_some(now.system_channel);
+            edit.notifications =
+                (now.notifications != was.notifications).then_some(now.notifications);
+            edit.verification = (now.verification != was.verification).then_some(now.verification);
+            edit.content_filter =
+                (now.content_filter != was.content_filter).then_some(now.content_filter);
         }
+        edit
+    }
+
+    /// The edited values are now what Discord has.
+    fn saved(&mut self) {
+        if let Some(was) = self.info.as_mut() {
+            let (banner, splash) = (was.banner, was.splash);
+            *was = self.draft.clone();
+            was.banner = match self.banner {
+                IconChange::Keep => banner,
+                IconChange::Remove => false,
+                IconChange::Set { .. } => true,
+            };
+            was.splash = match self.splash {
+                IconChange::Keep => splash,
+                IconChange::Remove => false,
+                IconChange::Set { .. } => true,
+            };
+            self.draft = was.clone();
+        }
+        self.banner = IconChange::Keep;
+        self.splash = IconChange::Keep;
     }
 
     pub fn dirty(&self) -> bool {
@@ -166,6 +241,9 @@ impl SettingsForm {
     pub fn reset(&mut self) {
         self.name = self.saved_name.clone();
         self.icon = IconChange::Keep;
+        self.draft = self.info.clone().unwrap_or_default();
+        self.banner = IconChange::Keep;
+        self.splash = IconChange::Keep;
         self.error = None;
     }
 }
@@ -176,8 +254,10 @@ pub struct Admin {
     pub dialog: Option<AdminDialog>,
     pub settings: Option<SettingsForm>,
     /// Page of the Server Settings screen.
-    pub page: super::role_admin::SettingsPage,
+    pub page: SettingsPage,
     pub roles: super::role_admin::RolesPage,
+    /// The other pages.
+    pub server: super::guild_settings::Pages,
 }
 
 /// Wording for a refused admin call.
@@ -211,10 +291,9 @@ impl App {
         self.chat.invite_channel(g, None).is_some()
     }
 
-    /// Whether "Server Settings" is offered for `g`: Manage Server
-    /// (Overview) or Manage Roles (Roles).
+    /// Whether "Server Settings" is offered for `g`: any of its pages.
     pub fn can_open_server_settings(&self, g: GuildId) -> bool {
-        self.can_manage_guild(g) || self.can_manage_roles(g)
+        SettingsPage::ALL.iter().any(|p| self.can_open_page(g, *p))
     }
 
     /// Whether the user may edit the Overview of `g`.
@@ -242,7 +321,8 @@ impl App {
                 }
                 Task::none()
             }
-            AdminUi::OpenInvite(g) => self.open_invite(g),
+            AdminUi::OpenInvite(g) => self.open_invite(g, None),
+            AdminUi::OpenInviteTo(g, c) => self.open_invite(g, Some(c)),
             AdminUi::CopyInvite => {
                 let Some(AdminDialog::Invite(i)) = self.admin.dialog.as_mut() else {
                     return Task::none();
@@ -253,6 +333,7 @@ impl App {
                 i.copied = true;
                 iced::clipboard::write(crate::net::rest::guild::invite_url(code))
             }
+            AdminUi::InviteOption(o) => self.update_invite_options(o),
             AdminUi::OpenSettings(g) => {
                 self.close_menus();
                 let Some(guild) = self.chat.guild(g) else {
@@ -264,17 +345,17 @@ impl App {
                 self.admin.settings = Some(SettingsForm::new(guild));
                 self.admin.dialog = None;
                 self.admin.roles = Default::default();
-                self.admin.page = if self.can_manage_guild(g) {
-                    super::role_admin::SettingsPage::Overview
-                } else {
-                    super::role_admin::SettingsPage::Roles
-                };
-                Task::none()
+                self.admin.page = SettingsPage::ALL
+                    .into_iter()
+                    .find(|p| self.can_open_page(g, *p))
+                    .unwrap_or_default();
+                self.load_page(g, self.admin.page)
             }
             AdminUi::CloseSettings => {
                 self.admin.settings = None;
                 self.admin.dialog = None;
                 self.admin.roles = Default::default();
+                self.admin.server = Default::default();
                 Task::none()
             }
             AdminUi::NameChanged(s) => {
@@ -359,12 +440,12 @@ impl App {
         self.rail.menu = None;
     }
 
-    fn open_invite(&mut self, g: GuildId) -> Task<Message> {
+    fn open_invite(&mut self, g: GuildId, wanted: Option<ChannelId>) -> Task<Message> {
         self.close_menus();
-        let pref = match self.view {
+        let pref = wanted.or(match self.view {
             View::Guild { guild, channel } if guild == g => channel,
             _ => None,
-        };
+        });
         let Some(channel) = self.chat.invite_channel(g, pref) else {
             self.toast = Some(tr("You cannot create invites in this server.").into());
             return Task::none();
@@ -375,6 +456,10 @@ impl App {
             code: None,
             error: None,
             copied: false,
+            options: InviteOptions::default(),
+            made: InviteOptions::default(),
+            search: String::new(),
+            sent: vec![],
         }));
         if self.cfg.mock {
             return Task::done(Message::Done(Done::Admin(AdminDone::Invite {
@@ -505,6 +590,22 @@ impl App {
                 }
                 Task::none()
             }
+            AdminDone::InviteSent {
+                guild,
+                user,
+                result,
+            } => {
+                if let Err(e) = result {
+                    match self.admin.dialog.as_mut() {
+                        Some(AdminDialog::Invite(i)) if i.guild == guild => {
+                            i.sent.retain(|u| *u != user);
+                            i.error = Some(e);
+                        }
+                        _ => self.toast = Some(e),
+                    }
+                }
+                Task::none()
+            }
             AdminDone::IconPicked(r) => {
                 if let Some(f) = self.admin.settings.as_mut() {
                     match r {
@@ -544,6 +645,7 @@ impl App {
                             g.icon = None;
                         }
                         f.icon = IconChange::Keep;
+                        f.saved();
                         self.toast = Some(tr("Server settings saved.").into());
                     }
                     Err(e) => f.error = Some(e),

@@ -127,6 +127,10 @@ fn ch(
         overwrites: vec![],
         message_request: false,
         spam: false,
+        slowmode: 0,
+        voice: Default::default(),
+        default_auto_archive: 0,
+        thread: None,
     }
 }
 
@@ -229,6 +233,8 @@ fn role(id: RoleId, name: &str, color: u32, position: i32) -> Role {
         color,
         position,
         permissions: 0,
+        hoist: false,
+        mentionable: false,
     }
 }
 
@@ -291,6 +297,21 @@ pub fn ready() -> ReadyData {
                 Some(Snowflake(base)),
             ));
         }
+    }
+    // Threads under #general: one joined, one archived and locked.
+    for (id, name, archived, locked, joined) in [
+        (150, "release-planning", false, false, true),
+        (151, "old-roadmap", true, true, false),
+    ] {
+        let mut t = ch(Snowflake(id), Thread, g, name, 0, Some(CH_GENERAL));
+        t.thread = Some(ThreadMeta {
+            archived,
+            locked,
+            joined,
+            owner_id: Some(ME),
+            ..Default::default()
+        });
+        channels.push(t);
     }
     channels
         .iter_mut()
@@ -361,6 +382,7 @@ pub fn ready() -> ReadyData {
         voice_states: voice_states(),
         me: Some(user(1)),
         session_id: "mock-session".into(),
+        auth_session_id_hash: "this".into(),
         resume_gateway_url: None,
         guilds: vec![
             custom_emoji(guild(
@@ -586,6 +608,7 @@ pub fn text_message(channel: ChannelId, id: MessageId, author: User, content: &s
         pending: false,
         failed: false,
         call: None,
+        extra: None,
     }
 }
 
@@ -705,6 +728,7 @@ pub fn history(channel: ChannelId) -> Vec<Message> {
                         count,
                         me,
                         burst_count: 0,
+                        burst_colors: Vec::new(),
                     })
                     .collect();
                 m
@@ -784,6 +808,9 @@ and an answer below it with `inline code` and a [link](https://example.com)",
                 width: Some(400),
                 height: Some(225),
                 placeholder: None,
+                duration_ms: None,
+                waveform: None,
+                flags: 0,
             }];
         }
         out.push(m);
@@ -865,6 +892,7 @@ fn general(channel: ChannelId) -> Vec<Message> {
         count,
         me,
         burst_count: 0,
+        burst_colors: Vec::new(),
     };
     v[3].reactions = vec![
         react(Emoji::unicode("👍"), 3, true),
@@ -956,6 +984,9 @@ fn showcase() -> Vec<Message> {
         width: Some(400),
         height: Some(225),
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     let mut c = gm(
         CH_SHOWCASE,
@@ -975,6 +1006,9 @@ fn showcase() -> Vec<Message> {
         width: None,
         height: None,
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     let mut d = gm(CH_SHOWCASE, 95, 0, 5, &[ROLE_BOT], "");
     d.embeds = vec![Embed {
@@ -1056,6 +1090,9 @@ fn showcase() -> Vec<Message> {
         width: Some(1280),
         height: Some(720),
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     // A video whose poster is not loaded (the mock has no media proxy):
     // its ThumbHash placeholder is drawn blurred instead.
@@ -1070,6 +1107,9 @@ fn showcase() -> Vec<Message> {
         width: Some(1280),
         height: Some(720),
         placeholder: Some(MOCK_THUMBHASH.into()),
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     // An animated GIF attachment (plays by itself, see `app::media_anim`).
     let mut i = gm(CH_SHOWCASE, 0, 1, 5, &[], "");
@@ -1083,6 +1123,9 @@ fn showcase() -> Vec<Message> {
         width: Some(MOCK_ANIM_SIZE.0),
         height: Some(MOCK_ANIM_SIZE.1),
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     vec![
         d,
@@ -1888,6 +1931,15 @@ pub mod cosmetics {
                         icon: "mockicon2".into(),
                     },
                 ]
+            } else {
+                vec![]
+            },
+            connections: if rich {
+                vec![cosmetics::Connection {
+                    kind: "github".into(),
+                    name: "alice-rs".into(),
+                    verified: true,
+                }]
             } else {
                 vec![]
             },

@@ -1,7 +1,7 @@
 //! Popups drawn over the main view: message context menu, emoji, GIF and
 //! sticker pickers, delete confirmation and the status menu.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use iced::widget::{
     Space, button, column, container, image, mouse_area, opaque, row, scrollable, text, text_input,
 };
@@ -13,6 +13,7 @@ use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, ui};
 use crate::app::actions::OpenPicker;
 use crate::app::emoji::{self, PickerTarget, Section};
+use crate::app::message_actions::{MsgUi, can_forward, is_regular, links, message_gif};
 use crate::app::nitro::Usable;
 use crate::app::{App, Message, Ui, emoji_url, input};
 use crate::net::model::*;
@@ -174,28 +175,34 @@ fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
         Some(GifPage::Home) => {
             let fav_bg = favorites.first().and_then(|g| app.gif_thumb(&g.url));
             let trend_bg = gp.results.first().and_then(|g| app.gif_thumb(&g.url));
-            scroll(
-                row![
-                    gif_home_tile(
-                        app,
-                        tile_w,
-                        fav_bg,
-                        Icon::Star,
-                        tr("Favorites"),
-                        GifPage::Favorites
-                    ),
-                    gif_home_tile(
-                        app,
-                        tile_w,
-                        trend_bg,
-                        Icon::Gif,
-                        tr("Trending GIFs"),
-                        GifPage::Trending
-                    ),
-                ]
-                .spacing(GAP)
-                .into(),
-            )
+            let tiles = row![
+                gif_home_tile(
+                    app,
+                    tile_w,
+                    fav_bg,
+                    Icon::Star,
+                    tr("Favorites"),
+                    GifPage::Favorites
+                ),
+                gif_home_tile(
+                    app,
+                    tile_w,
+                    trend_bg,
+                    Icon::Gif,
+                    tr("Trending GIFs"),
+                    GifPage::Trending
+                ),
+            ]
+            .spacing(GAP);
+            let mut home = column![tiles].spacing(GAP);
+            for pair in gp.categories.chunks(2) {
+                let mut line = row![].spacing(GAP);
+                for name in pair {
+                    line = line.push(term_button(app, name, Length::Fixed(tile_w)));
+                }
+                home = home.push(line);
+            }
+            scroll(home.into())
         }
         Some(GifPage::Favorites) if favorites.is_empty() => notice(
             p,
@@ -222,10 +229,35 @@ fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
         .into(),
         None => Space::new().into(),
     };
-    container(column![container(header).padding(8), title, body].spacing(4))
+    // Related searches, under the box while searching.
+    let related: El<'a> = if gp.searching() && !gp.suggestions.is_empty() {
+        let mut line = row![].spacing(4);
+        for term in &gp.suggestions {
+            line = line.push(term_button(app, term, Length::Shrink));
+        }
+        scrollable(container(line).padding(Padding::from([0, 8])))
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new().width(0).scroller_width(0),
+            ))
+            .into()
+    } else {
+        Space::new().into()
+    };
+    container(column![container(header).padding(8), related, title, body].spacing(4))
         .width(GIF_PICKER_W)
         .height(GIF_PICKER_H)
         .style(theme::popup(p))
+        .into()
+}
+
+/// A category or related search: clicking it searches for it.
+fn term_button<'a>(app: &'a App, term: &'a str, width: Length) -> El<'a> {
+    let p = app.theme.palette;
+    button(text(term).size(13).font(INTER_MEDIUM))
+        .width(width)
+        .padding(Padding::from([6, 10]))
+        .on_press(ui(Ui::GifQuery(term.to_owned())))
+        .style(theme::secondary_button(p))
         .into()
 }
 
@@ -375,6 +407,66 @@ fn sticker_picker<'a>(app: &'a App, sp: &'a crate::app::stickers::StickerPicker)
     // Each cell: the sticker plus 4px of button padding on both sides.
     let cell = (STICKER_PICKER_W - 16.0 - 8.0) / STICKER_COLUMNS as f32 - 8.0;
     let mut list = column![].spacing(8).padding(Padding::from([0, 8]));
+    let sticker_cell = |g: &crate::net::model::Guild, s: &crate::net::model::Sticker| -> El<'a> {
+        let face = super::chat::sticker(app, s, cell);
+        // Nitro-locked here: a lock badge, like the official picker.
+        let face: El<'a> = if access.sticker(g, s).locked() {
+            iced::widget::stack![
+                face,
+                container(
+                    container(icon(Icon::Lock, 12.0, p.text_normal))
+                        .padding(4)
+                        .style(theme::popup(p))
+                )
+                .align_right(cell)
+                .align_bottom(cell),
+            ]
+            .into()
+        } else {
+            face
+        };
+        iced::widget::mouse_area(
+            button(face)
+                .padding(4)
+                .on_press(ui(Ui::PickSticker(s.id)))
+                .style(theme::icon_button(p)),
+        )
+        .on_right_press(ui(
+            crate::app::compose::ComposeUi::FavoriteSticker(s.id).into()
+        ))
+        .into()
+    };
+    let starred: Vec<_> = if sp.query.trim().is_empty() {
+        app.favorites
+            .stickers
+            .iter()
+            .filter_map(|id| {
+                crate::app::stickers::find_with_guild(
+                    &app.chat.guilds,
+                    crate::net::model::Snowflake(*id),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !starred.is_empty() {
+        let mut grid = column![].spacing(4);
+        for chunk in starred.chunks(STICKER_COLUMNS) {
+            let mut line = row![].spacing(4);
+            for (g, s) in chunk {
+                line = line.push(sticker_cell(g, s));
+            }
+            grid = grid.push(line);
+        }
+        list = list.push(
+            text(tr("Favorites").to_uppercase())
+                .size(12)
+                .font(INTER_SEMIBOLD)
+                .color(p.text_muted),
+        );
+        list = list.push(grid);
+    }
     for (g, stickers) in &sections {
         list = list.push(
             text(g.name.to_uppercase())
@@ -386,29 +478,7 @@ fn sticker_picker<'a>(app: &'a App, sp: &'a crate::app::stickers::StickerPicker)
         for chunk in stickers.chunks(STICKER_COLUMNS) {
             let mut line = row![].spacing(4);
             for s in chunk {
-                let face = super::chat::sticker(app, s, cell);
-                // Nitro-locked here: a lock badge, like the official picker.
-                let face: El<'a> = if access.sticker(g, s).locked() {
-                    iced::widget::stack![
-                        face,
-                        container(
-                            container(icon(Icon::Lock, 12.0, p.text_normal))
-                                .padding(4)
-                                .style(theme::popup(p))
-                        )
-                        .align_right(cell)
-                        .align_bottom(cell),
-                    ]
-                    .into()
-                } else {
-                    face
-                };
-                line = line.push(
-                    button(face)
-                        .padding(4)
-                        .on_press(ui(Ui::PickSticker(s.id)))
-                        .style(theme::icon_button(p)),
-                );
+                line = line.push(sticker_cell(g, s));
             }
             grid = grid.push(line);
         }
@@ -524,8 +594,15 @@ fn popup_layer_from<'a>(app: &'a App, card: El<'a>, at: Point, close: Ui, top: f
 }
 
 fn menu_height(app: &App, m: MessageId) -> f32 {
-    let n = (menu_items(app, m).len() + super::plugins::menu_entries(app, m).len()) as f32;
-    n * 32.0 + 16.0
+    let n = (menu_items(app, m).len()
+        + link_entries(app, m).len()
+        + super::plugins::menu_entries(app, m).len()) as f32;
+    let quick = if quick_row(app, m).is_some() {
+        32.0
+    } else {
+        0.0
+    };
+    n * 32.0 + quick + 16.0
 }
 
 struct Item {
@@ -560,6 +637,14 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
             danger: false,
         });
     }
+    if !msg.reactions.is_empty() && app.chat.can_moderate_reactions(c) {
+        v.push(Item {
+            icon: Icon::X,
+            label: tr("Remove All Reactions"),
+            action: MsgUi::ClearReactions(m).into(),
+            danger: true,
+        });
+    }
     if mine && matches!(msg.kind, 0 | 19) {
         v.push(Item {
             icon: Icon::Pencil,
@@ -574,6 +659,47 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
         action: Ui::StartReply(m),
         danger: false,
     });
+    let regular = is_regular(msg);
+    if can_forward(msg) {
+        v.push(Item {
+            icon: Icon::ExternalLink,
+            label: tr("Forward"),
+            action: MsgUi::OpenForward(m).into(),
+            danger: false,
+        });
+    }
+    if app.can_start_thread(c, msg) {
+        v.push(Item {
+            icon: Icon::MessageSquareText,
+            label: tr("Create Thread"),
+            action: MsgUi::OpenThread(m).into(),
+            danger: false,
+        });
+    }
+    if app.can_publish(c, msg) {
+        v.push(Item {
+            icon: Icon::Megaphone,
+            label: tr("Publish"),
+            action: MsgUi::Publish(m).into(),
+            danger: false,
+        });
+    }
+    if regular && app.chat.can_pin(c) {
+        v.push(Item {
+            icon: Icon::Pin,
+            label: tr("Pin Message"),
+            action: MsgUi::Pin(m).into(),
+            danger: false,
+        });
+    }
+    if regular {
+        v.push(Item {
+            icon: Icon::Mail,
+            label: tr("Mark Unread"),
+            action: MsgUi::MarkUnread(m).into(),
+            danger: false,
+        });
+    }
     if !msg.content.is_empty() {
         v.push(Item {
             icon: Icon::Copy,
@@ -594,6 +720,73 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
         action: Ui::CopyLink(m),
         danger: false,
     });
+    if regular && !msg.content.is_empty() {
+        let speaking = app.msg.speaking.as_ref().is_some_and(|(s, _)| *s == m);
+        v.push(Item {
+            icon: if speaking {
+                Icon::VolumeX
+            } else {
+                Icon::Volume2
+            },
+            label: if speaking {
+                tr("Stop Speaking")
+            } else {
+                tr("Speak Message")
+            },
+            action: if speaking {
+                MsgUi::StopSpeaking.into()
+            } else {
+                MsgUi::Speak(m).into()
+            },
+            danger: false,
+        });
+    }
+    if let Some(gif) = message_gif(msg) {
+        let saved = app.gif_favorites.contains(&gif.url);
+        v.push(Item {
+            icon: if saved { Icon::StarFilled } else { Icon::Star },
+            label: if saved {
+                tr("Remove GIF from Favorites")
+            } else {
+                tr("Add GIF to Favorites")
+            },
+            action: MsgUi::FavoriteGif(Box::new(gif)).into(),
+            danger: false,
+        });
+    }
+    if let Some(s) = msg.stickers.first()
+        && crate::app::stickers::find(&app.chat.guilds, s.id).is_some()
+    {
+        let saved = app.favorites.stickers.contains(&s.id.0);
+        v.push(Item {
+            icon: if saved { Icon::StarFilled } else { Icon::Star },
+            label: if saved {
+                tr("Remove Sticker from Favorites")
+            } else {
+                tr("Add Sticker to Favorites")
+            },
+            action: crate::app::compose::ComposeUi::FavoriteSticker(s.id).into(),
+            danger: false,
+        });
+    }
+    let custom = crate::app::emoji::used_in(&msg.content)
+        .into_iter()
+        .find(|e| {
+            e.id.is_some_and(|id| crate::app::emoji::find_custom(&app.chat.guilds, id).is_some())
+        });
+    if let Some(e) = custom {
+        let saved = app.favorites.emoji.contains(&e);
+        v.push(Item {
+            icon: if saved { Icon::StarFilled } else { Icon::Star },
+            label: if saved {
+                tr("Remove Emoji from Favorites")
+            } else {
+                tr("Add Emoji to Favorites")
+            },
+            action: crate::app::compose::ComposeUi::FavoriteEmoji(e).into(),
+            danger: false,
+        });
+    }
     if app.developer_mode() {
         v.push(Item {
             icon: Icon::Copy,
@@ -613,9 +806,62 @@ fn menu_items(app: &App, m: MessageId) -> Vec<Item> {
     v
 }
 
+/// The quick reactions at the top of the message menu.
+fn quick_row(app: &App, m: MessageId) -> Option<El<'_>> {
+    let msg = app.chat.message(app.open_channel()?, m)?;
+    if !is_regular(msg) {
+        return None;
+    }
+    let buttons = super::chat::quick_buttons(app, |e| MsgUi::React(m, e).into());
+    (!buttons.is_empty()).then(|| {
+        buttons
+            .into_iter()
+            .fold(row![].spacing(4), |r, b| r.push(b))
+            .into()
+    })
+}
+
+/// "Copy Link" / "Open Link" for the links written in the message. The text
+/// widget does not say which one was right-clicked, so each has its rows.
+fn link_entries(app: &App, m: MessageId) -> Vec<(Icon, String, Ui)> {
+    let Some(msg) = app.open_channel().and_then(|c| app.chat.message(c, m)) else {
+        return vec![];
+    };
+    let found = links(&app.parsed_markdown(m, &msg.content));
+    let several = found.len() > 1;
+    let mut out = Vec::new();
+    for l in found {
+        let label = |plain: &str, with_host: &str| {
+            if several {
+                trf(with_host, &[("host", &l.host())])
+            } else {
+                plain.to_owned()
+            }
+        };
+        out.push((
+            Icon::Copy,
+            label(tr("Copy Link"), tr("Copy Link ({host})")),
+            MsgUi::CopyUrl(l.url.clone()).into(),
+        ));
+        out.push((
+            Icon::ExternalLink,
+            label(tr("Open Link"), tr("Open Link ({host})")),
+            MsgUi::OpenLink {
+                url: l.url.clone(),
+                masked: l.masked,
+            }
+            .into(),
+        ));
+    }
+    out
+}
+
 fn context_menu(app: &App, m: MessageId) -> El<'_> {
     let p = app.theme.palette;
     let mut col = column![].spacing(2).padding(8);
+    if let Some(quick) = quick_row(app, m) {
+        col = col.push(quick);
+    }
     for it in menu_items(app, m) {
         let fg = if it.danger {
             p.danger
@@ -637,6 +883,25 @@ fn context_menu(app: &App, m: MessageId) -> El<'_> {
             .width(Length::Fill)
             .on_press(ui(it.action))
             .style(theme::menu_item(p, it.danger)),
+        );
+    }
+    for (i, label, action) in link_entries(app, m) {
+        col = col.push(
+            button(
+                row![
+                    text(label)
+                        .size(14)
+                        .font(INTER_MEDIUM)
+                        .width(Length::Fill)
+                        .wrapping(text::Wrapping::None),
+                    icon(i, 18.0, p.text_secondary),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([6, 8]))
+            .width(Length::Fill)
+            .on_press(ui(action))
+            .style(theme::menu_item(p, false)),
         );
     }
     // Plugin actions (labels from their manifests), after the built-ins.
@@ -725,6 +990,12 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
             Section::Recent,
         ));
     }
+    if !app.favorites.emoji.is_empty() {
+        side = side.push(tab(
+            icon(Icon::Star, 18.0, p.text_secondary),
+            Section::Favorites,
+        ));
+    }
     for g in &servers {
         let face: El<'a> = match app.guild_icon(g) {
             Some(h) => image(h.clone())
@@ -790,8 +1061,13 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
         }
     };
     let mut cells: Vec<El<'a>> = Vec::new();
-    if pk.query.is_empty() && pk.section == Section::Recent {
-        for item in emoji::recent_shown(&app.recent_emoji, &app.chat.guilds, &access) {
+    let listed = match pk.section {
+        Section::Recent => emoji::recent_shown(&app.recent_emoji, &app.chat.guilds, &access),
+        Section::Favorites => app.favorites.shown(&app.chat.guilds, &access),
+        _ => Vec::new(),
+    };
+    if pk.query.is_empty() {
+        for item in listed {
             cells.push(match item {
                 emoji::RecentItem::Unicode(s) => emoji_button(
                     p,
@@ -815,6 +1091,7 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
         vec![]
     };
     for e in unicode {
+        let e = emoji::toned(e, app.skin_tone);
         cells.push(emoji_button(
             p,
             emoji_text(e.as_str(), 24.0, p.text_normal, INTER, false),
@@ -849,6 +1126,7 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
     } else {
         match pk.section {
             Section::Recent => tr("Recently Used").to_owned(),
+            Section::Favorites => tr("Favorites").to_owned(),
             Section::Server(id) => app
                 .chat
                 .guild(id)
@@ -885,7 +1163,22 @@ fn emoji_picker<'a>(app: &'a App, open: &'a OpenPicker) -> El<'a> {
     };
     container(
         column![
-            container(search).padding(8),
+            row![
+                search,
+                button(emoji_text(
+                    emoji::tone_sample(app.skin_tone),
+                    20.0,
+                    p.text_normal,
+                    INTER,
+                    false
+                ))
+                .padding(4)
+                .on_press(ui(crate::app::compose::ComposeUi::CycleSkinTone.into()))
+                .style(theme::icon_button(p)),
+            ]
+            .spacing(4)
+            .padding(8)
+            .align_y(Alignment::Center),
             row![sidebar, main].spacing(4).height(Length::Fill),
             footer,
         ]
@@ -968,11 +1261,15 @@ fn lock_footer<'a>(app: &'a App, face: El<'a>, name: String, why: &'a str, send:
 }
 
 fn emoji_button<'a>(p: theme::Palette, face: El<'a>, emoji: Emoji) -> El<'a> {
-    button(container(face).center(34))
-        .padding(0)
-        .on_press(ui(Ui::PickEmoji(emoji)))
-        .style(theme::icon_button(p))
-        .into()
+    let star = crate::app::compose::ComposeUi::FavoriteEmoji(emoji.clone());
+    iced::widget::mouse_area(
+        button(container(face).center(34))
+            .padding(0)
+            .on_press(ui(Ui::PickEmoji(emoji)))
+            .style(theme::icon_button(p)),
+    )
+    .on_right_press(ui(star.into()))
+    .into()
 }
 
 /// "Delete Message" confirmation with a preview of the message.

@@ -18,11 +18,20 @@ use super::types::{
 use crate::auth::secrets::Secret;
 use crate::error::{Error, Result};
 
+mod access;
+pub mod channel_settings;
 mod ext;
 mod friends;
 pub mod guild;
+mod own_profile;
+mod people;
+pub mod server;
 mod settings;
+mod threads;
+pub use access::{AuthorizedApp, DeviceSession};
+pub use own_profile::{ProfileImage, ServerProfile};
 pub use settings::ProfileEdit;
+pub use threads::{ThreadPatch, parse_archived};
 mod voice;
 pub use voice::ring_body;
 
@@ -370,6 +379,27 @@ impl RestClient {
         Ok(wire.iter().filter_map(parse_gif).collect())
     }
 
+    /// `GET /gifs/trending` — the category names of the picker's home.
+    pub async fn gif_categories(&self) -> Result<Vec<String>> {
+        let v: Value = self
+            .get("/gifs/trending?provider=tenor&media_format=mp4&locale=en-US")
+            .await?;
+        Ok(gif_terms(v["categories"].as_array(), |c| {
+            c["name"].as_str()
+        }))
+    }
+
+    /// `GET /gifs/suggest` — searches related to `query`.
+    pub async fn gif_suggestions(&self, query: &str) -> Result<Vec<String>> {
+        let v: Value = self
+            .get(&format!(
+                "/gifs/suggest?q={}&provider=tenor&limit=5&locale=en-US",
+                percent_encode(query.trim())
+            ))
+            .await?;
+        Ok(gif_terms(v.as_array(), Value::as_str))
+    }
+
     /// `GET /users/@me` — validates the token.
     pub async fn me(&self) -> Result<User> {
         let u: WireUser = self.get("/users/@me").await.map_err(|e| match e {
@@ -417,6 +447,67 @@ impl RestClient {
         Ok(wire.into_domain())
     }
 
+    /// "/tts": a message Discord's clients read aloud.
+    pub async fn send_tts_message(
+        &self,
+        channel: ChannelId,
+        content: &str,
+        nonce: &str,
+        reply: Option<ReplyTarget>,
+    ) -> Result<Message> {
+        let mut body = create_message_body(channel, content, nonce, reply);
+        body.tts = true;
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/messages"),
+                Some(serde_json::to_value(body)?),
+            )
+            .await?;
+        let wire: WireMessage = serde_json::from_value(v)?;
+        Ok(wire.into_domain())
+    }
+
+    /// `PATCH /guilds/{g}/members/@me` — the user's nickname there.
+    pub async fn set_own_nick(&self, guild: GuildId, nick: &str) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/members/@me"),
+            Some(serde_json::json!({ "nick": nick })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `POST /channels/{id}/messages` with a `poll`.
+    pub async fn send_poll(&self, channel: ChannelId, poll: &NewPoll, nonce: &str) -> Result<()> {
+        self.request(
+            Method::POST,
+            &format!("/channels/{channel}/messages"),
+            Some(poll_body(poll, nonce)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `PUT /channels/{c}/polls/{m}/answers/@me` — replaces the user's
+    /// votes (none takes them back).
+    pub async fn vote_poll(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        answers: &[u32],
+    ) -> Result<()> {
+        let ids: Vec<String> = answers.iter().map(u32::to_string).collect();
+        self.request(
+            Method::PUT,
+            &format!("/channels/{channel}/polls/{message}/answers/@me"),
+            Some(serde_json::json!({ "answer_ids": ids })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `POST /channels/{id}/messages` with only a sticker (`sticker_ids`).
     pub async fn send_sticker(
         &self,
@@ -436,6 +527,87 @@ impl RestClient {
             .await?;
         let wire: WireMessage = serde_json::from_value(v)?;
         Ok(wire.into_domain())
+    }
+
+    /// `POST /channels/{target}/messages` with a forward reference
+    /// (`type` 1) to `message` of `source`.
+    pub async fn forward_message(
+        &self,
+        target: ChannelId,
+        source: ChannelId,
+        source_guild: Option<GuildId>,
+        message: MessageId,
+        nonce: &str,
+    ) -> Result<()> {
+        let mut reference = serde_json::json!({
+            "type": 1,
+            "message_id": message.to_string(),
+            "channel_id": source.to_string(),
+            "fail_if_not_exists": false,
+        });
+        if let Some(g) = source_guild {
+            reference["guild_id"] = g.to_string().into();
+        }
+        self.request(
+            Method::POST,
+            &format!("/channels/{target}/messages"),
+            Some(serde_json::json!({ "nonce": nonce, "message_reference": reference })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `POST /channels/{c}/messages/{m}/threads` — a public thread on a
+    /// message, archived after `archive_minutes` without activity. Returns
+    /// its id.
+    pub async fn create_thread(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        name: &str,
+        archive_minutes: u32,
+    ) -> Result<ChannelId> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/messages/{message}/threads"),
+                Some(serde_json::json!({
+                    "name": name,
+                    "auto_archive_duration": archive_minutes,
+                })),
+            )
+            .await?;
+        // A thread started from a message has the message's id.
+        Ok(v.get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse().ok())
+            .map_or(Snowflake(message.0), Snowflake))
+    }
+
+    /// `POST /channels/{c}/threads` — a public thread without a starter
+    /// message. Returns its id.
+    pub async fn create_channel_thread(
+        &self,
+        channel: ChannelId,
+        name: &str,
+        archive_minutes: u32,
+    ) -> Result<ChannelId> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/channels/{channel}/threads"),
+                Some(serde_json::json!({
+                    "name": name,
+                    "type": 11,
+                    "auto_archive_duration": archive_minutes,
+                })),
+            )
+            .await?;
+        v.get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse().ok())
+            .map(Snowflake)
+            .ok_or_else(|| Error::Protocol("thread without an id".into()))
     }
 
     /// `PATCH /channels/{c}/messages/{m}` — edits the content of one of the
@@ -499,6 +671,41 @@ impl RestClient {
         );
         let method = if add { Method::PUT } else { Method::DELETE };
         self.request(method, &path, None).await.map(|_| ())
+    }
+
+    /// `DELETE /channels/{c}/messages/{m}/reactions` (Manage Messages).
+    pub async fn remove_all_reactions(&self, channel: ChannelId, message: MessageId) -> Result<()> {
+        let path = format!("/channels/{channel}/messages/{message}/reactions");
+        self.request(Method::DELETE, &path, None).await.map(|_| ())
+    }
+
+    /// `DELETE .../reactions/{emoji}` (Manage Messages).
+    pub async fn remove_emoji_reactions(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &Emoji,
+    ) -> Result<()> {
+        let path = format!(
+            "/channels/{channel}/messages/{message}/reactions/{}",
+            emoji.api_segment()
+        );
+        self.request(Method::DELETE, &path, None).await.map(|_| ())
+    }
+
+    /// `DELETE .../reactions/{emoji}/{user}` (Manage Messages).
+    pub async fn remove_user_reaction(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &Emoji,
+        user: UserId,
+    ) -> Result<()> {
+        let path = format!(
+            "/channels/{channel}/messages/{message}/reactions/{}/{user}",
+            emoji.api_segment()
+        );
+        self.request(Method::DELETE, &path, None).await.map(|_| ())
     }
 
     /// `GET /channels/{c}/messages/{m}/reactions/{emoji}?limit=&type=` —
@@ -593,7 +800,18 @@ impl RestClient {
         query: &SearchQuery,
         offset: u32,
     ) -> Result<SearchPage> {
-        let path = search_path_q(scope, query, offset);
+        self.search_query_sorted(scope, query, offset, false).await
+    }
+
+    /// [`Self::search_query`] with the sort order (`oldest_first`).
+    pub async fn search_query_sorted(
+        &self,
+        scope: SearchScope,
+        query: &SearchQuery,
+        offset: u32,
+        oldest_first: bool,
+    ) -> Result<SearchPage> {
+        let path = search_path_sorted(scope, query, offset, oldest_first);
         for attempt in 0..4 {
             let v = self.request(Method::GET, &path, None).await?;
             if let Some(wait) = search_not_ready(&v) {
@@ -623,13 +841,7 @@ impl RestClient {
     ) -> Result<Message> {
         let mut payload =
             serde_json::to_value(create_message_body(channel, content, nonce, reply))?;
-        payload["attachments"] = serde_json::Value::Array(
-            files
-                .iter()
-                .enumerate()
-                .map(|(i, f)| serde_json::json!({ "id": i, "filename": f.name }))
-                .collect(),
-        );
+        payload["attachments"] = attachments_field(files);
         let payload = payload.to_string();
         let boundary = multipart_boundary();
         let layout = MultipartLayout::new(&boundary, &payload, files);
@@ -661,6 +873,23 @@ impl RestClient {
             Method::POST,
             &format!("/channels/{channel}/messages/{message}/ack"),
             Some(serde_json::json!({ "token": null })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// "Mark Unread": a manual ACK that moves the read position back to
+    /// `message`.
+    pub async fn ack_manual(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        mention_count: u32,
+    ) -> Result<()> {
+        self.request(
+            Method::POST,
+            &format!("/channels/{channel}/messages/{message}/ack"),
+            Some(serde_json::json!({ "manual": true, "mention_count": mention_count })),
         )
         .await
         .map(|_| ())
@@ -892,13 +1121,30 @@ pub struct ReplyTarget {
     pub mention: bool,
 }
 
+/// The message flag that sends without a notification.
+const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
+
+/// "@silent hi" is "hi" sent without a notification, as in the official
+/// client.
+pub fn split_silent(content: &str) -> (&str, bool) {
+    match content
+        .strip_prefix("@silent")
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+    {
+        Some(rest) => (rest.trim_start(), true),
+        None => (content, false),
+    }
+}
+
 pub fn create_message_body<'a>(
     channel: ChannelId,
     content: &'a str,
     nonce: &'a str,
     reply: Option<ReplyTarget>,
 ) -> CreateMessage<'a> {
+    let (content, silent) = split_silent(content);
     CreateMessage {
+        flags: silent.then_some(SUPPRESS_NOTIFICATIONS),
         content,
         nonce,
         tts: false,
@@ -943,6 +1189,17 @@ pub fn search_path(scope: SearchScope, query: &str, offset: u32) -> String {
 /// `channel_id` (each repeated per value; `channel_id` only for server
 /// searches), then paging.
 pub fn search_path_q(scope: SearchScope, q: &SearchQuery, offset: u32) -> String {
+    search_path_sorted(scope, q, offset, false)
+}
+
+/// [`search_path_q`] with the order: newest first (Discord's default, no
+/// parameter) or oldest first (`sort_order=asc`).
+pub fn search_path_sorted(
+    scope: SearchScope,
+    q: &SearchQuery,
+    offset: u32,
+    oldest_first: bool,
+) -> String {
     let base = match scope {
         SearchScope::Guild(g) => format!("/guilds/{g}/messages/search"),
         SearchScope::Channel(c) => format!("/channels/{c}/messages/search"),
@@ -958,6 +1215,9 @@ pub fn search_path_q(scope: SearchScope, q: &SearchQuery, offset: u32) -> String
     }
     params.push(format!("offset={offset}"));
     params.push("include_nsfw=true".into());
+    if oldest_first {
+        params.push("sort_by=timestamp&sort_order=asc".into());
+    }
     format!("{base}?{}", params.join("&"))
 }
 
@@ -1004,6 +1264,63 @@ pub fn parse_search(v: Value, guild: Option<GuildId>) -> Result<SearchPage> {
     Ok(SearchPage { total, messages })
 }
 
+/// Search terms from a GIF response, bounded (they come from a third party).
+fn gif_terms(list: Option<&Vec<Value>>, name: impl Fn(&Value) -> Option<&str>) -> Vec<String> {
+    list.into_iter()
+        .flatten()
+        .filter_map(name)
+        .filter(|s| !s.is_empty())
+        .take(20)
+        .map(|s| s.chars().take(40).collect())
+        .collect()
+}
+
+/// A poll to post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPoll {
+    pub question: String,
+    pub answers: Vec<String>,
+    /// Hours it stays open.
+    pub hours: u32,
+    pub multiple: bool,
+}
+
+fn poll_body(p: &NewPoll, nonce: &str) -> Value {
+    let answers: Vec<Value> = p
+        .answers
+        .iter()
+        .map(|a| serde_json::json!({ "poll_media": { "text": a } }))
+        .collect();
+    serde_json::json!({
+        "content": "",
+        "nonce": nonce,
+        "poll": {
+            "question": { "text": p.question },
+            "answers": answers,
+            "duration": p.hours,
+            "allow_multiselect": p.multiple,
+            "layout_type": 1,
+        },
+    })
+}
+
+/// The `attachments` array of an upload's `payload_json`.
+pub fn attachments_field(files: &[UploadFile]) -> Value {
+    Value::Array(
+        files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let mut v = serde_json::json!({ "id": i, "filename": f.name });
+                if let Some(d) = &f.description {
+                    v["description"] = d.as_str().into();
+                }
+                v
+            })
+            .collect(),
+    )
+}
+
 /// A file picked for upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadFile {
@@ -1011,6 +1328,8 @@ pub struct UploadFile {
     /// File name sent to Discord.
     pub name: String,
     pub size: u64,
+    /// Alt text.
+    pub description: Option<String>,
 }
 
 /// Upload limits (bytes). Tier numbers follow Discord's `premium_type`
@@ -1226,4 +1545,30 @@ fn multipart_body(
         }
     });
     reqwest::Body::wrap_stream(s)
+}
+
+#[cfg(test)]
+mod silent_tests {
+    use super::*;
+
+    #[test]
+    fn silent_prefix_becomes_a_flag() {
+        let body = create_message_body(Snowflake(1), "@silent hi", "n", None);
+        assert_eq!((body.content, body.flags), ("hi", Some(4096)));
+        let body = create_message_body(Snowflake(1), "@silently", "n", None);
+        assert_eq!((body.content, body.flags), ("@silently", None));
+    }
+
+    #[test]
+    fn search_path_sort_order() {
+        let scope = SearchScope::Channel(Snowflake(1));
+        let q = SearchQuery::text("a");
+        assert_eq!(
+            search_path_sorted(scope, &q, 0, false),
+            search_path_q(scope, &q, 0)
+        );
+        assert!(
+            search_path_sorted(scope, &q, 0, true).ends_with("&sort_by=timestamp&sort_order=asc")
+        );
+    }
 }

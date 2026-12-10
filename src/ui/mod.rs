@@ -1,21 +1,36 @@
 //! Views: pure functions `&App -> Element<Message>`.
 
+mod access;
 pub mod anim_image;
+pub mod audio;
+mod avatar_crop;
 pub mod channel_admin;
+mod channel_settings;
 pub mod chat;
 pub mod clock;
+mod color_picker;
+pub mod components;
+pub mod compose;
+pub mod compose_preview;
 pub mod context_menu;
 pub mod cosmetics;
+pub mod dms;
 pub mod embeds;
 pub mod emoji_font;
 pub mod frame_stats;
 pub mod friends;
+pub mod guild_settings;
 pub mod icons;
 pub mod lightbox;
+pub mod link_cards;
 pub mod login;
 pub mod markdown;
 pub mod members;
+mod message_actions;
+mod own_profile;
+pub mod people;
 pub mod plugins;
+pub mod poll;
 pub mod popovers;
 pub mod popups;
 pub mod profile;
@@ -103,11 +118,17 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(content);
     layers.push(servers::discover(app).unwrap_or_else(empty));
     layers.extend(popups::layers(app));
-    layers.push(voice::user_menu(app).unwrap_or_else(empty));
+    layers.push(
+        voice::user_menu(app)
+            .or_else(|| voice::details_popup(app))
+            .unwrap_or_else(empty),
+    );
     layers.push(voice::incoming_overlay(app).unwrap_or_else(empty));
     layers.push(servers::add_server(app).unwrap_or_else(empty));
     layers.push(servers::folder_dialog(app).unwrap_or_else(empty));
     layers.push(reactions::dialog(app).unwrap_or_else(empty));
+    layers.push(message_actions::dialog(app).unwrap_or_else(empty));
+    layers.push(compose::dialog(app).unwrap_or_else(empty));
     layers.push(friends::switcher(app).unwrap_or_else(empty));
     layers.push(if app.settings_open {
         settings::view(app)
@@ -117,7 +138,13 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(server_settings::screen(app).unwrap_or_else(empty));
     layers.push(server_settings::dialog(app).unwrap_or_else(empty));
     layers.push(channel_admin::view(app).unwrap_or_else(empty));
-    layers.push(roles::dialog(app).unwrap_or_else(empty));
+    layers.push(
+        roles::dialog(app)
+            .or_else(|| people::dialog(app))
+            .or_else(|| dms::dialog(app))
+            .or_else(|| avatar_crop::dialog(app))
+            .unwrap_or_else(empty),
+    );
     layers.push(match &app.pending_link {
         Some(url) => leave_dialog(t, url),
         None => empty(),
@@ -132,12 +159,13 @@ pub fn view(app: &App) -> El<'_> {
         .into()
 }
 
-/// Base content + discover page + popup slots + voice user menu + incoming
-/// call + add-server dialog + folder dialog + reactions dialog +
+/// Base content + discover page + popup slots + voice popups + incoming
+/// call + add-server dialog + folder dialog + reactions dialog + message
+/// action dialog + message box dialog +
 /// conversation switcher + settings + server settings + admin dialog +
 /// channel dialog + role/member dialog + link dialog + image viewer +
 /// image menu + full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1 + 1;
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 12 + 1 + 1 + 1;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {

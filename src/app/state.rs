@@ -168,6 +168,11 @@ pub struct ChatState {
     pub guilds: Vec<Guild>,
     pub channels: HashMap<ChannelId, Channel>,
     pub users: HashMap<UserId, User>,
+    /// Where unread began in the open channel.
+    pub new_marker: Option<crate::app::new_messages::Marker>,
+    /// A channel the user marked unread: seeing it does not read it again
+    /// until it is reopened.
+    pub held_unread: Option<ChannelId>,
     pub messages: HashMap<ChannelId, MessageWindow>,
     pub read_states: HashMap<ChannelId, ReadState>,
     pub typing: HashMap<ChannelId, Vec<Typing>>,
@@ -177,6 +182,8 @@ pub struct ChatState {
     /// [`ChatState::nick`] and the name resolvers below.
     pub member_nicks: HashMap<(GuildId, UserId), String>,
     pub muted_guilds: HashSet<GuildId>,
+    /// When a timed server mute ends (ms since the epoch); absent: no end.
+    pub guild_mute_end: HashMap<GuildId, u64>,
     pub muted_channels: HashSet<ChannelId>,
     /// Notification overrides per channel (level, timed mutes). Mutes in
     /// here are mirrored in `muted_channels`.
@@ -375,8 +382,27 @@ impl ChatState {
             .sort_by_key(|g| order.iter().position(|x| *x == g.id).unwrap_or(usize::MAX));
     }
 
-    /// Whether `c` is muted right now (timed mutes expire).
+    /// Muted, and not past the end of a timed mute.
+    pub fn is_guild_muted(&self, g: GuildId) -> bool {
+        self.muted_guilds.contains(&g)
+            && self
+                .guild_mute_end
+                .get(&g)
+                .is_none_or(|end| *end > crate::mock::now_ms())
+    }
+
+    /// Whether `c` is muted right now (timed mutes expire), itself or
+    /// through its category.
     pub fn is_channel_muted(&self, c: ChannelId) -> bool {
+        self.own_mute(c)
+            || self
+                .channels
+                .get(&c)
+                .and_then(|ch| ch.parent_id)
+                .is_some_and(|p| self.own_mute(p))
+    }
+
+    fn own_mute(&self, c: ChannelId) -> bool {
         self.muted_channels.contains(&c)
             && self
                 .channel_notify
@@ -474,6 +500,13 @@ impl ChatState {
         self.channel_permissions(c) & permissions::MANAGE_MESSAGES != 0
     }
 
+    /// Whether the current user may pin messages in `c`: Pin Messages, or
+    /// Manage Messages (which covered it before the two were split).
+    pub fn can_pin(&self, c: ChannelId) -> bool {
+        self.channel_permissions(c) & (permissions::MANAGE_MESSAGES | permissions::PIN_MESSAGES)
+            != 0
+    }
+
     /// Whether the user may suppress the embeds of OTHER people's messages
     /// in `c`: only in a server channel, with Manage Messages there. In
     /// DMs and group DMs (whose permissions read as "all" for pins) nobody
@@ -484,6 +517,12 @@ impl ChatState {
             .get(&c)
             .is_some_and(|ch| ch.guild_id.is_some())
             && self.can_manage_messages(c)
+    }
+
+    /// Whether the user may remove other people's reactions in `c`: the
+    /// same rule as their embeds.
+    pub fn can_moderate_reactions(&self, c: ChannelId) -> bool {
+        self.can_suppress_others_embeds(c)
     }
 
     /// A channel of `g` where the current user may create an invite: `pref`
@@ -533,6 +572,16 @@ impl ChatState {
                     m.apply_patch(p);
                 }
             }
+            Event::PollVote(v) => {
+                let me = Some(v.user_id) == self.me_id();
+                if let Some(m) = self
+                    .messages
+                    .get_mut(&v.channel_id)
+                    .and_then(|w| w.get_mut(v.message_id))
+                {
+                    m.vote_poll(v.answer_id, v.added, me);
+                }
+            }
             Event::MessageDelete { channel_id, id } => {
                 if let Some(w) = self.messages.get_mut(channel_id) {
                     w.messages.retain(|m| m.id != *id);
@@ -579,7 +628,15 @@ impl ChatState {
                 for u in users {
                     self.users.insert(u.id, u.clone());
                 }
-                self.channels.insert(c.id, (**c).clone());
+                let mut c = (**c).clone();
+                // THREAD_UPDATE carries no `member`: keep what we knew.
+                if let (Some(new), Some(old)) = (
+                    c.thread.as_mut(),
+                    self.channels.get(&c.id).and_then(|o| o.thread),
+                ) {
+                    new.joined |= old.joined;
+                }
+                self.channels.insert(c.id, c);
                 self.ensure_recipient_users();
             }
             Event::ChannelRecipient {
@@ -728,6 +785,7 @@ impl ChatState {
             // Voice and calls are handled by `app::voice`.
             Event::VoiceState(_)
             | Event::VoiceServer(_)
+            | Event::VoiceChannelStatus { .. }
             | Event::Call(_)
             | Event::CallDelete(_)
             | Event::Connection(_)
@@ -881,6 +939,7 @@ impl ChatState {
                     count: 1,
                     me: true,
                     burst_count: 0,
+                    burst_colors: Vec::new(),
                 });
                 Some(ReactionChange::Added)
             }
@@ -921,6 +980,7 @@ impl ChatState {
                 count: 1,
                 me: true,
                 burst_count: 0,
+                burst_colors: Vec::new(),
             }),
             (Some(i), false) => {
                 let r = &mut m.reactions[i];
@@ -976,6 +1036,7 @@ impl ChatState {
                         count: 1,
                         me: is_me,
                         burst_count: u32::from(*burst),
+                        burst_colors: Vec::new(),
                     }),
                 }
             }
@@ -1080,6 +1141,27 @@ impl ChatState {
 
         let own = Some(m.author.id) == me;
         let viewing = ctx.open_channel == Some(m.channel_id) && ctx.window_focused;
+        if ctx.open_channel == Some(m.channel_id) {
+            if own {
+                // Answering means everything above was seen.
+                self.new_marker = None;
+            } else if !ctx.window_focused && self.new_marker.is_none() {
+                self.new_marker = self
+                    .read_states
+                    .get(&m.channel_id)
+                    .and_then(|r| r.last_read)
+                    .map(|last_read| crate::app::new_messages::Marker {
+                        channel: m.channel_id,
+                        last_read,
+                    });
+            }
+        }
+        if own && self.held_unread == Some(m.channel_id) {
+            self.held_unread = None;
+        }
+        if viewing && !own && self.held_unread == Some(m.channel_id) {
+            return;
+        }
         if own || viewing {
             let rs = self.read_states.entry(m.channel_id).or_default();
             rs.last_read = Some(m.id);
@@ -1099,7 +1181,7 @@ impl ChatState {
             return;
         }
         let muted = self.is_channel_muted(m.channel_id)
-            || m.guild_id.is_some_and(|g| self.muted_guilds.contains(&g));
+            || m.guild_id.is_some_and(|g| self.is_guild_muted(g));
         // Like the official client: a direct @mention (or a DM) always
         // badges and notifies, even in a muted channel/server; @everyone,
         // @here and role mentions respect mutes and the per-server
@@ -1160,6 +1242,48 @@ impl ChatState {
             return MentionKind::Everyone;
         }
         MentionKind::None
+    }
+
+    /// A notification for somebody else's reaction to your own message in a
+    /// direct message. Only messages already loaded are known to be yours.
+    pub fn reaction_notification(&self, ev: &ReactionEvent, ctx: &Ctx) -> Option<Notification> {
+        let ReactionEvent::Add {
+            channel_id,
+            message_id,
+            user_id,
+            emoji,
+            ..
+        } = ev
+        else {
+            return None;
+        };
+        let me = self.me_id()?;
+        let viewing = ctx.open_channel == Some(*channel_id) && ctx.window_focused;
+        if *user_id == me
+            || viewing
+            || !self.is_private(*channel_id)
+            || self.is_channel_muted(*channel_id)
+        {
+            return None;
+        }
+        let message = self.messages.get(channel_id)?.get(*message_id)?;
+        if message.author.id != me {
+            return None;
+        }
+        let title = self.name_in(None, *user_id).unwrap_or("Ferrocord");
+        let emoji = match emoji.id {
+            Some(_) => format!(":{}:", emoji.name),
+            None => emoji.name.clone(),
+        };
+        Some(Notification {
+            title: title.to_owned(),
+            body: trf(
+                tr("Reacted {emoji} to your message"),
+                &[("emoji", &emoji as &dyn std::fmt::Display)],
+            ),
+            channel_id: *channel_id,
+            guild_id: None,
+        })
     }
 
     fn notification_for(&self, m: &Message, ctx: &Ctx) -> Notification {
@@ -1277,7 +1401,7 @@ impl ChatState {
     }
 
     pub fn guild_badge(&self, g: GuildId) -> Badge {
-        let muted_guild = self.muted_guilds.contains(&g);
+        let muted_guild = self.is_guild_muted(g);
         let mut b = Badge::default();
         let base = self.view_base(g);
         for c in self.channels.values().filter(|c| c.guild_id == Some(g)) {
@@ -1290,6 +1414,25 @@ impl ChatState {
             }
         }
         b
+    }
+
+    /// Channels with unread messages, newest first (inbox "Unread" tab):
+    /// muted channels and servers are left out. Capped at `limit`.
+    pub fn unread_channels(&self, limit: usize) -> Vec<(&Channel, u32)> {
+        let mut v: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|c| c.kind.is_private() || c.kind.is_textual())
+            .filter(|c| !c.message_request && self.is_unread(c.id))
+            .filter(|c| {
+                !self.is_channel_muted(c.id) && !c.guild_id.is_some_and(|g| self.is_guild_muted(g))
+            })
+            .collect();
+        v.sort_by_key(|c| std::cmp::Reverse(c.last_message_id.unwrap_or(c.id)));
+        v.truncate(limit);
+        v.into_iter()
+            .map(|c| (c, self.mention_count(c.id)))
+            .collect()
     }
 
     /// Unread DMs, newest first (shown as avatars under the Home button).
@@ -1311,10 +1454,60 @@ impl ChatState {
         }
     }
 
+    /// Remembers where unread starts in `c`, before it is acknowledged.
+    /// Called when `c` is opened: a read channel clears the marker.
+    pub fn note_unread(&mut self, c: ChannelId) {
+        self.new_marker = self
+            .read_states
+            .get(&c)
+            .and_then(|r| r.last_read)
+            .filter(|_| self.is_unread(c))
+            .map(|last_read| crate::app::new_messages::Marker {
+                channel: c,
+                last_read,
+            });
+    }
+
+    /// Makes `c` unread from message `id` on. Returns the last-read id and
+    /// the mention count to ACK on the server.
+    pub fn mark_unread(&mut self, c: ChannelId, id: MessageId) -> Option<(MessageId, u32)> {
+        let me = self.me_id();
+        let w = self.messages.get(&c)?;
+        w.get(id)?;
+        let last_read = w
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.id < id)
+            .map_or(Snowflake(id.0.saturating_sub(1)), |m| m.id);
+        let newest = w.messages.iter().map(|m| m.id).max().unwrap_or(id);
+        let mentions = w
+            .messages
+            .iter()
+            .filter(|m| m.id >= id && Some(m.author.id) != me && self.mentions_me(m))
+            .count();
+        let mentions = u32::try_from(mentions).unwrap_or(u32::MAX);
+        if let Some(ch) = self.channels.get_mut(&c) {
+            ch.last_message_id = ch.last_message_id.max(Some(newest));
+        }
+        let rs = self.read_states.entry(c).or_default();
+        rs.last_read = Some(last_read);
+        rs.mention_count = mentions;
+        self.new_marker = Some(crate::app::new_messages::Marker {
+            channel: c,
+            last_read,
+        });
+        self.held_unread = Some(c);
+        Some((last_read, mentions))
+    }
+
     /// Marks `c` read locally. Returns the message id to ACK on the server,
     /// if anything changed.
     pub fn mark_read(&mut self, c: ChannelId) -> Option<MessageId> {
         let last = self.channels.get(&c)?.last_message_id?;
+        if self.held_unread == Some(c) {
+            self.held_unread = None;
+        }
         let rs = self.read_states.entry(c).or_default();
         if rs.last_read == Some(last) && rs.mention_count == 0 {
             return None;
@@ -1417,6 +1610,40 @@ impl ChatState {
             out.push((Some(cat), kids));
         }
         out
+    }
+
+    /// Threads to list under `parent` in the sidebar: not archived and
+    /// joined, unread or the open one, newest first (like the official
+    /// client, which hides threads you never joined).
+    pub fn sidebar_threads(&self, parent: ChannelId, open: Option<ChannelId>) -> Vec<&Channel> {
+        let mut v: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|t| t.parent_id == Some(parent))
+            .filter(|t| {
+                t.thread.is_some_and(|i| {
+                    !i.archived && (i.joined || self.is_unread(t.id) || open == Some(t.id))
+                }) || (open == Some(t.id) && t.thread.is_some())
+            })
+            .collect();
+        v.sort_by_key(|t| std::cmp::Reverse(t.id));
+        v
+    }
+
+    /// Every thread of `parent` the client knows, active ones first.
+    pub fn threads_of(&self, parent: ChannelId) -> Vec<&Channel> {
+        let mut v: Vec<&Channel> = self
+            .channels
+            .values()
+            .filter(|t| t.parent_id == Some(parent) && t.thread.is_some())
+            .collect();
+        v.sort_by_key(|t| {
+            (
+                t.thread.is_some_and(|i| i.archived),
+                std::cmp::Reverse(t.id),
+            )
+        });
+        v
     }
 
     /// First text channel of a guild (default selection).
@@ -1581,6 +1808,7 @@ impl ChatState {
             pending: true,
             failed: false,
             call: None,
+            extra: None,
         };
         self.messages.entry(c).or_default().upsert(m.clone());
         Some(m)
@@ -1612,8 +1840,10 @@ fn own_pending_echo(w: &MessageWindow, m: &Message) -> bool {
 pub fn continues_group(a: &Message, b: &Message) -> bool {
     a.author.id == b.author.id
         && b.reply_to.is_none()
+        // A command answer shows its own header.
+        && b.interaction().is_none()
         && b.kind == 0
-        && matches!(a.kind, 0 | 19)
+        && matches!(a.kind, 0 | 19 | 20 | 23)
         && b.timestamp_ms().saturating_sub(a.timestamp_ms()) < GROUP_WINDOW_MS
 }
 
@@ -1804,6 +2034,24 @@ mod tests {
         assert!(s.is_unread(ch));
         assert_eq!(s.mention_count(ch), 0);
         assert!(s.guild_badge(mock::GUILD_RUST).unread);
+    }
+
+    #[test]
+    fn unread_channels_lists_unmuted_unread_newest_first() {
+        let mut s = loaded();
+        let ch = mock::CH_RANDOM;
+        s.mark_read(ch);
+        assert!(s.unread_channels(50).iter().all(|(c, _)| c.id != ch));
+        let m = msg_in(&s, ch, mock::user(2), "hello");
+        s.apply_event(&Event::MessageCreate(Box::new(m)), &ctx());
+        let list = s.unread_channels(50);
+        assert!(list.iter().any(|(c, _)| c.id == ch));
+        let ids: Vec<_> = list
+            .iter()
+            .map(|(c, _)| c.last_message_id.unwrap_or(c.id))
+            .collect();
+        assert!(ids.windows(2).all(|w| w[0] >= w[1]));
+        assert!(s.unread_channels(0).is_empty());
     }
 
     #[test]
@@ -2222,6 +2470,10 @@ mod tests {
             overwrites: vec![],
             message_request: false,
             spam: false,
+            slowmode: 0,
+            voice: Default::default(),
+            default_auto_archive: 0,
+            thread: None,
         };
         s.apply_event(
             &Event::GuildUpsert {
@@ -2379,6 +2631,8 @@ mod tests {
                     color: 0,
                     position: 0,
                     permissions: 0,
+                    hoist: false,
+                    mentionable: false,
                 },
                 Role {
                     id: role,
@@ -2386,6 +2640,8 @@ mod tests {
                     color: 0,
                     position: 1,
                     permissions: 0,
+                    hoist: false,
+                    mentionable: false,
                 },
             ];
         }
@@ -2453,6 +2709,8 @@ mod tests {
                     color: 0,
                     position: 0,
                     permissions: VIEW_CHANNEL,
+                    hoist: false,
+                    mentionable: false,
                 },
             },
             &Ctx::default(),

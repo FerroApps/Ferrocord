@@ -16,11 +16,21 @@ pub const INVITE_MAX_AGE_S: u32 = 7 * 24 * 60 * 60;
 impl RestClient {
     /// `POST /channels/{c}/invites` — returns the invite code.
     pub async fn create_invite(&self, channel: ChannelId) -> Result<String> {
+        self.create_invite_with(channel, InviteOptions::default())
+            .await
+    }
+
+    /// [`create_invite`](Self::create_invite) with chosen options.
+    pub async fn create_invite_with(
+        &self,
+        channel: ChannelId,
+        options: InviteOptions,
+    ) -> Result<String> {
         let v = self
             .request(
                 Method::POST,
                 &format!("/channels/{channel}/invites"),
-                Some(invite_body()),
+                Some(invite_body(options)),
             )
             .await?;
         parse_invite_code(&v).ok_or_else(|| Error::Protocol("invite answer without a code".into()))
@@ -73,6 +83,23 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `GET /voice/regions` — the voice server regions on offer.
+    pub async fn voice_regions(&self) -> Result<Vec<VoiceRegion>> {
+        let v = self.request(Method::GET, "/voice/regions", None).await?;
+        serde_json::from_value(v).map_err(|_| Error::Protocol("bad voice region list".into()))
+    }
+
+    /// `PUT /channels/{c}/voice-status` — empty clears it.
+    pub async fn set_voice_status(&self, channel: ChannelId, status: &str) -> Result<()> {
+        self.request(
+            Method::PUT,
+            &format!("/channels/{channel}/voice-status"),
+            Some(json!({ "status": status })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `DELETE /channels/{c}` — deletes a server channel or category.
     pub async fn delete_channel(&self, channel: ChannelId) -> Result<()> {
         self.request(Method::DELETE, &format!("/channels/{channel}"), None)
@@ -114,6 +141,33 @@ impl RestClient {
         )
         .await
         .map(|_| ())
+    }
+
+    /// `PATCH /guilds/{g}/roles` — new positions of several roles.
+    pub async fn reorder_roles(&self, guild: GuildId, moves: &[(RoleId, i32)]) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/roles"),
+            Some(reorder_body(moves)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `GET /guilds/{g}/roles/{r}/member-ids` — who has the role.
+    pub async fn role_member_ids(&self, guild: GuildId, role: RoleId) -> Result<Vec<UserId>> {
+        let v = self
+            .request(
+                Method::GET,
+                &format!("/guilds/{guild}/roles/{role}/member-ids"),
+                None,
+            )
+            .await?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().and_then(|s| s.parse().ok()).map(Snowflake))
+            .collect())
     }
 
     /// `DELETE /guilds/{g}/roles/{r}`.
@@ -172,12 +226,34 @@ impl RestClient {
     }
 }
 
+/// How a new invite behaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InviteOptions {
+    /// Seconds; 0 = never expires.
+    pub max_age: u32,
+    /// 0 = no limit.
+    pub max_uses: u32,
+    /// Members who joined with it leave when they disconnect, unless they
+    /// were given a role.
+    pub temporary: bool,
+}
+
+impl Default for InviteOptions {
+    fn default() -> Self {
+        Self {
+            max_age: INVITE_MAX_AGE_S,
+            max_uses: 0,
+            temporary: false,
+        }
+    }
+}
+
 /// Body of `POST /channels/{c}/invites`.
-pub fn invite_body() -> Value {
+pub fn invite_body(o: InviteOptions) -> Value {
     json!({
-        "max_age": INVITE_MAX_AGE_S,
-        "max_uses": 0,
-        "temporary": false,
+        "max_age": o.max_age,
+        "max_uses": o.max_uses,
+        "temporary": o.temporary,
     })
 }
 
@@ -194,6 +270,19 @@ pub struct GuildEdit {
     pub name: Option<String>,
     /// `Some(None)` removes the icon, `Some(Some(uri))` sets a `data:` URI.
     pub icon: Option<Option<String>>,
+    /// `Some("")` clears the description.
+    pub description: Option<String>,
+    /// `Some(None)` = no inactive channel.
+    pub afk_channel: Option<Option<ChannelId>>,
+    pub afk_timeout: Option<u32>,
+    /// `Some(None)` = no system messages channel.
+    pub system_channel: Option<Option<ChannelId>>,
+    pub notifications: Option<u8>,
+    /// Like `icon`.
+    pub banner: Option<Option<String>>,
+    pub splash: Option<Option<String>>,
+    pub verification: Option<u8>,
+    pub content_filter: Option<u8>,
 }
 
 impl std::fmt::Debug for GuildEdit {
@@ -207,13 +296,16 @@ impl std::fmt::Debug for GuildEdit {
                     .as_ref()
                     .map(|i| if i.is_some() { "<set>" } else { "<removed>" }),
             )
-            .finish()
+            .field("afk_channel", &self.afk_channel)
+            .field("system_channel", &self.system_channel)
+            .field("notifications", &self.notifications)
+            .finish_non_exhaustive()
     }
 }
 
 impl GuildEdit {
     pub fn is_empty(&self) -> bool {
-        self.name.is_none() && self.icon.is_none()
+        *self == Self::default()
     }
 
     pub fn body(&self) -> Value {
@@ -224,6 +316,37 @@ impl GuildEdit {
         if let Some(i) = &self.icon {
             m.insert("icon".into(), json!(i));
         }
+        if let Some(d) = &self.description {
+            let d = d.trim();
+            m.insert(
+                "description".into(),
+                if d.is_empty() { Value::Null } else { json!(d) },
+            );
+        }
+        if let Some(c) = self.afk_channel {
+            m.insert("afk_channel_id".into(), json!(c.map(|c| c.to_string())));
+        }
+        if let Some(t) = self.afk_timeout {
+            m.insert("afk_timeout".into(), json!(t));
+        }
+        if let Some(c) = self.system_channel {
+            m.insert("system_channel_id".into(), json!(c.map(|c| c.to_string())));
+        }
+        if let Some(n) = self.notifications {
+            m.insert("default_message_notifications".into(), json!(n));
+        }
+        if let Some(b) = &self.banner {
+            m.insert("banner".into(), json!(b));
+        }
+        if let Some(s) = &self.splash {
+            m.insert("splash".into(), json!(s));
+        }
+        if let Some(v) = self.verification {
+            m.insert("verification_level".into(), json!(v));
+        }
+        if let Some(c) = self.content_filter {
+            m.insert("explicit_content_filter".into(), json!(c));
+        }
         Value::Object(m)
     }
 }
@@ -233,6 +356,9 @@ impl GuildEdit {
 pub enum NewKind {
     Text,
     Voice,
+    Announcement,
+    Stage,
+    Forum,
     Category,
 }
 
@@ -242,7 +368,20 @@ impl NewKind {
             Self::Text => 0,
             Self::Voice => 2,
             Self::Category => 4,
+            Self::Announcement => 5,
+            Self::Stage => 13,
+            Self::Forum => 15,
         }
+    }
+
+    /// Whether names are stored like text channel names (lower case, dashes).
+    pub fn text_name(self) -> bool {
+        matches!(self, Self::Text | Self::Announcement | Self::Forum)
+    }
+
+    /// Kinds Discord only lets a Community server have.
+    pub fn needs_community(self) -> bool {
+        matches!(self, Self::Announcement | Self::Stage | Self::Forum)
     }
 }
 
@@ -288,6 +427,16 @@ pub struct ChannelEdit {
     pub nsfw: Option<bool>,
     /// `Some(None)` moves the channel out of any category.
     pub parent: Option<Option<ChannelId>>,
+    /// Voice channels: bits per second.
+    pub bitrate: Option<u32>,
+    /// Voice channels: 0 = no limit.
+    pub user_limit: Option<u32>,
+    /// Voice channels: `Some(None)` = automatic region.
+    pub region: Option<Option<String>>,
+    /// Text channels: seconds between two messages (0 = off).
+    pub slowmode: Option<u32>,
+    /// Minutes of inactivity before new threads archive.
+    pub auto_archive: Option<u32>,
 }
 
 impl std::fmt::Debug for ChannelEdit {
@@ -297,6 +446,11 @@ impl std::fmt::Debug for ChannelEdit {
             .field("topic", &self.topic.as_ref().map(|_| "<set>"))
             .field("nsfw", &self.nsfw)
             .field("parent", &self.parent)
+            .field("bitrate", &self.bitrate)
+            .field("user_limit", &self.user_limit)
+            .field("region", &self.region)
+            .field("slowmode", &self.slowmode)
+            .field("auto_archive", &self.auto_archive)
             .finish()
     }
 }
@@ -323,6 +477,21 @@ impl ChannelEdit {
         }
         if let Some(p) = self.parent {
             m.insert("parent_id".into(), json!(p.map(|p| p.to_string())));
+        }
+        if let Some(b) = self.bitrate {
+            m.insert("bitrate".into(), json!(b));
+        }
+        if let Some(l) = self.user_limit {
+            m.insert("user_limit".into(), json!(l));
+        }
+        if let Some(r) = &self.region {
+            m.insert("rtc_region".into(), json!(r));
+        }
+        if let Some(s) = self.slowmode {
+            m.insert("rate_limit_per_user".into(), json!(s));
+        }
+        if let Some(a) = self.auto_archive {
+            m.insert("default_auto_archive_duration".into(), json!(a));
         }
         Value::Object(m)
     }
@@ -503,7 +672,7 @@ mod tests {
 
     #[test]
     fn invite_body_and_code() {
-        let b = invite_body();
+        let b = invite_body(InviteOptions::default());
         assert_eq!(b["max_age"], 604_800);
         assert_eq!(b["max_uses"], 0);
         assert_eq!(b["temporary"], false);
@@ -591,12 +760,22 @@ mod tests {
             json!({"name": "Stuff", "type": 4, "permission_overwrites": []})
         );
         assert!(!format!("{n:?}").contains("Stuff"));
+        for (kind, wire) in [
+            (NewKind::Announcement, 5),
+            (NewKind::Stage, 13),
+            (NewKind::Forum, 15),
+        ] {
+            assert_eq!(kind.wire(), wire);
+            assert!(kind.needs_community());
+        }
+        assert!(!NewKind::Text.needs_community() && !NewKind::Voice.needs_community());
         assert_eq!(ChannelEdit::default().body(), json!({}));
         let e = ChannelEdit {
             name: Some("a".into()),
             topic: Some("  ".into()),
             nsfw: Some(true),
             parent: Some(None),
+            ..Default::default()
         };
         assert_eq!(
             e.body(),
@@ -607,6 +786,26 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(e.body(), json!({"parent_id": "4"}));
+        let e = ChannelEdit {
+            bitrate: Some(96_000),
+            user_limit: Some(0),
+            region: Some(None),
+            ..Default::default()
+        };
+        assert_eq!(
+            e.body(),
+            json!({"bitrate": 96000, "user_limit": 0, "rtc_region": null})
+        );
+        let e = ChannelEdit {
+            slowmode: Some(30),
+            ..Default::default()
+        };
+        assert_eq!(e.body(), json!({"rate_limit_per_user": 30}));
+        let e = ChannelEdit {
+            auto_archive: Some(1440),
+            ..Default::default()
+        };
+        assert_eq!(e.body(), json!({"default_auto_archive_duration": 1440}));
         assert_eq!(
             reorder_body(&[(Snowflake(1), 0), (Snowflake(2), 1)]),
             json!([{"id": "1", "position": 0}, {"id": "2", "position": 1}])
@@ -621,17 +820,17 @@ mod tests {
         assert_eq!(GuildEdit::default().body(), json!({}));
         let e = GuildEdit {
             name: Some("  New  ".into()),
-            icon: None,
+            ..Default::default()
         };
         assert_eq!(e.body(), json!({"name": "New"}));
         let e = GuildEdit {
-            name: None,
             icon: Some(None),
+            ..Default::default()
         };
         assert_eq!(e.body(), json!({"icon": null}));
         let e = GuildEdit {
-            name: None,
             icon: Some(Some("data:image/png;base64,AA".into())),
+            ..Default::default()
         };
         assert_eq!(e.body(), json!({"icon": "data:image/png;base64,AA"}));
         assert!(!format!("{e:?}").contains("base64"));

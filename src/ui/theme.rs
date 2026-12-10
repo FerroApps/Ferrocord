@@ -304,12 +304,25 @@ impl FerroTheme {
 
     /// The theme picked in Appearance, with the Accessibility saturation.
     pub fn from_settings(theme: crate::net::user_settings::Theme, saturation: f32) -> Self {
+        Self::with_accent(theme, saturation, None)
+    }
+
+    /// [`from_settings`](Self::from_settings) with the chosen accent colour.
+    pub fn with_accent(
+        theme: crate::net::user_settings::Theme,
+        saturation: f32,
+        accent: Option<u32>,
+    ) -> Self {
         use crate::net::user_settings::Theme as T;
         let (palette, dark) = match theme {
             T::Dark => (Palette::DARK, true),
             T::Light => (Palette::LIGHT, false),
             T::Darker => (Palette::ASH, true),
             T::Midnight => (Palette::ONYX, true),
+        };
+        let palette = Palette {
+            accent: accent.map_or(palette.accent, from_int),
+            ..palette
         };
         Self {
             palette: palette.saturated(saturation),
@@ -361,6 +374,19 @@ pub const INTER_ITALIC: Font = Font {
     ..INTER
 };
 pub const MONO: Font = Font::MONOSPACE;
+
+/// Colour of a piece of a highlighted code block.
+pub fn syntax(p: Palette, kind: crate::app::highlight::Kind) -> Color {
+    use crate::app::highlight::Kind;
+    match kind {
+        Kind::Plain => p.text_normal,
+        Kind::Keyword => p.link,
+        Kind::Text | Kind::Added => p.success,
+        Kind::Number => p.mention_bar,
+        Kind::Comment => p.text_muted,
+        Kind::Removed => p.danger,
+    }
+}
 
 /// Twemoji (graphics CC-BY 4.0 by Twitter and jdecked/twemoji, COLRv0 build
 /// Apache-2.0 by Mozilla / Sable), renamed "Ferrocord Twemoji" so no system
@@ -632,7 +658,31 @@ pub fn switch(p: Palette) -> impl Fn(&Theme, toggler::Status) -> toggler::Style 
 /// Settings screen layout (logical px), as in the official client.
 pub const SETTINGS_SIDEBAR_W: f32 = 218.0;
 pub const SETTINGS_CONTENT_MAX_W: f32 = 740.0;
+/// Narrower windows put the profile preview inside the settings page.
+pub const SETTINGS_PREVIEW_MIN_WINDOW_W: f32 = 1180.0;
 pub const SETTINGS_SWATCH: f32 = 60.0;
+
+/// Colour picker (logical px): the sample that opens it, the
+/// saturation/value square, the hue bar and the presets.
+pub const PICKER_SAMPLE: f32 = 36.0;
+pub const PICKER_W: f32 = 240.0;
+pub const PICKER_SQUARE_H: f32 = 150.0;
+pub const PICKER_HUE_H: f32 = 14.0;
+pub const PICKER_GAP: f32 = 10.0;
+pub const PICKER_MARKER: f32 = 14.0;
+pub const PICKER_PRESET: f32 = 20.0;
+pub const PICKER_PRESET_GAP: f32 = 6.0;
+pub const PICKER_RADIUS: f32 = 4.0;
+pub const PICKER_PRESETS: [u32; 10] = [
+    0x5865f2, 0x3ba55d, 0xfaa81a, 0xed4245, 0xeb459e, 0x9b59b6, 0x1abc9c, 0x95a5a6, 0xffffff,
+    0x000000,
+];
+
+/// Avatar crop dialog (logical px): the area the picture is dragged in,
+/// the circle of it that is kept and the card's width.
+pub const CROP_STAGE: f32 = 320.0;
+pub const CROP_CIRCLE: f32 = 280.0;
+pub const CROP_CARD_W: f32 = CROP_STAGE + 32.0;
 
 /// Radio buttons of the settings screen.
 pub fn radio(
@@ -712,6 +762,12 @@ pub fn presence_color(p: &Palette, status: crate::net::model::Presence) -> Color
 }
 
 /// Floating menu / popover (context menu, emoji picker, status menu).
+/// The dimmed backdrop behind a dialog.
+pub const SCRIM: Color = Color {
+    a: 0.7,
+    ..Color::BLACK
+};
+
 pub fn popup(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(p.bg_elevated)),
@@ -845,6 +901,31 @@ pub fn reaction_pill(p: Palette, me: bool) -> impl Fn(&Theme, button::Status) ->
                 radius: 8.0.into(),
                 width: 1.0,
                 color: border,
+            },
+            ..Default::default()
+        }
+    }
+}
+
+/// A reaction pill with super reactions: ringed in the effect's colour.
+pub fn burst_pill(
+    p: Palette,
+    rgb: Option<u32>,
+    me: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let ring = rgb.map_or(p.accent, |c| {
+        Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+    });
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let a = if hovered || me { 0.28 } else { 0.16 };
+        button::Style {
+            background: Some(Background::Color(Color { a, ..ring })),
+            text_color: p.text_normal,
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: ring,
             },
             ..Default::default()
         }

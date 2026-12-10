@@ -30,11 +30,18 @@ pub enum FriendsTab {
     All,
     Implicit,
     Pending,
+    Blocked,
     AddFriend,
 }
 
 impl FriendsTab {
-    pub const LIST: [FriendsTab; 4] = [Self::Online, Self::All, Self::Implicit, Self::Pending];
+    pub const LIST: [FriendsTab; 5] = [
+        Self::Online,
+        Self::All,
+        Self::Implicit,
+        Self::Pending,
+        Self::Blocked,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -42,6 +49,7 @@ impl FriendsTab {
             Self::All => tr("All"),
             Self::Implicit => tr("Implicit"),
             Self::Pending => tr("Pending"),
+            Self::Blocked => tr("Blocked"),
             Self::AddFriend => tr("Add Friend"),
         }
     }
@@ -62,6 +70,8 @@ pub enum SwitchTarget {
     /// A friend without an open DM: opens one.
     User(UserId),
     Guild(GuildId),
+    /// A voice channel (the `!` prefix): joins it.
+    Voice(ChannelId),
 }
 
 /// One row of the switcher.
@@ -197,6 +207,7 @@ pub fn rows(chat: &super::state::ChatState, tab: FriendsTab, query: &str) -> Vec
             r.kind,
             RelationshipKind::Incoming | RelationshipKind::Outgoing
         ),
+        FriendsTab::Blocked => r.kind == RelationshipKind::Blocked,
         FriendsTab::AddFriend => false,
     };
     let mut v: Vec<FriendRow> = chat
@@ -253,17 +264,44 @@ pub fn parse_username(input: &str) -> Result<String, &'static str> {
     Ok(s)
 }
 
+/// What a switcher prefix narrows the search to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    All,
+    /// `@`: DMs and friends.
+    People,
+    /// `#`: text channels.
+    Text,
+    /// `!`: voice channels.
+    Voice,
+    /// `*`: servers.
+    Servers,
+}
+
+/// Splits a switcher query into its prefix scope and the text to match.
+fn split_scope(query: &str) -> (Scope, String) {
+    let q = query.trim();
+    let (scope, rest) = match q.chars().next() {
+        Some('@') => (Scope::People, &q[1..]),
+        Some('#') => (Scope::Text, &q[1..]),
+        Some('!') => (Scope::Voice, &q[1..]),
+        Some('*') => (Scope::Servers, &q[1..]),
+        _ => (Scope::All, q),
+    };
+    (scope, rest.trim().to_lowercase())
+}
+
 /// Switcher results for `query`: DMs, friends without a DM, text channels
 /// and servers (at most `limit`). An empty query lists the recent DMs.
+/// A leading `@`, `#`, `!` or `*` keeps only people, text channels, voice
+/// channels or servers.
 pub fn switcher_hits(chat: &super::state::ChatState, query: &str, limit: usize) -> Vec<SwitchHit> {
-    let q = query
-        .trim()
-        .trim_start_matches(['#', '@', '*'])
-        .to_lowercase();
+    let (scope, q) = split_scope(query);
+    let wants = |s: Scope| scope == Scope::All || scope == s;
     let hit = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
     let mut out = Vec::new();
     let mut dm_users = HashSet::new();
-    for c in chat.dm_list() {
+    for c in chat.dm_list().into_iter().filter(|_| wants(Scope::People)) {
         if c.kind == ChannelKind::Dm {
             dm_users.extend(c.recipients.iter().copied());
         }
@@ -280,13 +318,14 @@ pub fn switcher_hits(chat: &super::state::ChatState, query: &str, limit: usize) 
             });
         }
     }
-    if q.is_empty() {
+    if q.is_empty() && scope == Scope::All {
         out.truncate(limit);
         return out;
     }
     let mut friends: Vec<SwitchHit> = chat
         .relationships
         .values()
+        .filter(|_| wants(Scope::People))
         .filter(|r| r.kind == RelationshipKind::Friend && !dm_users.contains(&r.user_id))
         .filter_map(|r| {
             let (name, username) = row_name(chat, r);
@@ -300,6 +339,26 @@ pub fn switcher_hits(chat: &super::state::ChatState, query: &str, limit: usize) 
     friends.sort_by_cached_key(|h| h.label.to_lowercase());
     out.extend(friends);
     for g in &chat.guilds {
+        if scope == Scope::Voice {
+            let mut voice: Vec<&Channel> = chat
+                .channels
+                .values()
+                .filter(|c| {
+                    c.guild_id == Some(g.id)
+                        && matches!(c.kind, ChannelKind::Voice | ChannelKind::Stage)
+                        && c.name.as_deref().is_some_and(hit)
+                })
+                .collect();
+            voice.sort_by_key(|c| (c.position, c.id));
+            out.extend(voice.into_iter().map(|c| SwitchHit {
+                target: SwitchTarget::Voice(c.id),
+                label: c.name.clone().unwrap_or_default(),
+                detail: Some(g.name.clone()),
+            }));
+        }
+        if !wants(Scope::Text) {
+            continue;
+        }
         let mut chans: Vec<&Channel> = chat
             .channels
             .values()
@@ -320,6 +379,7 @@ pub fn switcher_hits(chat: &super::state::ChatState, query: &str, limit: usize) 
     out.extend(
         chat.guilds
             .iter()
+            .filter(|_| wants(Scope::Servers))
             .filter(|g| hit(&g.name))
             .map(|g| SwitchHit {
                 target: SwitchTarget::Guild(g.id),
@@ -449,6 +509,9 @@ impl App {
                     SwitchTarget::Channel(c) => self.update_ui(Ui::SelectChannel(c)),
                     SwitchTarget::Guild(g) => self.update_ui(Ui::SelectGuild(g)),
                     SwitchTarget::User(u) => self.message_user(u),
+                    SwitchTarget::Voice(c) => {
+                        self.update_ui(Ui::Voice(super::voice::VoiceUi::Join(c)))
+                    }
                 }
             }
         }
@@ -495,7 +558,7 @@ impl App {
     }
 
     /// Adds (accept / send request) or removes a relationship.
-    fn relationship_call(
+    pub(super) fn relationship_call(
         &mut self,
         user: UserId,
         after: Option<RelationshipKind>,
@@ -551,6 +614,10 @@ impl App {
                 overwrites: vec![],
                 message_request: false,
                 spam: false,
+                slowmode: 0,
+                voice: Default::default(),
+                default_auto_archive: 0,
+                thread: None,
             };
             return Task::done(msg(FriendsDone::DmOpened {
                 user,
@@ -741,6 +808,7 @@ mod tests {
         assert_eq!(names(rows(&c, FriendsTab::Implicit, "")), ["eve"]);
         // Incoming first, then outgoing; blocked users never show.
         assert_eq!(names(rows(&c, FriendsTab::Pending, "")), ["carol", "dave"]);
+        assert_eq!(names(rows(&c, FriendsTab::Blocked, "")), ["mallory"]);
         assert_eq!(names(rows(&c, FriendsTab::All, "ALI")), ["alice"]);
         assert_eq!(incoming_count(&c), 1);
     }
@@ -802,6 +870,10 @@ mod tests {
                 overwrites: vec![],
                 message_request: false,
                 spam: false,
+                slowmode: 0,
+                voice: Default::default(),
+                default_auto_archive: 0,
+                thread: None,
             },
         );
         let g = Guild {
@@ -831,6 +903,10 @@ mod tests {
                 overwrites: vec![],
                 message_request: false,
                 spam: false,
+                slowmode: 0,
+                voice: Default::default(),
+                default_auto_archive: 0,
+                thread: None,
             },
         );
         // Empty query: recent DMs only.
@@ -858,6 +934,15 @@ mod tests {
     }
 
     #[test]
+    fn switcher_prefixes_pick_the_kind_of_result() {
+        assert_eq!(split_scope("  Rust"), (Scope::All, "rust".to_string()));
+        assert_eq!(split_scope("@Bob"), (Scope::People, "bob".to_string()));
+        assert_eq!(split_scope("# gen"), (Scope::Text, "gen".to_string()));
+        assert_eq!(split_scope("!lobby"), (Scope::Voice, "lobby".to_string()));
+        assert_eq!(split_scope("*"), (Scope::Servers, String::new()));
+    }
+
+    #[test]
     fn message_requests_stay_out_of_the_dm_list() {
         let mut c = ChatState::default();
         for (id, req, spam) in [(1u64, false, false), (2, true, false), (3, true, true)] {
@@ -877,6 +962,10 @@ mod tests {
                     overwrites: vec![],
                     message_request: req,
                     spam,
+                    slowmode: 0,
+                    voice: Default::default(),
+                    default_auto_archive: 0,
+                    thread: None,
                 },
             );
         }

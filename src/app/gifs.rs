@@ -43,6 +43,10 @@ pub struct GifPicker {
     /// Bumped per keystroke / request so stale timers and responses are
     /// dropped.
     pub generation: u64,
+    /// Category names of the home screen.
+    pub categories: Vec<String>,
+    /// Related searches for the text in the box.
+    pub suggestions: Vec<String>,
 }
 
 impl GifPicker {
@@ -57,6 +61,8 @@ impl GifPicker {
             loading: true,
             error: None,
             generation: 1,
+            categories: Vec::new(),
+            suggestions: Vec::new(),
         };
         (p, 1)
     }
@@ -65,6 +71,7 @@ impl GifPicker {
     /// timer to start.
     pub fn set_query(&mut self, q: String) -> u64 {
         self.query = q;
+        self.suggestions.clear();
         self.generation += 1;
         self.generation
     }

@@ -48,6 +48,11 @@ pub enum Ui {
     SelectGuild(GuildId),
     SelectChannel(ChannelId),
     ToggleCategory(ChannelId),
+    /// Alt+Left / Alt+Right: back and forward through the visited channels.
+    NavBack,
+    NavForward,
+    /// A navigation or panel keyboard shortcut.
+    Hotkey(super::hotkeys::Hotkey),
     /// Test/automation hook: replace the composer text.
     ComposerChanged(String),
     /// An editor action in the composer.
@@ -55,6 +60,12 @@ pub enum Ui {
     Send,
     Scrolled(Viewport),
     RevealSpoiler(MessageId),
+    /// Authorized apps and devices (settings).
+    Access(super::access::AccessUi),
+    /// Avatar, banner, colours and per-server profile (settings).
+    OwnProfile(super::own_profile::OwnProfileUi),
+    /// Uncovers the sensitive media of a message.
+    RevealSensitive(MessageId),
     OpenUrl(String),
     // -- video player
     /// Play a video attachment or embed (downloads it first).
@@ -65,6 +76,12 @@ pub enum Ui {
     /// The seek slider moved to this position (ms).
     VideoSeekDrag(u64),
     VideoSeekRelease,
+    /// A click on the waveform: go there at once (ms).
+    VideoSeek(u64),
+    /// Dismisses the "new messages" bar and divider.
+    DismissNew,
+    /// Opens or closes the preview of a text attachment.
+    TogglePreview(Box<crate::net::model::Attachment>),
     VideoVolume(u8),
     VideoMute,
     VideoFullscreen,
@@ -74,6 +91,10 @@ pub enum Ui {
     /// Shows an image or GIF full-window.
     OpenLightbox(Box<super::lightbox::Lightbox>),
     CloseLightbox,
+    /// Zoom the viewer in (`true`) or out.
+    LightboxZoom(bool),
+    /// Show the previous (-1) or next (1) image.
+    LightboxStep(i32),
     /// The "X" on a message's embeds: sets `SUPPRESS_EMBEDS` on the message.
     SuppressEmbeds(MessageId),
     Logout,
@@ -169,6 +190,10 @@ pub enum Ui {
     SearchChanged(String),
     SubmitSearch,
     SearchPage(bool),
+    /// Search result tab (messages, media, links, files).
+    SearchTab(super::search::SearchTab),
+    /// Search order: `true` = oldest first.
+    SearchSort(bool),
     CloseSearch,
     /// A notification was clicked.
     OpenChannel(ChannelId),
@@ -186,6 +211,12 @@ pub enum Ui {
     /// Tray "Mute notifications" / settings toggle.
     ToggleMuted,
     ToggleAutostart,
+    ToggleLinkHandler,
+    ToggleStartMenu,
+    /// How the window looked when it was closed.
+    RememberWindow(super::window::Geometry),
+    /// A `discord://` link handed over by the system.
+    OpenDeepLink(String),
     /// "Reduce motion": no avatar, emoji, decoration or effect animation.
     ToggleReduceMotion,
     /// "Play GIFs automatically" in messages.
@@ -204,14 +235,27 @@ pub enum Ui {
     ClosePopover,
     SetChannelLevel(ChannelId, NotifyLevel),
     MuteChannel(ChannelId, MuteDuration),
+    /// Mutes a server for a while (E2); `MuteGuild(g, false)` unmutes.
+    MuteGuildFor(GuildId, MuteDuration),
     UnmuteChannel(ChannelId),
     Unpin(ChannelId, MessageId),
     InboxMore,
     InboxGuildOnly(bool),
+    /// Inbox tab (Mentions / Unread).
+    InboxTab(super::panels::InboxTab),
+    /// Hide or show one kind of mention in the inbox.
+    InboxFilter(super::panels::InboxFilter),
     /// Server administration (dropdown, Server Settings).
     Admin(super::guild_admin::AdminUi),
+    /// The other pages of Server Settings.
+    Server(super::guild_settings::ServerUi),
     /// Image menu / viewer actions (copy, save, link).
     Media(super::media_menu::MediaUi),
+    /// Message menu and hover toolbar actions.
+    Msg(super::message_actions::MsgUi),
+    /// Thread actions and the thread list.
+    Thread(super::threads::ThreadUi),
+    Compose(super::compose::ComposeUi),
     /// "Select Text" on a message.
     Select(super::text_select::SelectUi),
     /// Channel administration (create, edit, delete, move).
@@ -231,6 +275,8 @@ pub enum Ui {
     JoinInputChanged(String),
     SubmitJoin,
     ConfirmJoin,
+    /// "Join" on an invite card: the join dialog, on that invite.
+    JoinFromCard(String),
     // -- discover
     OpenDiscover,
     CloseDiscover,
@@ -257,6 +303,16 @@ pub enum Ui {
     MarkChannelRead(ChannelId),
     MarkGuildRead(GuildId),
     MuteGuild(GuildId, bool),
+    /// Folds (`true`) or unfolds every category of a server.
+    CollapseCategories(GuildId, bool),
+    /// "Hide Muted Channels" (`true`) / "Show All Channels" of a server.
+    HideMuted(GuildId, bool),
+    /// Role @mentions do not count in this server.
+    SuppressRoles(GuildId, bool),
+    /// Marks every channel under a category as read.
+    MarkCategoryRead(ChannelId),
+    /// Marks every server of a rail folder as read.
+    MarkFolderRead(u64),
     SuppressEveryone(GuildId, bool),
     ToggleFolder(u64),
     CreateFolder(GuildId),
@@ -274,17 +330,38 @@ pub enum Ui {
     Settings(super::settings::SettingsUi),
     /// Friends page, Message Requests, conversation switcher.
     Friends(super::friends::FriendsUi),
+    /// Remove / block / notes / nicknames of other people.
+    People(super::people::PeopleUi),
+    /// Close / pin DMs, group DMs.
+    Dms(super::dms::DmUi),
 }
 
 /// Completion of a `Task`.
 #[derive(Debug, Clone)]
 pub enum Done {
+    /// The event behind a card (`None`: gone or not visible).
+    EventCard(
+        crate::net::model::Snowflake,
+        Option<Box<crate::net::content::ScheduledEvent>>,
+    ),
+    /// The invite behind a card (`None`: invalid).
+    InviteCard(String, Option<Box<crate::net::extras::InvitePreview>>),
+    /// A text attachment arrived (`None`: it failed).
+    Preview(crate::net::model::Snowflake, Option<Vec<u8>>),
     /// Quit: the bounded shutdown work finished (or ran out of time).
     QuitReady,
     /// Autostart entry written or removed: the resulting state.
     AutostartChanged(Result<bool, String>),
     /// Initial autostart state read from disk.
     AutostartLoaded(bool),
+    /// `discord://` registration written or restored: the resulting state.
+    LinkHandlerChanged(Result<bool, String>),
+    /// Initial `discord://` registration read from the registry.
+    LinkHandlerLoaded(bool),
+    /// Start menu shortcut created or removed: the resulting state.
+    StartMenuChanged(Result<bool, String>),
+    /// Whether the Start menu shortcut exists.
+    StartMenuLoaded(bool),
     FontsLoaded,
     /// Keyring read: `Ok(true)` if a token was found (it is moved into the
     /// app through `TokenReady`, never through a cloned message).
@@ -352,8 +429,14 @@ pub enum Done {
     ClearHighlight(MessageId),
     /// User Settings tasks.
     Settings(Box<super::settings::SettingsDone>),
+    Access(Box<super::access::AccessDone>),
+    OwnProfile(Box<super::own_profile::OwnProfileDone>),
     /// Friends / Message Requests calls.
     Friends(Box<super::friends::FriendsDone>),
+    /// Block / note / nickname calls.
+    People(Box<super::people::PeopleDone>),
+    /// DM / group DM calls.
+    Dms(Box<super::dms::DmDone>),
     Upload {
         id: u64,
         event: UploadEvent,
@@ -449,6 +532,13 @@ pub enum Done {
     },
     Created(Result<(GuildId, String), String>),
     Admin(super::guild_admin::AdminDone),
+    Server {
+        guild: crate::net::model::GuildId,
+        done: super::guild_settings::ServerDone,
+    },
+    Msg(super::message_actions::MsgDone),
+    Thread(super::threads::ThreadDone),
+    Compose(super::compose::ComposeDone),
     Media(super::media_menu::MediaDone),
     Channel(super::channel_admin::ChannelDone),
     Roles(super::role_admin::RoleDone),

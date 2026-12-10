@@ -99,6 +99,7 @@ impl App {
         self.gif_picker = None;
         self.sticker_picker = None;
         self.pending_delete = None;
+        self.msg.close_dialog();
         self.highlight = None;
     }
 
@@ -124,6 +125,14 @@ impl App {
             }
             Ui::JumpTo { channel, message } => self.jump_to(channel, message),
             Ui::JumpToPresent => self.jump_to_present(),
+            Ui::TogglePreview(a) => self.toggle_preview(*a),
+            Ui::DismissNew => {
+                self.chat.new_marker = None;
+                match self.chat.held_unread {
+                    Some(c) => self.mark_read(c),
+                    None => Task::none(),
+                }
+            }
             Ui::StartEdit(m) => self.start_edit(m),
             Ui::EditChanged(s) => {
                 if let Some(e) = self.editing.as_mut() {
@@ -177,7 +186,15 @@ impl App {
                     at: input::cursor(),
                 });
                 self.emoji_picker = None;
-                Task::none()
+                // The menu says whether a GIF is already a favourite.
+                let gif = self
+                    .open_chan()
+                    .and_then(|c| self.chat.message(c, m))
+                    .and_then(super::message_actions::message_gif);
+                match gif {
+                    Some(_) => self.load_gif_favorites(),
+                    None => Task::none(),
+                }
             }
             Ui::CloseMenu => {
                 self.menu = None;
@@ -274,6 +291,7 @@ impl App {
                     self.load_gif_favorites(),
                     self.request_gif_anims(),
                     self.prefetch_gif_favorites(),
+                    self.fetch_gif_categories(),
                 ])
             }
             Ui::GifPage(page) => {
@@ -469,6 +487,14 @@ impl App {
                 };
                 self.run_search(off)
             }
+            Ui::SearchTab(t) => {
+                self.search.tab = t;
+                self.run_search(0)
+            }
+            Ui::SearchSort(oldest) => {
+                self.search.oldest_first = oldest;
+                self.run_search(0)
+            }
             Ui::CloseSearch => {
                 self.search.close();
                 self.sync_members()
@@ -550,8 +576,12 @@ impl App {
             self.pending_delete = Some((e.channel, e.message));
             return Task::none();
         }
-        if text.chars().count() > 2000 {
-            self.toast = Some(tr("Messages can be at most 2000 characters.").into());
+        let limit = super::compose::message_limit(self.chat.premium_type);
+        if text.chars().count() > limit {
+            self.toast = Some(trf(
+                tr("Messages can be at most {count} characters."),
+                &[("count", &limit)],
+            ));
             return Task::none();
         }
         self.editing = None;
@@ -657,6 +687,12 @@ impl App {
     }
 
     fn escape(&mut self) -> Task<Message> {
+        if self.voice.recording.take().is_some()
+            || self.voice.details.take().is_some()
+            || self.voice.status_draft.take().is_some()
+        {
+            return Task::none();
+        }
         if let Some(task) = self.escape_video() {
             return task;
         }
@@ -664,6 +700,9 @@ impl App {
             return Task::none();
         }
         if self.friends.switcher.take().is_some() || self.friends.confirm_remove.take().is_some() {
+            return Task::none();
+        }
+        if self.compose.close() || self.compose.dialog.take().is_some() {
             return Task::none();
         }
         if self.emoji_picker.take().is_some()
@@ -677,7 +716,10 @@ impl App {
             self.anim.close_popout();
             return Task::none();
         }
-        if self.rail.menu.take().is_some() || self.panels.open.take().is_some() {
+        if self.ctx_menu.take().is_some()
+            || self.rail.menu.take().is_some()
+            || self.panels.open.take().is_some()
+        {
             return Task::none();
         }
         if self.rail.folder_dialog.take().is_some()
@@ -686,10 +728,14 @@ impl App {
         {
             return Task::none();
         }
-        if self.pending_delete.take().is_some()
+        if self.msg.close_dialog()
+            || self.pending_delete.take().is_some()
             || self.pending_link.take().is_some()
             || self.reactions.dialog.take().is_some()
         {
+            return Task::none();
+        }
+        if self.people.dialog.take().is_some() || self.dms.dialog.take().is_some() {
             return Task::none();
         }
         if self.member_dialog.is_some() || self.admin.roles.confirm_delete {
@@ -701,7 +747,16 @@ impl App {
         if self.admin.dialog.is_some() {
             return self.update_admin(super::guild_admin::AdminUi::CloseDialog);
         }
+        if self.admin.settings.is_some() && self.admin.server.confirm.take().is_some() {
+            return Task::none();
+        }
         if self.admin.settings.take().is_some() {
+            return Task::none();
+        }
+        if self.settings_open && self.own_profile.crop.take().is_some() {
+            return Task::none();
+        }
+        if self.settings_open && self.access.confirm.take().is_some() {
             return Task::none();
         }
         if self.settings_open {
@@ -722,7 +777,14 @@ impl App {
         if self.reply.take().is_some() {
             return Task::none();
         }
-        Task::none()
+        // Nothing left to close: Escape marks the open channel read.
+        match self.open_chan() {
+            Some(c) => {
+                self.chat.new_marker = None;
+                self.mark_read(c)
+            }
+            None => Task::none(),
+        }
     }
 
     // -- reactions ------------------------------------------------------------------
@@ -761,7 +823,10 @@ impl App {
 
     pub(super) fn gif_search_due(&mut self, generation: u64) -> Task<Message> {
         match self.gif_picker.as_mut().and_then(|p| p.due(generation)) {
-            Some(q) => self.fetch_gifs(generation, q),
+            Some(q) => Task::batch([
+                self.fetch_gif_suggestions(generation, q.clone()),
+                self.fetch_gifs(generation, q),
+            ]),
             None => Task::none(),
         }
     }
@@ -1028,6 +1093,7 @@ impl App {
                         path,
                         name: super::nitro::image_file_name(&name, img.ext),
                         size: img.bytes.len() as u64,
+                        description: None,
                     })
                 })
                 .await
@@ -1361,21 +1427,37 @@ impl App {
             return Task::none();
         };
         // `from:name`, `has:image`, `in:#channel` become API filters.
-        let parsed = match self.parse_search(&query) {
+        let mut parsed = match self.parse_search(&query) {
             Ok(q) => q,
             Err(e) => {
                 self.search.finish(generation, Err(e));
                 return Task::none();
             }
         };
+        if let Some(h) = self.search.tab.has().filter(|h| !parsed.has.contains(h)) {
+            parsed.has.push(h);
+        }
+        let oldest_first = self.search.oldest_first;
         if self.cfg.mock {
-            let page = mock_search(&self.chat, scope, &parsed, offset);
+            let mut page = mock_search(&self.chat, scope, &parsed, 0);
+            if oldest_first {
+                page.messages.reverse();
+            }
+            page.messages = page
+                .messages
+                .into_iter()
+                .skip(offset as usize)
+                .take(SEARCH_PAGE as usize)
+                .collect();
             self.search.finish(generation, Ok(page));
             return Task::none();
         }
         let rest = self.rest.clone();
         Task::perform(
-            async move { rest.search_query(scope, &parsed, offset).await },
+            async move {
+                rest.search_query_sorted(scope, &parsed, offset, oldest_first)
+                    .await
+            },
             move |r| {
                 Message::Done(Done::Search {
                     generation,
@@ -1702,6 +1784,9 @@ fn mock_upload_stream(
                         width: None,
                         height: None,
                         placeholder: None,
+                        duration_ms: None,
+                        waveform: None,
+                        flags: 0,
                     })
                     .collect();
                 return Some((UploadEvent::Done(Ok(Box::new(m))), i + 1));

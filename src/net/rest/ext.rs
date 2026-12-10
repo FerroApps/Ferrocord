@@ -41,6 +41,29 @@ impl RestClient {
         Ok(extras::parse_pins(v))
     }
 
+    /// `POST /channels/{c}/messages/{m}/crosspost` — publishes a message of
+    /// an announcement channel to the servers that follow it.
+    pub async fn crosspost(&self, channel: ChannelId, message: MessageId) -> Result<()> {
+        self.request(
+            Method::POST,
+            &format!("/channels/{channel}/messages/{message}/crosspost"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `PUT /channels/{c}/pins/{m}`.
+    pub async fn pin(&self, channel: ChannelId, message: MessageId) -> Result<()> {
+        self.request(
+            Method::PUT,
+            &format!("/channels/{channel}/pins/{message}"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `DELETE /channels/{c}/pins/{m}` (needs Manage Messages in servers).
     pub async fn unpin(&self, channel: ChannelId, message: MessageId) -> Result<()> {
         self.request(
@@ -58,9 +81,19 @@ impl RestClient {
         before: Option<MessageId>,
         guild: Option<GuildId>,
     ) -> Result<Vec<Message>> {
-        let v = self
-            .request(Method::GET, &extras::mentions_path(before, guild), None)
-            .await?;
+        self.mentions_filtered(before, guild, true, true).await
+    }
+
+    /// [`Self::mentions`] with the `@everyone` and role filters of the inbox.
+    pub async fn mentions_filtered(
+        &self,
+        before: Option<MessageId>,
+        guild: Option<GuildId>,
+        everyone: bool,
+        roles: bool,
+    ) -> Result<Vec<Message>> {
+        let path = extras::mentions_path_with(before, guild, everyone, roles);
+        let v = self.request(Method::GET, &path, None).await?;
         Ok(extras::parse_mentions(v))
     }
 
@@ -106,6 +139,19 @@ impl RestClient {
         let v = self.request(Method::GET, &path, None).await?;
         extras::parse_invite(code, &v)
             .ok_or_else(|| Error::Protocol("invite without a server".into()))
+    }
+
+    /// `GET /guilds/{guild}/scheduled-events/{event}?with_user_count=true`.
+    pub async fn scheduled_event(
+        &self,
+        guild: GuildId,
+        event: Snowflake,
+    ) -> Result<crate::net::content::ScheduledEvent> {
+        let path = format!("/guilds/{guild}/scheduled-events/{event}?with_user_count=true");
+        let v = self.request(Method::GET, &path, None).await?;
+        serde_json::from_value::<crate::net::content::WireScheduledEvent>(v)
+            .map(Into::into)
+            .map_err(|_| Error::Protocol("unreadable event".into()))
     }
 
     /// `POST /invites/{code}` — joins the server. A captcha demand comes

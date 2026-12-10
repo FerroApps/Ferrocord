@@ -205,6 +205,54 @@ pub struct Channel {
     /// A message request Discord filed as spam (`is_spam`).
     #[serde(default)]
     pub spam: bool,
+    /// Slow mode: seconds between two messages of one person (0: off).
+    #[serde(default)]
+    pub slowmode: u32,
+    /// Thread state (`None` for everything that is not a thread).
+    #[serde(default)]
+    pub thread: Option<ThreadMeta>,
+    /// Voice and stage channel settings (all zero elsewhere).
+    #[serde(default)]
+    pub voice: VoiceChannelSettings,
+    /// Minutes of inactivity new threads get before they archive (0: not
+    /// set).
+    #[serde(default)]
+    pub default_auto_archive: u32,
+}
+
+/// What a voice channel has on top of a plain channel.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceChannelSettings {
+    /// Audio bitrate in bits per second (0: unknown).
+    pub bitrate: u32,
+    /// Most people allowed in (0: no limit).
+    pub user_limit: u32,
+    /// Voice server region (`None`: automatic).
+    pub region: Option<String>,
+}
+
+/// A voice server region from `GET /voice/regions`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct VoiceRegion {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub deprecated: bool,
+}
+
+/// What a thread has on top of a plain channel (`thread_metadata`, owner,
+/// whether the current user joined it).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadMeta {
+    pub archived: bool,
+    pub locked: bool,
+    /// A private thread (type 12).
+    pub private: bool,
+    /// The current user is a member (`member` present in the payload).
+    pub joined: bool,
+    pub owner_id: Option<UserId>,
+    /// Minutes of inactivity before it archives itself.
+    pub auto_archive_minutes: u32,
 }
 
 /// One channel permission overwrite: a role (or `@everyone`, whose id is
@@ -247,6 +295,12 @@ pub struct Role {
     /// Permission bits (server-wide; channel overwrites are not applied).
     #[serde(default)]
     pub permissions: u64,
+    /// Members with it are listed on their own in the member list.
+    #[serde(default)]
+    pub hoist: bool,
+    /// Anyone can @mention it.
+    #[serde(default)]
+    pub mentionable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -427,6 +481,9 @@ pub struct Reaction {
     /// How many of `count` are burst ("super") reactions.
     #[serde(default)]
     pub burst_count: u32,
+    /// Colours of the burst effect, `0xRRGGBB`.
+    #[serde(default)]
+    pub burst_colors: Vec<u32>,
 }
 
 /// The message a reply points at, as shown in the reply header.
@@ -538,7 +595,18 @@ pub struct Attachment {
     /// blurred while the real one loads.
     #[serde(default)]
     pub placeholder: Option<String>,
+    /// Voice messages: length and loudness samples (base64 bytes).
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub waveform: Option<String>,
+    /// Attachment flags (see [`EXPLICIT_MEDIA_FLAG`]).
+    #[serde(default)]
+    pub flags: u64,
 }
+
+/// Attachment and embed flag: Discord marked the media as sensitive.
+pub const EXPLICIT_MEDIA_FLAG: u64 = 1 << 4;
 
 impl fmt::Debug for Attachment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -547,6 +615,10 @@ impl fmt::Debug for Attachment {
 }
 
 impl Attachment {
+    pub fn is_explicit(&self) -> bool {
+        self.flags & EXPLICIT_MEDIA_FLAG != 0
+    }
+
     pub fn is_image(&self) -> bool {
         self.content_type
             .as_deref()
@@ -627,7 +699,7 @@ pub struct Embed {
     pub image: Option<EmbedMedia>,
     pub thumbnail: Option<EmbedMedia>,
     pub video: Option<EmbedVideo>,
-    /// `embed.flags` (unused here, kept for round trips).
+    /// `embed.flags` (see [`EXPLICIT_MEDIA_FLAG`]).
     pub flags: u64,
 }
 
@@ -778,6 +850,27 @@ pub struct Message {
     /// Call service message (type 3).
     #[serde(default)]
     pub call: Option<CallMessage>,
+    /// Rich content only a few messages carry, boxed to keep `Message`
+    /// small.
+    #[serde(default)]
+    pub extra: Option<Box<MessageExtra>>,
+}
+
+/// See [`Message::extra`].
+#[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MessageExtra {
+    /// Mentioned users of a service message ("X added Y").
+    pub mentioned: Vec<User>,
+    /// A forwarded message's content: a copy of the original, carrying the
+    /// id of the forwarding message and no author.
+    pub forwarded: Option<Box<Message>>,
+    /// Where the forwarded original is.
+    pub forwarded_from: Option<(ChannelId, MessageId)>,
+    pub poll: Option<crate::net::content::Poll>,
+    pub components: Vec<crate::net::content::Component>,
+    pub interaction: Option<crate::net::content::Interaction>,
+    pub thread: Option<crate::net::content::ThreadInfo>,
 }
 
 impl fmt::Debug for Message {
@@ -808,6 +901,25 @@ impl Message {
                 .any(|e| e.kind.as_deref() == Some("gifv") && e.url.as_deref() == Some(c))
     }
 
+    /// This message and, when it forwards one, the copy inside it: what to
+    /// look at when collecting media.
+    pub fn parts(&self) -> impl Iterator<Item = &Message> {
+        std::iter::once(self).chain(self.forwarded())
+    }
+
+    pub fn forwarded(&self) -> Option<&Message> {
+        self.extra.as_ref()?.forwarded.as_deref()
+    }
+
+    /// Users a service message is about (see [`MessageExtra::mentioned`]).
+    pub fn mentioned(&self) -> &[User] {
+        self.extra.as_ref().map_or(&[], |e| &e.mentioned)
+    }
+
+    pub fn set_mentioned(&mut self, users: Vec<User>) {
+        self.extra.get_or_insert_default().mentioned = users;
+    }
+
     /// The message's embeds are hidden (its author or a moderator chose so).
     pub fn embeds_suppressed(&self) -> bool {
         self.flags & FLAG_SUPPRESS_EMBEDS != 0
@@ -827,7 +939,55 @@ impl Message {
         if let Some(f) = p.flags {
             self.flags = f;
         }
+        if let Some(poll) = &p.poll {
+            let mut poll = poll.clone();
+            // An update without results keeps the counts we have.
+            if !poll.has_results
+                && let Some(old) = self.poll()
+            {
+                for a in &mut poll.answers {
+                    if let Some(o) = old.answers.iter().find(|o| o.id == a.id) {
+                        (a.count, a.me) = (o.count, o.me);
+                    }
+                }
+            }
+            self.extra.get_or_insert_default().poll = Some(poll);
+        }
+        if let Some(c) = &p.components
+            && (self.extra.is_some() || !c.is_empty())
+        {
+            self.extra.get_or_insert_default().components.clone_from(c);
+        }
+        if let Some(t) = &p.thread {
+            self.set_thread(t.clone());
+        }
         self.edited |= p.edited;
+    }
+
+    pub fn components(&self) -> &[crate::net::content::Component] {
+        self.extra.as_ref().map_or(&[], |e| &e.components)
+    }
+
+    pub fn interaction(&self) -> Option<&crate::net::content::Interaction> {
+        self.extra.as_ref()?.interaction.as_ref()
+    }
+
+    pub fn thread(&self) -> Option<&crate::net::content::ThreadInfo> {
+        self.extra.as_ref()?.thread.as_ref()
+    }
+
+    pub fn set_thread(&mut self, thread: crate::net::content::ThreadInfo) {
+        self.extra.get_or_insert_default().thread = Some(thread);
+    }
+
+    pub fn poll(&self) -> Option<&crate::net::content::Poll> {
+        self.extra.as_ref()?.poll.as_ref()
+    }
+
+    pub fn vote_poll(&mut self, answer: u32, added: bool, me: bool) {
+        if let Some(p) = self.extra.as_mut().and_then(|e| e.poll.as_mut()) {
+            p.vote(answer, added, me);
+        }
     }
 }
 
@@ -841,6 +1001,9 @@ pub struct MessagePatch {
     pub attachments: Option<Vec<Attachment>>,
     pub flags: Option<u64>,
     pub edited: bool,
+    pub poll: Option<crate::net::content::Poll>,
+    pub components: Option<Vec<crate::net::content::Component>>,
+    pub thread: Option<crate::net::content::ThreadInfo>,
 }
 
 /// Read state of one channel.
@@ -919,6 +1082,8 @@ impl fmt::Debug for Relationship {
 pub struct ReadyData {
     pub me: Option<User>,
     pub session_id: String,
+    /// Which entry of `GET /auth/sessions` is this client.
+    pub auth_session_id_hash: String,
     pub resume_gateway_url: Option<String>,
     pub guilds: Vec<Guild>,
     pub channels: Vec<Channel>,
@@ -1225,6 +1390,7 @@ mod tests {
             pending: false,
             failed: false,
             call: None,
+            extra: None,
         };
         let d = format!("{m:?}");
         assert!(!d.contains("private"));

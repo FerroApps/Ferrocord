@@ -11,16 +11,28 @@ use super::theme::{self, INTER_MEDIUM};
 use super::{El, ui};
 use crate::app::channel_admin::{ChannelUi, reorder};
 use crate::app::context::CtxTarget;
+use crate::app::dms::{DmDialogKind, DmUi};
+use crate::app::friends::FriendsUi;
 use crate::app::guild_admin::AdminUi;
-use crate::app::permissions::{BAN_MEMBERS, KICK_MEMBERS, MODERATE_MEMBERS};
+use crate::app::people::{PeopleKind, PeopleUi};
+use crate::app::permissions::{
+    BAN_MEMBERS, CHANGE_NICKNAME, KICK_MEMBERS, MANAGE_NICKNAMES, MODERATE_MEMBERS,
+};
 use crate::app::role_admin::{ModKind, RoleUi};
+use crate::app::voice::VoiceUi;
 use crate::app::{App, Ui, input};
-use crate::net::extras::MuteDuration;
+use crate::net::extras::{MuteDuration, NotifyLevel};
 use crate::net::model::*;
 
 pub const MENU_W: f32 = 220.0;
 const ROW_H: f32 = 32.0;
 const SEP_H: f32 = 9.0;
+/// Durations offered by the context menus next to the plain mute.
+const TIMED_MUTES: [MuteDuration; 3] = [
+    MuteDuration::Hour1,
+    MuteDuration::Hours8,
+    MuteDuration::Hours24,
+];
 
 /// One menu line.
 pub enum Row {
@@ -142,6 +154,25 @@ fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
             Ui::MentionUser(user),
         ));
     }
+    if let Some(c) = app.open_channel()
+        && app.chat.me_id() != Some(user)
+        && app
+            .chat
+            .channels
+            .get(&c)
+            .is_some_and(|ch| ch.kind == ChannelKind::GroupDm && ch.recipients.contains(&user))
+    {
+        rows.push(Row::danger(
+            Icon::X,
+            tr("Remove From Group"),
+            Ui::Dms(DmUi::RemoveMember(c, user)),
+        ));
+    }
+    let people = people_rows(app, user, guild);
+    if !people.is_empty() {
+        rows.push(Row::Separator);
+        rows.extend(people);
+    }
     if let Some(g) = guild {
         rows.extend(member_rows(app, g, user));
     }
@@ -161,6 +192,109 @@ fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
             tr("Copy User ID"),
             Ui::CopyToClipboard(user.to_string()),
         ));
+    }
+    rows
+}
+
+/// Message / call / friend / block / note / nickname items of a user menu.
+/// Each action starts only from its own click; the risky ones (remove a
+/// friend, block) open a confirmation first.
+fn people_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
+    let me = app.chat.me_id() == Some(user);
+    let mut rows = Vec::new();
+    if !me {
+        rows.push(Row::item(
+            Icon::MessageCircle,
+            tr("Message"),
+            Ui::Friends(FriendsUi::Message(user)),
+        ));
+        if let Some(dm) = app.dm_with(user) {
+            rows.push(Row::item(
+                Icon::Phone,
+                tr("Call"),
+                Ui::Voice(VoiceUi::StartCall(dm)),
+            ));
+        }
+        let bot = app.chat.users.get(&user).is_some_and(|u| u.bot);
+        let ask = |k: PeopleKind| Ui::People(PeopleUi::Ask(k));
+        match app.chat.relationship(user) {
+            Some(RelationshipKind::Friend) => {
+                rows.push(Row::item(
+                    Icon::Pencil,
+                    tr("Edit Friend Nickname"),
+                    ask(PeopleKind::FriendNick(user)),
+                ));
+                rows.push(Row::danger(
+                    Icon::X,
+                    tr("Remove Friend"),
+                    ask(PeopleKind::RemoveFriend(user)),
+                ));
+            }
+            Some(RelationshipKind::Incoming) => rows.push(Row::item(
+                Icon::UserPlus,
+                tr("Accept Friend Request"),
+                Ui::Friends(FriendsUi::Add(user)),
+            )),
+            Some(RelationshipKind::Outgoing) => rows.push(Row::item(
+                Icon::X,
+                tr("Cancel Friend Request"),
+                Ui::Friends(FriendsUi::Remove(user)),
+            )),
+            Some(RelationshipKind::Blocked) => {}
+            Some(RelationshipKind::Implicit) | None if !bot => rows.push(Row::item(
+                Icon::UserPlus,
+                tr("Add Friend"),
+                Ui::Friends(FriendsUi::Add(user)),
+            )),
+            Some(RelationshipKind::Implicit) | None => {}
+        }
+        if app.chat.relationship(user) == Some(RelationshipKind::Blocked) {
+            rows.push(Row::item(
+                Icon::UserRound,
+                tr("Unblock"),
+                Ui::People(PeopleUi::Unblock(user)),
+            ));
+        } else {
+            rows.push(Row::danger(
+                Icon::X,
+                tr("Block"),
+                ask(PeopleKind::Block(user)),
+            ));
+        }
+        rows.push(Row::item(
+            Icon::MessageSquareText,
+            tr("Note"),
+            ask(PeopleKind::Note(user)),
+        ));
+        let ignored = app.people.ignored.contains(&user);
+        rows.push(Row::item(
+            Icon::EyeOff,
+            if ignored {
+                tr("Unignore")
+            } else {
+                tr("Ignore")
+            },
+            Ui::People(PeopleUi::Ignore(user, !ignored)),
+        ));
+    }
+    if let Some(g) = guild {
+        let bit = if me {
+            CHANGE_NICKNAME
+        } else {
+            MANAGE_NICKNAMES
+        };
+        let allowed = if me {
+            app.chat.can_in_guild(g, bit)
+        } else {
+            app.can_moderate(g, user, bit)
+        };
+        if allowed {
+            rows.push(Row::item(
+                Icon::Pencil,
+                tr("Change Nickname"),
+                Ui::People(PeopleUi::Ask(PeopleKind::Nick { guild: g, user })),
+            ));
+        }
     }
     rows
 }
@@ -233,6 +367,38 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
             },
         ));
     }
+    if ch.kind.is_private() {
+        if app.dms.pinned.contains(&c) {
+            rows.push(Row::item(
+                Icon::PinOff,
+                tr("Unpin Conversation"),
+                Ui::Dms(DmUi::Pin(c, false)),
+            ));
+        } else {
+            rows.push(Row::item(
+                Icon::Pin,
+                tr("Pin Conversation"),
+                Ui::Dms(DmUi::Pin(c, true)),
+            ));
+        }
+    }
+    if ch.kind == ChannelKind::GroupDm {
+        rows.push(Row::item(
+            Icon::Pencil,
+            tr("Rename Group"),
+            Ui::Dms(DmUi::Ask(DmDialogKind::Rename(c))),
+        ));
+        rows.push(Row::item(
+            Icon::UserPlus,
+            tr("Add Friends to Group"),
+            Ui::Dms(DmUi::Ask(DmDialogKind::AddPeople(c))),
+        ));
+        rows.push(Row::item(
+            Icon::Image,
+            tr("Change Group Icon"),
+            Ui::Dms(DmUi::PickIcon(c)),
+        ));
+    }
     if ch.kind.is_textual() {
         if app.chat.is_unread(c) || app.chat.mention_count(c) > 0 {
             rows.push(Row::item(
@@ -253,12 +419,133 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
                 Ui::UnmuteChannel(c),
             ));
         } else {
+            for d in TIMED_MUTES {
+                rows.push(Row::item(
+                    Icon::BellOff,
+                    trf(
+                        tr("Mute {what} {when}"),
+                        &[("what", &what), ("when", &d.label())],
+                    ),
+                    Ui::MuteChannel(c, d),
+                ));
+            }
             rows.push(Row::item(
                 Icon::BellOff,
                 trf(tr("Mute {what}"), &[("what", &what)]),
                 Ui::MuteChannel(c, MuteDuration::Forever),
             ));
         }
+        if ch.guild_id.is_some() {
+            let current = app.chat.channel_notify(c).level;
+            for level in [
+                NotifyLevel::All,
+                NotifyLevel::Mentions,
+                NotifyLevel::Nothing,
+            ] {
+                if level == current {
+                    continue;
+                }
+                rows.push(Row::item(
+                    Icon::Bell,
+                    trf(tr("Notifications: {level}"), &[("level", &level.label())]),
+                    Ui::SetChannelLevel(c, level),
+                ));
+            }
+        }
+    }
+    if ch.kind == ChannelKind::Dm {
+        rows.push(Row::Separator);
+        rows.push(Row::item(Icon::X, tr("Close DM"), Ui::Dms(DmUi::Close(c))));
+    }
+    if ch.kind == ChannelKind::GroupDm {
+        rows.push(Row::Separator);
+        rows.push(Row::danger(
+            Icon::LogOut,
+            tr("Leave Group"),
+            Ui::Dms(DmUi::Ask(DmDialogKind::Leave(c))),
+        ));
+    }
+    if ch.kind == ChannelKind::Category
+        && let Some(g) = ch.guild_id
+    {
+        let unread = app.chat.channels.values().any(|k| {
+            k.parent_id == Some(c)
+                && k.kind.is_textual()
+                && (app.chat.is_unread(k.id) || app.chat.mention_count(k.id) > 0)
+        });
+        if unread {
+            rows.push(Row::item(
+                Icon::Check,
+                tr("Mark As Read"),
+                Ui::MarkCategoryRead(c),
+            ));
+        }
+        if app.collapsed.contains(&c) {
+            rows.push(Row::item(
+                Icon::ChevronDown,
+                tr("Expand Category"),
+                Ui::ToggleCategory(c),
+            ));
+        } else {
+            rows.push(Row::item(
+                Icon::ChevronRight,
+                tr("Collapse Category"),
+                Ui::ToggleCategory(c),
+            ));
+        }
+        rows.push(Row::item(
+            Icon::ChevronRight,
+            tr("Collapse All Categories"),
+            Ui::CollapseCategories(g, true),
+        ));
+        rows.push(Row::item(
+            Icon::ChevronDown,
+            tr("Expand All Categories"),
+            Ui::CollapseCategories(g, false),
+        ));
+        let what = tr("Category");
+        if app.chat.is_channel_muted(c) {
+            rows.push(Row::item(
+                Icon::Bell,
+                trf(tr("Unmute {what}"), &[("what", &what)]),
+                Ui::UnmuteChannel(c),
+            ));
+        } else {
+            for d in TIMED_MUTES {
+                rows.push(Row::item(
+                    Icon::BellOff,
+                    trf(
+                        tr("Mute {what} {when}"),
+                        &[("what", &what), ("when", &d.label())],
+                    ),
+                    Ui::MuteChannel(c, d),
+                ));
+            }
+            rows.push(Row::item(
+                Icon::BellOff,
+                trf(tr("Mute {what}"), &[("what", &what)]),
+                Ui::MuteChannel(c, MuteDuration::Forever),
+            ));
+        }
+    }
+    if ch.kind != ChannelKind::Category {
+        if let Some(g) = ch.guild_id
+            && app.chat.invite_channel(g, Some(c)) == Some(c)
+        {
+            rows.push(Row::item(
+                Icon::Users,
+                tr("Invite to Channel"),
+                Ui::Admin(AdminUi::OpenInviteTo(g, c)),
+            ));
+        }
+        let scope = ch
+            .guild_id
+            .map_or_else(|| "@me".to_string(), |g| g.to_string());
+        rows.push(Row::item(
+            Icon::Copy,
+            tr("Copy Link"),
+            Ui::CopyToClipboard(format!("https://discord.com/channels/{scope}/{c}")),
+        ));
     }
     rows.extend(channel_admin_rows(app, ch));
     if matches!(rows.first(), Some(Row::Separator)) {
@@ -313,6 +600,13 @@ fn channel_admin_rows(app: &App, ch: &Channel) -> Vec<Row> {
                 parent: Some(ch.id),
                 category: false,
             }),
+        ));
+    }
+    if matches!(ch.kind, ChannelKind::Text | ChannelKind::Voice) && app.can_manage_channels(g) {
+        rows.push(Row::item(
+            Icon::Copy,
+            tr("Duplicate Channel"),
+            c(ChannelUi::Duplicate(ch.id)),
         ));
     }
     rows.push(Row::item(
@@ -391,13 +685,24 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
             Ui::MarkGuildRead(g),
         ));
     }
-    if app.chat.muted_guilds.contains(&g) {
+    if app.chat.is_guild_muted(g) {
         rows.push(Row::item(
             Icon::Bell,
             tr("Unmute Server"),
             Ui::MuteGuild(g, false),
         ));
     } else {
+        let what = tr("Server");
+        for d in TIMED_MUTES {
+            rows.push(Row::item(
+                Icon::BellOff,
+                trf(
+                    tr("Mute {what} {when}"),
+                    &[("what", &what), ("when", &d.label())],
+                ),
+                Ui::MuteGuildFor(g, d),
+            ));
+        }
         rows.push(Row::item(
             Icon::BellOff,
             tr("Mute Server"),
@@ -413,6 +718,22 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
         },
         tr("Suppress @everyone"),
         Ui::SuppressEveryone(g, !suppressed),
+    ));
+    let roles = app.chat.suppress_roles.contains(&g);
+    rows.push(Row::item(
+        if roles { Icon::Check } else { Icon::AtSign },
+        tr("Suppress All Role @mentions"),
+        Ui::SuppressRoles(g, !roles),
+    ));
+    let hidden = app.hide_muted.contains(&g);
+    rows.push(Row::item(
+        Icon::BellOff,
+        if hidden {
+            tr("Show All Channels")
+        } else {
+            tr("Hide Muted Channels")
+        },
+        Ui::HideMuted(g, !hidden),
     ));
     if app.developer_mode() {
         rows.push(Row::Separator);
@@ -433,4 +754,61 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
     }
     rows.push(Row::Separator);
     rows
+}
+
+#[cfg(test)]
+mod people_tests {
+    use super::*;
+    use crate::mock::ME;
+
+    fn labels(rows: &[Row]) -> Vec<&str> {
+        rows.iter()
+            .filter_map(|r| match r {
+                Row::Item { label, .. } => Some(label.as_str()),
+                Row::Separator => None,
+            })
+            .collect()
+    }
+
+    fn app() -> App {
+        App::boot(crate::config::Config::for_tests()).0
+    }
+
+    #[test]
+    fn friend_menu_offers_message_call_remove_block_and_note() {
+        let app = app();
+        let rows = user_rows(&app, Snowflake(2), None);
+        let l = labels(&rows);
+        for want in [
+            "Message",
+            "Edit Friend Nickname",
+            "Remove Friend",
+            "Block",
+            "Note",
+        ] {
+            assert!(l.contains(&want), "{want} missing in {l:?}");
+        }
+        assert!(!l.contains(&"Add Friend"));
+    }
+
+    #[test]
+    fn strangers_and_requests_get_the_matching_friend_item() {
+        let app = app();
+        let incoming = user_rows(&app, Snowflake(7), None);
+        assert!(labels(&incoming).contains(&"Accept Friend Request"));
+        let outgoing = user_rows(&app, Snowflake(8), None);
+        assert!(labels(&outgoing).contains(&"Cancel Friend Request"));
+        let implicit = user_rows(&app, Snowflake(9), None);
+        assert!(labels(&implicit).contains(&"Add Friend"));
+    }
+
+    #[test]
+    fn own_menu_has_no_friend_or_block_items() {
+        let app = app();
+        let rows = user_rows(&app, ME, None);
+        let l = labels(&rows);
+        for no in ["Message", "Block", "Note", "Add Friend"] {
+            assert!(!l.contains(&no), "{no} in {l:?}");
+        }
+    }
 }

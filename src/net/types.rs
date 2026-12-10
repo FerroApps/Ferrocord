@@ -270,6 +270,16 @@ impl From<WireUser> for User {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WireChannel {
     pub id: Snowflake,
+    #[serde(default)]
+    pub rate_limit_per_user: Option<u32>,
+    #[serde(default)]
+    pub bitrate: Option<u32>,
+    #[serde(default)]
+    pub user_limit: Option<u32>,
+    #[serde(default)]
+    pub rtc_region: Option<String>,
+    #[serde(default)]
+    pub default_auto_archive_duration: Option<u32>,
     #[serde(rename = "type", default)]
     pub kind: u8,
     #[serde(default)]
@@ -296,6 +306,21 @@ pub struct WireChannel {
     pub is_message_request: bool,
     #[serde(default)]
     pub is_spam: bool,
+    #[serde(default)]
+    pub owner_id: Option<Snowflake>,
+    #[serde(default)]
+    pub thread_metadata: Option<WireThreadMetadata>,
+    /// Present when the current user is a member of the thread.
+    #[serde(default)]
+    pub member: Option<serde_json::Value>,
+}
+
+/// `VOICE_CHANNEL_STATUS_UPDATE`.
+#[derive(Debug, Deserialize)]
+struct WireVoiceStatus {
+    id: Snowflake,
+    #[serde(default)]
+    status: Option<String>,
 }
 
 /// `permission_overwrites[]` entry. `type` is 0/1 (older payloads:
@@ -327,6 +352,17 @@ impl From<WireOverwrite> for PermissionOverwrite {
     }
 }
 
+/// `thread_metadata` of a thread channel.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireThreadMetadata {
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub auto_archive_duration: u32,
+}
+
 impl WireChannel {
     /// Converts to a domain channel; recipient users are returned separately
     /// so they can be put in the user cache.
@@ -338,6 +374,17 @@ impl WireChannel {
             }
         }
         let users = self.recipients.into_iter().map(User::from).collect();
+        let thread_info = (10..=12).contains(&self.kind).then(|| {
+            let meta = self.thread_metadata.clone().unwrap_or_default();
+            ThreadMeta {
+                archived: meta.archived,
+                locked: meta.locked,
+                private: self.kind == 12,
+                joined: self.member.is_some(),
+                owner_id: self.owner_id,
+                auto_archive_minutes: meta.auto_archive_duration,
+            }
+        });
         (
             Channel {
                 id: self.id,
@@ -358,6 +405,14 @@ impl WireChannel {
                     .collect(),
                 message_request: self.is_message_request,
                 spam: self.is_spam,
+                slowmode: self.rate_limit_per_user.unwrap_or(0),
+                thread: thread_info,
+                voice: VoiceChannelSettings {
+                    bitrate: self.bitrate.unwrap_or(0),
+                    user_limit: self.user_limit.unwrap_or(0),
+                    region: self.rtc_region,
+                },
+                default_auto_archive: self.default_auto_archive_duration.unwrap_or(0),
             },
             users,
         )
@@ -375,6 +430,10 @@ pub struct WireRole {
     pub position: i32,
     #[serde(default, deserialize_with = "de_permissions")]
     pub permissions: u64,
+    #[serde(default)]
+    pub hoist: bool,
+    #[serde(default)]
+    pub mentionable: bool,
 }
 
 impl From<WireRole> for Role {
@@ -385,6 +444,8 @@ impl From<WireRole> for Role {
             color: r.color,
             position: r.position,
             permissions: r.permissions,
+            hoist: r.hoist,
+            mentionable: r.mentionable,
         }
     }
 }
@@ -571,6 +632,12 @@ pub struct WireAttachment {
     pub height: Option<u32>,
     #[serde(default)]
     pub placeholder: Option<String>,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub waveform: Option<String>,
+    #[serde(default)]
+    pub flags: Option<u64>,
 }
 
 impl From<WireAttachment> for Attachment {
@@ -585,6 +652,12 @@ impl From<WireAttachment> for Attachment {
             width: w.width,
             height: w.height,
             placeholder: w.placeholder.filter(|p| !p.is_empty() && p.len() <= 64),
+            duration_ms: w
+                .duration_secs
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .map(|s| (s * 1000.0) as u64),
+            waveform: w.waveform.filter(|s| !s.is_empty() && s.len() <= 1024),
+            flags: w.flags.unwrap_or(0),
         }
     }
 }
@@ -737,6 +810,36 @@ pub struct WireMember {
 pub struct WireMessageRef {
     #[serde(default)]
     pub message_id: Option<Snowflake>,
+    #[serde(default)]
+    pub channel_id: Option<Snowflake>,
+    /// 0 (or absent) = reply, 1 = forward.
+    #[serde(rename = "type", default)]
+    pub kind: Option<u8>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireSnapshot {
+    #[serde(default)]
+    pub message: WireSnapshotMessage,
+}
+
+/// The copy of a forwarded message: like a message without ids or author.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireSnapshotMessage {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub attachments: Vec<WireAttachment>,
+    #[serde(default)]
+    pub embeds: Vec<WireEmbed>,
+    #[serde(default)]
+    pub sticker_items: Vec<WireSticker>,
+    #[serde(default)]
+    pub timestamp: Option<String>,
+    #[serde(default)]
+    pub edited_timestamp: Option<String>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub components: Option<Vec<Value>>,
 }
 
 fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
@@ -779,7 +882,24 @@ pub struct WireReaction {
     /// `{ burst, normal }` (burst = super reactions).
     #[serde(default, deserialize_with = "super::cosmetics::lenient")]
     pub count_details: Option<WireCountDetails>,
+    /// `"#rrggbb"` strings.
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub burst_colors: Option<Vec<String>>,
 }
+
+/// At most [`MAX_BURST_COLORS`] readable `#rrggbb` colours.
+fn burst_colors(raw: Option<Vec<String>>) -> Vec<u32> {
+    raw.unwrap_or_default()
+        .iter()
+        .filter_map(|c| {
+            let hex = c.strip_prefix('#')?;
+            (hex.len() == 6).then(|| u32::from_str_radix(hex, 16).ok())?
+        })
+        .take(MAX_BURST_COLORS)
+        .collect()
+}
+
+const MAX_BURST_COLORS: usize = 4;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WireCountDetails {
@@ -837,6 +957,18 @@ pub struct WireMessage {
     pub kind: u8,
     #[serde(default)]
     pub call: Option<WireCallMessage>,
+    #[serde(default)]
+    pub message_snapshots: Vec<WireSnapshot>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub poll: Option<super::content::WirePoll>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub interaction: Option<super::content::WireInteraction>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub interaction_metadata: Option<super::content::WireInteraction>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub thread: Option<super::content::WireThread>,
+    #[serde(default, deserialize_with = "super::cosmetics::lenient")]
+    pub components: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -845,6 +977,29 @@ pub struct WireCallMessage {
     pub participants: Vec<Snowflake>,
     #[serde(default)]
     pub ended_timestamp: Option<String>,
+}
+
+impl WireSnapshotMessage {
+    /// A [`Message`] the chat can draw like any other. It takes the
+    /// forwarding message's ids (media and spoiler state are keyed by them)
+    /// and counts as pending so no action applies to it.
+    fn into_domain(self, id: Snowflake, channel_id: Snowflake) -> Message {
+        let wire = WireMessage {
+            id,
+            channel_id,
+            content: Some(self.content),
+            attachments: Some(self.attachments),
+            embeds: Some(self.embeds),
+            sticker_items: Some(self.sticker_items),
+            edited_timestamp: self.edited_timestamp,
+            components: self.components,
+            ..Default::default()
+        };
+        Message {
+            pending: true,
+            ..wire.into_domain()
+        }
+    }
 }
 
 /// RFC 3339 timestamp to Unix milliseconds.
@@ -927,7 +1082,21 @@ pub struct WireCall {
 
 impl WireMessage {
     pub fn into_domain(self) -> Message {
-        let reply_to = self.message_reference.as_ref().and_then(|r| r.message_id);
+        let forward = self
+            .message_reference
+            .as_ref()
+            .is_some_and(|r| r.kind == Some(1));
+        let reply_to = self
+            .message_reference
+            .as_ref()
+            .filter(|_| !forward)
+            .and_then(|r| r.message_id);
+        let forwarded_from = self
+            .message_reference
+            .as_ref()
+            .filter(|_| forward)
+            .and_then(|r| r.channel_id.zip(r.message_id));
+        let snapshot = self.message_snapshots.into_iter().next();
         // Only real replies (type 19) get a header; other types can carry a
         // reference too (crossposts, pins).
         let referenced = if self.kind == 19 {
@@ -950,8 +1119,28 @@ impl WireMessage {
                 count: r.count,
                 me: r.me,
                 burst_count: r.count_details.map_or(0, |d| d.burst),
+                burst_colors: burst_colors(r.burst_colors),
             })
             .collect();
+        let mut extra = MessageExtra::default();
+        if crate::app::system_message::is_system(self.kind) {
+            extra.mentioned = self
+                .mentions
+                .iter()
+                .take(4)
+                .cloned()
+                .map(User::from)
+                .collect();
+        }
+        if let Some(s) = snapshot {
+            extra.forwarded = Some(Box::new(s.message.into_domain(self.id, self.channel_id)));
+            extra.forwarded_from = forwarded_from;
+        }
+        extra.poll = self.poll.map(Into::into);
+        extra.thread = self.thread.map(Into::into);
+        extra.interaction =
+            super::content::interaction(self.interaction, self.interaction_metadata);
+        extra.components = super::content::components(self.components.unwrap_or_default());
         Message {
             id: self.id,
             channel_id: self.channel_id,
@@ -1006,6 +1195,7 @@ impl WireMessage {
                 participants: c.participants.into_iter().take(100).collect(),
                 ended_ms: c.ended_timestamp.as_deref().and_then(parse_iso_ms),
             }),
+            extra: (extra != MessageExtra::default()).then(|| Box::new(extra)),
         }
     }
 
@@ -1020,6 +1210,9 @@ impl WireMessage {
                 .attachments
                 .map(|v| v.into_iter().map(Into::into).collect()),
             flags: self.flags,
+            poll: self.poll.map(Into::into),
+            components: self.components.map(super::content::components),
+            thread: self.thread.map(Into::into),
         }
     }
 }
@@ -1227,6 +1420,8 @@ pub struct WireReady {
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
+    pub auth_session_id_hash: String,
+    #[serde(default)]
     pub resume_gateway_url: Option<String>,
     #[serde(default, deserialize_with = "lenient_slots")]
     pub guilds: Vec<Option<WireGuild>>,
@@ -1392,6 +1587,7 @@ impl WireReady {
         ReadyData {
             me: Some(me),
             session_id: self.session_id,
+            auth_session_id_hash: self.auth_session_id_hash,
             resume_gateway_url: self.resume_gateway_url,
             guilds,
             channels,
@@ -1836,6 +2032,13 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
             let (c, users) = c.into_domain(None);
             Event::ChannelUpsert(Box::new(c), users)
         }
+        "VOICE_CHANNEL_STATUS_UPDATE" => {
+            let s: WireVoiceStatus = serde_json::from_value(d)?;
+            Event::VoiceChannelStatus {
+                channel_id: s.id,
+                status: s.status.filter(|s| !s.is_empty()),
+            }
+        }
         "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
             let r: WireRecipientEvent = serde_json::from_value(d)?;
             Event::ChannelRecipient {
@@ -1891,6 +2094,11 @@ pub fn parse_dispatch(t: &str, d: Value) -> Result<Option<Event>, serde_json::Er
                     burst,
                 }
             })
+        }
+        "MESSAGE_POLL_VOTE_ADD" | "MESSAGE_POLL_VOTE_REMOVE" => {
+            let mut v: super::content::PollVote = serde_json::from_value(d)?;
+            v.added = t == "MESSAGE_POLL_VOTE_ADD";
+            Event::PollVote(v)
         }
         "MESSAGE_REACTION_REMOVE_ALL" => {
             let r: WireReactionEvent = serde_json::from_value(d)?;
@@ -2055,6 +2263,8 @@ pub struct CreateMessage<'a> {
     pub allowed_mentions: Option<AllowedMentions>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sticker_ids: Vec<Snowflake>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flags: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2068,6 +2278,37 @@ pub struct RateLimitBody {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wire_message(json: serde_json::Value) -> Message {
+        serde_json::from_value::<WireMessage>(json)
+            .unwrap()
+            .into_domain()
+    }
+
+    #[test]
+    fn a_forwarded_message_keeps_its_copy_and_is_not_a_reply() {
+        let m = wire_message(serde_json::json!({
+            "id": "5", "channel_id": "1", "content": "",
+            "message_reference": {"type": 1, "channel_id": "2", "message_id": "3"},
+            "message_snapshots": [{"message": {
+                "content": "original words",
+                "attachments": [{"id": "7", "filename": "a.txt", "size": 1, "url": "u"}]
+            }}]
+        }));
+        assert_eq!(m.reply_to, None);
+        let f = m.forwarded().expect("copy");
+        assert_eq!(f.content, "original words");
+        assert_eq!(f.attachments.len(), 1);
+        assert_eq!(f.id, Snowflake(5));
+        assert_eq!(
+            m.extra.as_ref().and_then(|e| e.forwarded_from),
+            Some((Snowflake(2), Snowflake(3)))
+        );
+        assert_eq!(m.parts().count(), 2);
+        // The cache keeps it.
+        let back: Message = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert!(back.forwarded().is_some());
+    }
 
     #[test]
     fn opcode_roundtrip() {
@@ -2159,5 +2400,20 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::burst_colors;
+
+    #[test]
+    fn only_readable_burst_colours_are_kept() {
+        let raw = ["#ff0080", "red", "#12345", "#zzzzzz", "#000001"];
+        assert_eq!(
+            burst_colors(Some(raw.map(String::from).to_vec())),
+            [0xff0080, 1]
+        );
+        assert!(burst_colors(None).is_empty());
     }
 }

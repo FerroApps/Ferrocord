@@ -50,6 +50,14 @@ impl App {
             Ui::UnmuteChannel(c) => self.mute_channel(c, None),
             Ui::Unpin(c, m) => self.unpin(c, m),
             Ui::InboxMore => self.load_inbox(false),
+            Ui::InboxTab(t) => {
+                self.panels.inbox.tab = t;
+                Task::none()
+            }
+            Ui::InboxFilter(f) => {
+                self.panels.inbox.toggle_filter(f);
+                self.load_inbox(true)
+            }
             Ui::InboxGuildOnly(on) => {
                 if self.panels.inbox.set_guild_only(on) {
                     self.load_inbox(true)
@@ -114,6 +122,13 @@ impl App {
             }
             Ui::SubmitJoin => self.submit_join_lookup(),
             Ui::ConfirmJoin => self.confirm_join(),
+            Ui::JoinFromCard(code) => {
+                self.close_overlays();
+                let mut form = JoinForm::default();
+                form.set_input(format!("discord.gg/{code}"));
+                self.server_dialog = Some(ServerDialog::Join(form));
+                self.submit_join_lookup()
+            }
             // -- discover
             Ui::OpenDiscover => self.open_discover(),
             Ui::CloseDiscover => {
@@ -177,6 +192,7 @@ impl App {
             Popover::Bell => Task::none(),
             Popover::Pins => self.load_pins(),
             Popover::Inbox => self.load_inbox(true),
+            Popover::Threads => self.load_threads(),
         }
     }
 
@@ -223,8 +239,15 @@ impl App {
             return Task::none();
         }
         let rest = self.rest.clone();
+        let (hide_everyone, hide_roles) = (
+            self.panels.inbox.hide_everyone,
+            self.panels.inbox.hide_roles,
+        );
         Task::perform(
-            async move { rest.mentions(before, guild).await },
+            async move {
+                rest.mentions_filtered(before, guild, !hide_everyone, !hide_roles)
+                    .await
+            },
             move |r| {
                 Message::Done(Done::Mentions {
                     generation,
@@ -404,6 +427,10 @@ impl App {
             .flat_map(|w| w.messages.iter())
             .filter(|m| self.chat.mentions_me(m))
             .filter(|m| guild.is_none() || m.guild_id == guild)
+            .filter(|m| {
+                let everyone = m.content.contains("@everyone") || m.content.contains("@here");
+                !(self.panels.inbox.hide_everyone && everyone)
+            })
             .cloned()
             .collect();
         v.sort_by_key(|m| std::cmp::Reverse(m.id));
@@ -751,8 +778,15 @@ impl App {
 /// Server icon file dialog: `(path, data URI)`, the reason the file was
 /// refused, or `None` when cancelled.
 pub(super) async fn pick_icon_file() -> Option<Result<(std::path::PathBuf, String), String>> {
+    pick_image_file(tr("Choose a server icon")).await
+}
+
+/// Like [`pick_icon_file`] with another title.
+pub(super) async fn pick_image_file(
+    title: &'static str,
+) -> Option<Result<(std::path::PathBuf, String), String>> {
     let picked = rfd::AsyncFileDialog::new()
-        .set_title(tr("Choose a server icon"))
+        .set_title(title)
         .add_filter(tr("Images"), &["png", "jpg", "jpeg", "gif", "webp"])
         .pick_file()
         .await?;

@@ -45,6 +45,10 @@ pub enum Category {
     MyAccount,
     Profiles,
     Privacy,
+    /// Applications with access to the account (`ui::access`).
+    AuthorizedApps,
+    /// Logged-in devices (`ui::access`).
+    Devices,
     Status,
     Appearance,
     Accessibility,
@@ -61,10 +65,12 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 14] = [
+    pub const ALL: [Category; 16] = [
         Self::MyAccount,
         Self::Profiles,
         Self::Privacy,
+        Self::AuthorizedApps,
+        Self::Devices,
         Self::Status,
         Self::Appearance,
         Self::Accessibility,
@@ -83,6 +89,8 @@ impl Category {
             Self::MyAccount => tr("My Account"),
             Self::Profiles => tr("Profiles"),
             Self::Privacy => tr("Privacy & Safety"),
+            Self::AuthorizedApps => tr("Authorized Apps"),
+            Self::Devices => tr("Devices"),
             Self::Status => tr("Activity & Status"),
             Self::Appearance => tr("Appearance"),
             Self::Accessibility => tr("Accessibility"),
@@ -114,6 +122,8 @@ impl Category {
             Self::MyAccount => "account",
             Self::Profiles => "profiles",
             Self::Privacy => "privacy",
+            Self::AuthorizedApps => "apps",
+            Self::Devices => "devices",
             Self::Status => "status",
             Self::Appearance => "appearance",
             Self::Accessibility => "accessibility",
@@ -155,6 +165,24 @@ pub struct LocalSettings {
     /// the operating system.
     #[serde(default)]
     pub language: crate::i18n::LangPref,
+    /// Accent colour (RGB); `None` is Discord's blurple.
+    pub accent: Option<u32>,
+    /// Space above a new message group in the cozy layout, px (0..=24).
+    pub group_spacing: u8,
+    /// Names take their role's colour.
+    pub role_colors: bool,
+    /// Underline links in messages.
+    pub underline_links: bool,
+    /// Text-to-speech speed in percent (50..=200).
+    pub tts_rate: u8,
+    /// Offer mentions, channels, emoji and commands while typing.
+    pub typing_suggestions: bool,
+    /// Show markdown formatting in the message box.
+    pub markdown_preview: bool,
+    /// Notify reactions to your messages in direct messages.
+    pub notify_reactions: bool,
+    /// Read desktop notifications aloud.
+    pub notify_read_aloud: bool,
 }
 
 impl Default for LocalSettings {
@@ -168,6 +196,15 @@ impl Default for LocalSettings {
             taskbar_flash: true,
             notify_preview: true,
             language: crate::i18n::LangPref::System,
+            accent: None,
+            group_spacing: 16,
+            role_colors: true,
+            underline_links: false,
+            tts_rate: 100,
+            typing_suggestions: true,
+            markdown_preview: true,
+            notify_reactions: false,
+            notify_read_aloud: false,
         }
     }
 }
@@ -191,6 +228,9 @@ impl LocalSettings {
         self.chat_font = self.chat_font.clamp(12, 24);
         self.zoom = self.zoom.clamp(50, 200);
         self.saturation = self.saturation.min(100);
+        self.accent = self.accent.map(|c| c.min(0xFF_FFFF));
+        self.group_spacing = self.group_spacing.min(24);
+        self.tts_rate = self.tts_rate.clamp(50, 200);
         self
     }
 }
@@ -206,6 +246,15 @@ pub enum LocalChange {
     TaskbarFlash(bool),
     NotifyPreview(bool),
     Language(crate::i18n::LangPref),
+    Accent(Option<u32>),
+    GroupSpacing(u8),
+    RoleColors(bool),
+    UnderlineLinks(bool),
+    TtsRate(u8),
+    TypingSuggestions(bool),
+    MarkdownPreview(bool),
+    NotifyReactions(bool),
+    NotifyReadAloud(bool),
 }
 
 impl LocalSettings {
@@ -219,6 +268,15 @@ impl LocalSettings {
             LocalChange::TaskbarFlash(v) => self.taskbar_flash = v,
             LocalChange::NotifyPreview(v) => self.notify_preview = v,
             LocalChange::Language(v) => self.language = v,
+            LocalChange::Accent(v) => self.accent = v,
+            LocalChange::GroupSpacing(v) => self.group_spacing = v,
+            LocalChange::RoleColors(v) => self.role_colors = v,
+            LocalChange::UnderlineLinks(v) => self.underline_links = v,
+            LocalChange::TtsRate(v) => self.tts_rate = v,
+            LocalChange::TypingSuggestions(v) => self.typing_suggestions = v,
+            LocalChange::MarkdownPreview(v) => self.markdown_preview = v,
+            LocalChange::NotifyReactions(v) => self.notify_reactions = v,
+            LocalChange::NotifyReadAloud(v) => self.notify_read_aloud = v,
         }
         *self = self.clone().clamped();
     }
@@ -448,7 +506,7 @@ impl Forms {
         self.profile_loaded = true;
     }
 
-    fn bio_text(&self) -> String {
+    pub fn bio_text(&self) -> String {
         // `text()` adds a trailing newline to the last line.
         let t = self.bio.text();
         t.strip_suffix('\n').map(str::to_owned).unwrap_or(t)
@@ -689,6 +747,35 @@ impl Spoilers {
     }
 }
 
+/// What happens to media Discord marked as sensitive
+/// (`ExplicitContentRedaction`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Redaction {
+    Show,
+    Blur,
+    Block,
+}
+
+impl Redaction {
+    /// `unset` is the official client's default for that kind of place.
+    pub fn from_wire(v: u32, unset: Self) -> Self {
+        match v {
+            1 => Self::Show,
+            2 => Self::Blur,
+            3 => Self::Block,
+            _ => unset,
+        }
+    }
+
+    pub fn wire(self) -> u32 {
+        match self {
+            Self::Show => 1,
+            Self::Blur => 2,
+            Self::Block => 3,
+        }
+    }
+}
+
 /// When stickers animate (`animate_stickers`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StickerAnim {
@@ -782,6 +869,33 @@ impl App {
             Spoilers::IfModerator => channel.is_some_and(|c| self.chat.can_manage_messages(c)),
         }
     }
+    /// The sensitive media filter of one of the three places.
+    pub fn redaction_setting(&self, s: Synced) -> Redaction {
+        let unset = match s {
+            Synced::ExplicitNonFriendDm => Redaction::Blur,
+            _ => Redaction::Show,
+        };
+        Redaction::from_wire(self.settings.synced.u32(s), unset)
+    }
+    /// The filter that applies to media posted in `channel`.
+    pub fn redaction(&self, channel: Option<crate::net::model::ChannelId>) -> Redaction {
+        use crate::net::model::{ChannelKind, RelationshipKind};
+        let Some(c) = channel.and_then(|c| self.chat.channels.get(&c)) else {
+            return self.redaction_setting(Synced::ExplicitNonFriendDm);
+        };
+        let setting = if c.guild_id.is_some() {
+            Synced::ExplicitGuilds
+        } else if c.kind == ChannelKind::Dm
+            && c.recipients
+                .iter()
+                .any(|u| self.chat.relationship(*u) == Some(RelationshipKind::Friend))
+        {
+            Synced::ExplicitFriendDm
+        } else {
+            Synced::ExplicitNonFriendDm
+        };
+        self.redaction_setting(setting)
+    }
     /// Message text size in px ("Chat font scaling").
     pub fn chat_font(&self) -> f32 {
         f32::from(self.settings.local.chat_font)
@@ -801,9 +915,10 @@ impl App {
         } else {
             s.synced.theme()
         };
-        self.theme = crate::ui::theme::FerroTheme::from_settings(
+        self.theme = crate::ui::theme::FerroTheme::with_accent(
             theme,
             f32::from(s.local.saturation) / 100.0,
+            s.local.accent,
         );
         crate::ui::clock::set_24h(uses_24h(
             s.synced.u32(Synced::HourCycle),
@@ -848,6 +963,9 @@ impl App {
         self.settings.forms.fill_custom(custom.as_ref());
         if let Some(S::SettingsPage(c)) = screen {
             self.settings.category = Some(c);
+            if matches!(c, Category::AuthorizedApps | Category::Devices) {
+                self.mock_access();
+            }
             if c == Category::VoiceVideo {
                 let _ = self.update_voice(super::voice::VoiceUi::RefreshDevices);
                 self.voice.control.set_input_level(-32.0);
@@ -999,12 +1117,25 @@ impl App {
         } else {
             Task::none()
         };
-        Task::batch([self.load_user_settings(), self.load_own_profile(), plugins])
+        let category = self.settings.category();
+        let access = self.open_access_page(category);
+        let preview = self.request_images();
+        Task::batch([
+            preview,
+            self.load_user_settings(),
+            self.load_own_profile(),
+            plugins,
+            access,
+        ])
     }
 
     /// Leaves the screen: pending writes go now, the mic test stops.
     pub(super) fn close_settings_screen(&mut self) -> Task<Message> {
+        // No page is waiting for a key any more.
+        self.voice.recording = None;
         self.settings.mic_test = None;
+        self.access.confirm = None;
+        self.own_profile.crop = None;
         self.flush_settings()
     }
 
@@ -1013,6 +1144,7 @@ impl App {
         match u {
             SettingsUi::Select(c) => {
                 self.settings.category = Some(c);
+                self.voice.recording = None;
                 let top = iced::widget::operation::scroll_to(
                     content_id(),
                     iced::widget::scrollable::AbsoluteOffset {
@@ -1026,10 +1158,20 @@ impl App {
                     let scan = self.on_plugin(super::plugins::PluginMsg::OpenPage);
                     return Task::batch([top, scan]);
                 }
+                if c == Category::Profiles {
+                    self.settings.mic_test = None;
+                    self.access.confirm = None;
+                    return Task::batch([top, self.request_images()]);
+                }
                 if c == Category::Updates {
                     self.settings.mic_test = None;
                     return Task::batch([top, self.updates_page_opened()]);
                 }
+                if matches!(c, Category::AuthorizedApps | Category::Devices) {
+                    self.settings.mic_test = None;
+                    return Task::batch([top, self.open_access_page(c)]);
+                }
+                self.access.confirm = None;
                 if c != Category::VoiceVideo {
                     self.settings.mic_test = None;
                     return top;
@@ -1059,11 +1201,11 @@ impl App {
             SettingsUi::SaveLocal => self.save_local_settings(),
             SettingsUi::ProfileName(s) => {
                 forms.name = s.chars().take(NAME_MAX).collect();
-                Task::none()
+                self.show_preview(false)
             }
             SettingsUi::ProfilePronouns(s) => {
                 forms.pronouns = s.chars().take(PRONOUNS_MAX).collect();
-                Task::none()
+                self.show_preview(false)
             }
             SettingsUi::BioAction(a) => {
                 let edit = a.is_edit();
@@ -1072,7 +1214,11 @@ impl App {
                     let cut: String = forms.bio_text().chars().take(BIO_MAX).collect();
                     forms.bio = text_editor::Content::with_text(&cut);
                 }
-                Task::none()
+                if edit {
+                    self.show_preview(false)
+                } else {
+                    Task::none()
+                }
             }
             SettingsUi::ResetProfile => {
                 forms.reset_profile();
@@ -1292,7 +1438,8 @@ impl App {
                             Some(trf(tr("Could not save your profile: {e}"), &[("e", &e)]));
                     }
                 }
-                Task::none()
+                // The preview card needs the forgotten profile again.
+                self.request_images()
             }
         }
     }
@@ -1505,6 +1652,23 @@ mod app_tests {
         ))));
         assert_eq!(a.chat.me.as_ref().unwrap().global_name, old);
         assert!(a.toast.as_deref().unwrap().contains("not allowed"));
+    }
+
+    #[test]
+    fn sensitive_media_filters_follow_the_place() {
+        let mut a = app();
+        let channel = a
+            .chat
+            .channels
+            .values()
+            .find(|c| c.guild_id.is_some())
+            .map(|c| c.id);
+        assert_eq!(a.redaction(channel), Redaction::Show);
+        assert_eq!(a.redaction(None), Redaction::Blur);
+        let block = Value::U32(Redaction::Block.wire());
+        set(&mut a, Synced::ExplicitGuilds, block);
+        assert_eq!(a.redaction(channel), Redaction::Block);
+        assert_eq!(a.redaction(None), Redaction::Blur);
     }
 
     #[test]
