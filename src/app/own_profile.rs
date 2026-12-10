@@ -4,6 +4,7 @@
 use iced::Task;
 use iced::widget::image::Handle;
 
+use super::color::parse_hex;
 use super::settings::Category;
 use super::{App, Done, Message, profile};
 use crate::i18n::{tr, trf};
@@ -123,14 +124,6 @@ impl OwnProfileState {
     pub fn previewed_server(&self) -> Option<&ServerForm> {
         self.server.as_ref().filter(|_| self.show_server)
     }
-}
-
-/// `#RRGGBB` (the `#` is optional).
-pub fn parse_hex(s: &str) -> Option<u32> {
-    let s = s.trim().trim_start_matches('#');
-    (s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| u32::from_str_radix(s, 16).ok())
-        .flatten()
 }
 
 #[derive(Debug, Clone)]
@@ -543,15 +536,6 @@ mod tests {
     use super::*;
     use crate::app::Ui;
     use crate::app::settings::SettingsUi;
-
-    #[test]
-    fn colors_are_six_hex_digits() {
-        assert_eq!(parse_hex("#5865F2"), Some(0x5865F2));
-        assert_eq!(parse_hex(" 000000 "), Some(0));
-        assert_eq!(parse_hex("#fff"), None);
-        assert_eq!(parse_hex("+12345"), None);
-        assert_eq!(parse_hex("zzzzzz"), None);
-    }
 
     fn settings_on_profiles() -> App {
         let mut a = App::boot(crate::config::Config::for_tests()).0;

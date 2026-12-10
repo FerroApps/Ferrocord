@@ -8,6 +8,7 @@ mod background;
 pub mod channel_admin;
 pub mod channel_settings;
 pub mod clipboard;
+pub mod color;
 pub mod compose;
 pub mod composer;
 pub mod context;
