@@ -466,8 +466,13 @@ fn message<'a>(
     if let Some(poll) = m.poll() {
         body = body.push(super::poll::view(app, m.id, poll, now));
     }
+    let own = Some(m.author.id) == app.chat.me_id();
     for a in &m.attachments {
-        body = body.push(attachment(app, a));
+        let cover = a
+            .is_explicit()
+            .then(|| sensitive_cover(app, m.id, Some(m.channel_id), own))
+            .flatten();
+        body = body.push(cover.unwrap_or_else(|| attachment(app, a)));
     }
     for s in &m.stickers {
         body = body.push(message_sticker(app, s, STICKER_SIZE, Some(m.id)));
@@ -533,6 +538,7 @@ fn message<'a>(
         let name_color = app
             .chat
             .author_color(m.guild_id.or(c.guild_id), m)
+            .filter(|_| app.settings.local.role_colors)
             .map(theme::from_int)
             .unwrap_or(p.header_text);
         let profile_guild = m.guild_id.or(c.guild_id);
@@ -588,9 +594,10 @@ fn message<'a>(
         .padding(Padding::from([2, 0]).right(48));
         let preview = preview.map(|pv| reply_header(app, c, m, &pv));
         let header = preview.or_else(|| command_header(app, c, m));
+        let gap = f32::from(app.settings.local.group_spacing);
         match header {
-            Some(header) => column![container(header).padding(Padding::ZERO.top(16)), main].into(),
-            None => container(main).padding(Padding::ZERO.top(16)).into(),
+            Some(header) => column![container(header).padding(Padding::ZERO.top(gap)), main].into(),
+            None => container(main).padding(Padding::ZERO.top(gap)).into(),
         }
     };
 
@@ -683,7 +690,11 @@ fn forwarded_block<'a>(app: &'a App, outer: &model::Message, f: &'a model::Messa
         ));
     }
     for a in &f.attachments {
-        col = col.push(attachment(app, a));
+        let cover = a
+            .is_explicit()
+            .then(|| sensitive_cover(app, f.id, app.open_channel(), false))
+            .flatten();
+        col = col.push(cover.unwrap_or_else(|| attachment(app, a)));
     }
     if !f.components().is_empty() {
         col = col.push(super::components::view(app, f));
@@ -904,6 +915,7 @@ fn reply_header<'a>(
                         ..m.clone()
                     },
                 )
+                .filter(|_| app.settings.local.role_colors)
                 .map(theme::from_int)
                 .unwrap_or(p.text_secondary);
             inner = inner.push(avatar(app, a, 16.0)).push(emoji_text(
@@ -1320,6 +1332,7 @@ fn compact_line<'a>(
         let name_color = app
             .chat
             .author_color(m.guild_id.or(c.guild_id), m)
+            .filter(|_| app.settings.local.role_colors)
             .map(theme::from_int)
             .unwrap_or(p.header_text);
         let name = cosmetics::clickable(
@@ -1351,6 +1364,36 @@ fn compact_line<'a>(
 
 /// Time column of compact message rows.
 const COMPACT_TIME_WIDTH: f32 = 72.0;
+
+/// What replaces media Discord marked as sensitive, when the filter of
+/// `channel` says so (never for your own messages).
+pub(super) fn sensitive_cover<'a>(
+    app: &'a App,
+    message: model::MessageId,
+    channel: Option<model::ChannelId>,
+    own: bool,
+) -> Option<El<'a>> {
+    use crate::app::settings::Redaction;
+    let p = app.theme.palette;
+    let label = |s: &'static str| {
+        container(text(s).size(app.theme.metrics.font_s).color(p.text_normal))
+            .padding(Padding::from([24, 32]))
+            .style(theme::rounded_bg(p.bg_elevated, app.theme.metrics.radius))
+    };
+    match app.redaction(channel) {
+        _ if own => None,
+        Redaction::Show => None,
+        Redaction::Blur if app.revealed_sensitive.contains(&message) => None,
+        Redaction::Blur => Some(
+            button(label(tr("Sensitive content. Click to show.")))
+                .padding(0)
+                .on_press(Message::Ui(Ui::RevealSensitive(message)))
+                .style(theme::link_button(p))
+                .into(),
+        ),
+        Redaction::Block => Some(label(tr("Sensitive content blocked by your filters.")).into()),
+    }
+}
 
 fn attachment<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
     // "Display images, videos and lolcats: when uploaded directly" off:
@@ -1529,7 +1572,14 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         .min_height(min_h)
         .max_height(max_h)
         .style(theme::editor(p, p.composer_bg))
-        .highlight_with::<super::compose_preview::Preview>((), super::compose_preview::format);
+        .highlight_with::<super::compose_preview::Preview>(
+            (),
+            if app.settings.local.markdown_preview {
+                super::compose_preview::format
+            } else {
+                super::compose_preview::plain
+            },
+        );
     // Tools are centred on the first line and stay level with the last
     // line of a tall box.
     let tools_end = |e: El<'a>| -> El<'a> {

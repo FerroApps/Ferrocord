@@ -17,8 +17,8 @@ use super::icons::{Icon, icon};
 use super::theme::{self, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::settings::{
-    self as st, CHAT_FONT_SIZES, Category, Expiry, LOCALES, LocalChange, SettingsUi, Spoilers,
-    StickerAnim, ZOOM_LEVELS,
+    self as st, CHAT_FONT_SIZES, Category, Expiry, LOCALES, LocalChange, Redaction, SettingsUi,
+    Spoilers, StickerAnim, ZOOM_LEVELS,
 };
 use crate::app::voice::VoiceUi;
 use crate::app::window::TrayHost;
@@ -172,6 +172,8 @@ fn page(app: &App) -> El<'_> {
         Category::MyAccount => my_account(app),
         Category::Profiles => profiles(app),
         Category::Privacy => privacy(app),
+        Category::AuthorizedApps => super::access::apps(app),
+        Category::Devices => super::access::devices(app),
         Category::Status => status(app),
         Category::Appearance => appearance(app),
         Category::Accessibility => accessibility(app),
@@ -489,11 +491,13 @@ fn profiles(app: &App) -> El<'_> {
             .style(theme::rounded_bg(p.bg_elevated, t.metrics.radius_large)),
         );
     }
-    col.push(note(
-        app,
-        tr("Avatar, banner, profile theme, decorations and effects are not edited here."),
-    ))
-    .into()
+    col.push(super::own_profile::pictures(app))
+        .push(super::own_profile::server_profile(app))
+        .push(note(
+            app,
+            tr("Avatar decorations and profile effects are not edited here."),
+        ))
+        .into()
 }
 
 fn privacy(app: &App) -> El<'_> {
@@ -529,6 +533,26 @@ fn privacy(app: &App) -> El<'_> {
             if spam == 0 { 2 } else { spam },
             |v| su(SettingsUi::Set(Synced::DmSpamFilter, Value::U32(v))),
         ))
+        .push(heading(app, tr("SENSITIVE MEDIA FILTERS")))
+        .push(note(
+            app,
+            tr("What to do with images and videos Discord marks as sensitive."),
+        ))
+        .push(redaction_choice(
+            app,
+            Synced::ExplicitFriendDm,
+            tr("Direct messages from friends"),
+        ))
+        .push(redaction_choice(
+            app,
+            Synced::ExplicitNonFriendDm,
+            tr("Direct messages from others"),
+        ))
+        .push(redaction_choice(
+            app,
+            Synced::ExplicitGuilds,
+            tr("Messages in servers"),
+        ))
         .push(heading(app, tr("SERVER PRIVACY DEFAULTS")))
         .push(toggle(
             app,
@@ -549,6 +573,28 @@ fn privacy(app: &App) -> El<'_> {
         ))
         .push(friend(us::FRIENDS_MUTUAL_GUILDS, tr("Server Members"), ""))
         .into()
+}
+
+/// One of the sensitive media filters: show, blur or block.
+fn redaction_choice<'a>(app: &'a App, s: Synced, title: &'a str) -> El<'a> {
+    let t = &app.theme;
+    column![
+        text(title)
+            .size(t.metrics.font_m)
+            .color(t.palette.text_normal),
+        radios(
+            app,
+            &[
+                (Redaction::Show, tr("Show")),
+                (Redaction::Blur, tr("Blur")),
+                (Redaction::Block, tr("Block")),
+            ],
+            app.redaction_setting(s),
+            move |v| su(SettingsUi::Set(s, Value::U32(v.wire()))),
+        ),
+    ]
+    .spacing(8)
+    .into()
 }
 
 fn status(app: &App) -> El<'_> {
@@ -706,6 +752,8 @@ fn appearance(app: &App) -> El<'_> {
         .push(title(app, tr("Appearance")))
         .push(heading(app, tr("THEME")))
         .push(swatches)
+        .push(heading(app, tr("ACCENT COLOR")))
+        .push(accent_swatches(app))
         .push(heading(app, tr("MESSAGE DISPLAY")))
         .push(radios(
             app,
@@ -746,6 +794,16 @@ fn appearance(app: &App) -> El<'_> {
             })
             .on_release(su(SettingsUi::SaveLocal)),
         ))
+        .push(labelled_slider(
+            app,
+            tr("SPACE BETWEEN MESSAGE GROUPS"),
+            format!("{}px", local.group_spacing),
+            slider(0..=24u8, local.group_spacing, |v| {
+                su(SettingsUi::LocalPreview(LocalChange::GroupSpacing(v)))
+            })
+            .step(4u8)
+            .on_release(su(SettingsUi::SaveLocal)),
+        ))
         .push(heading(app, tr("TIME FORMAT")))
         .push(radios(
             app,
@@ -758,6 +816,27 @@ fn appearance(app: &App) -> El<'_> {
             |v| su(SettingsUi::Set(Synced::HourCycle, Value::U32(v))),
         ))
         .into()
+}
+
+/// Discord's blurple (the default) and the folder colours.
+fn accent_swatches(app: &App) -> El<'_> {
+    let p = app.theme.palette;
+    let mut r = row![].spacing(12);
+    for (i, rgb) in crate::app::folders::FOLDER_COLORS.iter().enumerate() {
+        let choice = (i > 0).then_some(*rgb);
+        r = r.push(
+            button(Space::new())
+                .width(theme::SETTINGS_SWATCH / 2.0)
+                .height(theme::SETTINGS_SWATCH / 2.0)
+                .on_press(su(SettingsUi::Local(LocalChange::Accent(choice))))
+                .style(theme::swatch(
+                    theme::from_int(*rgb),
+                    p.header_text,
+                    app.settings.local.accent == choice,
+                )),
+        );
+    }
+    r.into()
 }
 
 fn accessibility(app: &App) -> El<'_> {
@@ -774,6 +853,32 @@ fn accessibility(app: &App) -> El<'_> {
                 su(SettingsUi::LocalPreview(LocalChange::Saturation(v)))
             })
             .step(5u8)
+            .on_release(su(SettingsUi::SaveLocal)),
+        ))
+        .push(toggle(
+            app,
+            tr("Show role colors in names"),
+            "",
+            local.role_colors,
+            su(SettingsUi::Local(LocalChange::RoleColors(!local.role_colors))),
+        ))
+        .push(toggle(
+            app,
+            tr("Always underline links"),
+            "",
+            local.underline_links,
+            su(SettingsUi::Local(LocalChange::UnderlineLinks(
+                !local.underline_links,
+            ))),
+        ))
+        .push(labelled_slider(
+            app,
+            tr("TEXT-TO-SPEECH SPEED"),
+            format!("{}%", local.tts_rate),
+            slider(50..=200u8, local.tts_rate, |v| {
+                su(SettingsUi::LocalPreview(LocalChange::TtsRate(v)))
+            })
+            .step(10u8)
             .on_release(su(SettingsUi::SaveLocal)),
         ))
         .push(heading(app, tr("MOTION")))
@@ -1077,6 +1182,25 @@ fn chat(app: &App) -> El<'_> {
             tr("When uploaded directly to Discord"),
             tr("Off: attachments show as files you can open."),
         ))
+        .push(heading(app, tr("MESSAGE BOX")))
+        .push(toggle(
+            app,
+            tr("Show suggestions while typing"),
+            tr("Mentions, channels, emoji and commands."),
+            app.settings.local.typing_suggestions,
+            su(SettingsUi::Local(LocalChange::TypingSuggestions(
+                !app.settings.local.typing_suggestions,
+            ))),
+        ))
+        .push(toggle(
+            app,
+            tr("Preview formatting as you type"),
+            "",
+            app.settings.local.markdown_preview,
+            su(SettingsUi::Local(LocalChange::MarkdownPreview(
+                !app.settings.local.markdown_preview,
+            ))),
+        ))
         .push(heading(app, tr("EMBEDS AND LINK PREVIEWS")))
         .push(synced_toggle(
             app,
@@ -1154,6 +1278,20 @@ fn notifications(app: &App) -> El<'_> {
             tr("Flash the taskbar entry when you get a mention while Ferrocord is in the background."),
             local.taskbar_flash,
             su(SettingsUi::Local(LocalChange::TaskbarFlash(!local.taskbar_flash))),
+        ))
+        .push(toggle(
+            app,
+            tr("Reactions in direct messages"),
+            tr("Notify when somebody reacts to your message."),
+            local.notify_reactions,
+            su(SettingsUi::Local(LocalChange::NotifyReactions(!local.notify_reactions))),
+        ))
+        .push(toggle(
+            app,
+            tr("Read notifications aloud"),
+            tr("Uses your system's voice."),
+            local.notify_read_aloud,
+            su(SettingsUi::Local(LocalChange::NotifyReadAloud(!local.notify_read_aloud))),
         ));
     if !app.cfg.notification_preview {
         col = col.push(note(
@@ -1169,7 +1307,7 @@ fn notifications(app: &App) -> El<'_> {
 }
 
 /// The shortcuts Ferrocord handles (not editable).
-fn keybinds_list() -> [(&'static str, &'static str); 9] {
+fn keybinds_list() -> [(&'static str, &'static str); 19] {
     [
         ("Enter", tr("Send the message")),
         ("Shift + Enter", tr("New line in the message")),
@@ -1180,6 +1318,19 @@ fn keybinds_list() -> [(&'static str, &'static str); 9] {
         ),
         ("Ctrl + V", tr("Paste text, images or files")),
         ("Ctrl + K", tr("Find or start a conversation")),
+        ("Alt + Up / Down", tr("Previous or next channel")),
+        (
+            "Alt + Shift + Up / Down",
+            tr("Previous or next unread channel"),
+        ),
+        ("Ctrl + Alt + Up / Down", tr("Previous or next server")),
+        ("Ctrl + E", tr("Open the emoji picker")),
+        ("Ctrl + G", tr("Open the GIF picker")),
+        ("Ctrl + P", tr("Pinned messages")),
+        ("Ctrl + I", tr("Open the inbox")),
+        ("Ctrl + F", tr("Search")),
+        ("Ctrl + /", tr("Show these shortcuts")),
+        ("Escape", tr("Mark the channel as read (nothing else open)")),
         ("Ctrl + Shift + M", tr("Mute or unmute your microphone")),
         ("Ctrl + Shift + D", tr("Deafen or undeafen")),
         (
@@ -1328,7 +1479,11 @@ fn advanced(app: &App) -> El<'_> {
         col = col.push(toggle(
             app,
             open_at_login(),
-            tr("Adds an autostart entry that starts minimized to the tray."),
+            if cfg!(windows) {
+                tr("Starts Ferrocord when you sign in to Windows.")
+            } else {
+                tr("Adds an autostart entry that starts minimized to the tray.")
+            },
             app.autostart,
             ui(Ui::ToggleAutostart),
         ));

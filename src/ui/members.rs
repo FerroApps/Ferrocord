@@ -131,6 +131,7 @@ fn member_row<'a>(app: &'a App, m: &'a MemberEntry, guild: Option<&Guild>) -> El
     let p = app.theme.palette;
     let offline = m.presence == Presence::Offline;
     let base = role_color(guild, &m.roles)
+        .filter(|_| app.settings.local.role_colors)
         .map(theme::from_int)
         .unwrap_or(p.text_secondary);
     let color = if offline {

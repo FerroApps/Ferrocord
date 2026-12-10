@@ -373,6 +373,7 @@ fn inline<'a>(
             Inline::Link { url, label } => {
                 let lst = Style {
                     color: p.link,
+                    underline: st.underline || ctx.app.settings.local.underline_links,
                     ..st
                 };
                 // Masked links whose text is not the URL itself go through

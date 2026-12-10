@@ -1,6 +1,7 @@
 //! Application state and update loop (the "Elm" side). No direct I/O:
 //! everything that touches the network, disk or keyring runs in a `Task`.
 
+pub mod access;
 pub mod actions;
 pub mod anim;
 mod background;
@@ -21,6 +22,7 @@ pub mod gif_anim;
 pub mod gifs;
 pub mod guild_admin;
 pub mod highlight;
+pub mod hotkeys;
 pub mod images;
 pub mod input;
 pub mod jump;
@@ -38,6 +40,7 @@ pub mod new_messages;
 pub mod nitro;
 pub mod notify;
 mod opener;
+pub mod own_profile;
 pub mod panels;
 pub mod people;
 pub mod permissions;
@@ -159,6 +162,12 @@ pub struct App {
     /// Servers whose muted channels are hidden from the list.
     pub hide_muted: HashSet<GuildId>,
     pub revealed_spoilers: HashSet<MessageId>,
+    /// Messages whose sensitive media was uncovered with a click.
+    pub revealed_sensitive: HashSet<MessageId>,
+    /// Authorized apps and logged-in devices.
+    pub access: access::AccessState,
+    /// Pictures, colours and per-server profile (settings).
+    pub own_profile: own_profile::OwnProfileState,
     pub images: images::ImageCache,
     /// Parsed markdown per (message, content hash), so `view()` does not
     /// re-parse every message on every frame.
@@ -437,6 +446,9 @@ impl App {
             nav_walking: false,
             hide_muted,
             revealed_spoilers: HashSet::new(),
+            revealed_sensitive: HashSet::new(),
+            access: Default::default(),
+            own_profile: Default::default(),
             images: images::ImageCache::default(),
             md_cache: std::cell::RefCell::new(HashMap::new()),
             qr_cache: std::cell::RefCell::new(None),
@@ -1489,6 +1501,7 @@ impl App {
             }
             Ui::NavBack => self.navigate(true),
             Ui::NavForward => self.navigate(false),
+            Ui::Hotkey(h) => self.on_hotkey(h),
             Ui::ToggleCategory(c) => {
                 if !self.collapsed.remove(&c) {
                     self.collapsed.insert(c);
@@ -1531,6 +1544,10 @@ impl App {
                 self.revealed_spoilers.insert(m);
                 Task::none()
             }
+            Ui::RevealSensitive(m) => {
+                self.revealed_sensitive.insert(m);
+                Task::none()
+            }
             Ui::ConfirmLink(url) => {
                 // Only http(s) ever reaches the dialog, let alone the browser.
                 self.pending_link = embeds::web_url(&url).map(str::to_owned);
@@ -1568,6 +1585,8 @@ impl App {
             Ui::Logout => self.logout(),
             Ui::Voice(v) => self.update_voice(v),
             Ui::Settings(s) => self.update_settings(s),
+            Ui::Access(a) => self.update_access(a),
+            Ui::OwnProfile(p) => self.update_own_profile(p),
             Ui::Admin(a) => self.update_admin(a),
             Ui::Channel(c) => self.update_channel_admin(c),
             Ui::Roles(r) => self.update_roles(r),
@@ -1626,8 +1645,20 @@ impl App {
 
     fn lightbox_step(&mut self, delta: i32) -> Task<Message> {
         let found = self.lightbox.as_ref().and_then(|lb| {
-            let w = self.chat.messages.get(&self.open_channel()?)?;
-            lightbox::neighbour(&w.messages, &lb.key, delta)
+            let channel = self.open_channel()?;
+            let w = self.chat.messages.get(&channel)?;
+            // The arrows never uncover filtered media.
+            let covered = self.redaction(Some(channel)) != settings::Redaction::Show;
+            // Growing offsets, not hops from key to key: the same picture
+            // can appear twice, and hopping would never leave it.
+            let mut offset = delta;
+            loop {
+                let a = lightbox::neighbour(&w.messages, &lb.key, offset)?;
+                if !(covered && a.is_explicit()) || delta == 0 {
+                    return Some(a);
+                }
+                offset = offset.checked_add(delta)?;
+            }
         });
         let Some(a) = found else {
             return Task::none();
@@ -2022,6 +2053,8 @@ impl App {
         self.settings = settings::SettingsState::new(self.settings.local.clone());
         self.gateway.set_custom_status(None);
         self.apply_settings();
+        self.access = Default::default();
+        self.own_profile = Default::default();
         let me = self.chat.me_id();
         let _ = self.voice.leave(me);
         self.voice = voice::Voice::with_prefs(self.voice.prefs.clone());
@@ -2067,6 +2100,9 @@ impl App {
             }
             Event::Ready(r) => {
                 self.session_id.clone_from(&r.session_id);
+                self.access
+                    .current_session
+                    .clone_from(&r.auth_session_id_hash);
                 if let Some(me) = &r.me {
                     self.auth = self.auth.apply(AuthEvent::Validated(me.clone()));
                 }
@@ -2154,7 +2190,13 @@ impl App {
         }
         let plugin_before = self.plugin_update_before(&ev);
         let ctx = self.ctx();
-        let effects = self.chat.apply_event(&ev, &ctx);
+        let mut effects = self.chat.apply_event(&ev, &ctx);
+        if let Event::Reaction(r) = &ev
+            && self.settings.local.notify_reactions
+            && let Some(n) = self.chat.reaction_notification(r, &ctx)
+        {
+            effects.push(Effect::Notify(n));
+        }
         if let Event::ChannelUpsert(c, _) = &ev
             && self.threads.pending_open == Some(c.id)
         {
@@ -2214,6 +2256,13 @@ impl App {
             match fx {
                 Effect::Notify(_) if self.prefs.muted => {}
                 Effect::Notify(n) => {
+                    if self.settings.local.notify_read_aloud && !self.cfg.mock {
+                        let said = format!("{}. {}", n.title, n.body);
+                        let rate = self.settings.local.tts_rate;
+                        tasks.push(Task::perform(speech::speak(said, rate), |_| {
+                            Message::Done(Done::Ignored)
+                        }));
+                    }
                     tasks.push(notify(n, self.cfg.mock, self.settings.local.notify_sound));
                     tasks.push(self.flash_taskbar());
                 }
@@ -2295,6 +2344,8 @@ impl App {
             }
             Done::Voice(d) => self.on_voice_done(d),
             Done::Settings(d) => self.on_settings_done(*d),
+            Done::Access(d) => self.on_access_done(*d),
+            Done::OwnProfile(d) => self.on_own_profile_done(*d),
             Done::Friends(d) => self.on_friends_done(*d),
             Done::People(d) => self.on_people_done(*d),
             Done::Dms(d) => self.on_dms_done(*d),
@@ -3181,6 +3232,15 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
             modifiers,
             ..
         }) if modifiers.alt() => Some(Message::Ui(Ui::NavForward)),
+        iced::Event::Keyboard(Key::KeyPressed {
+            key,
+            modified_key,
+            modifiers,
+            repeat: false,
+            ..
+        }) if hotkeys::from_key(&key, &modified_key, modifiers).is_some() => {
+            hotkeys::from_key(&key, &modified_key, modifiers).map(|h| Message::Ui(Ui::Hotkey(h)))
+        }
         iced::Event::Keyboard(Key::KeyPressed {
             key: K::Named(Named::ArrowUp),
             ..

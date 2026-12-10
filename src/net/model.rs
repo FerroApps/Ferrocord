@@ -590,7 +590,13 @@ pub struct Attachment {
     pub duration_ms: Option<u64>,
     #[serde(default)]
     pub waveform: Option<String>,
+    /// Attachment flags (see [`EXPLICIT_MEDIA_FLAG`]).
+    #[serde(default)]
+    pub flags: u64,
 }
+
+/// Attachment and embed flag: Discord marked the media as sensitive.
+pub const EXPLICIT_MEDIA_FLAG: u64 = 1 << 4;
 
 impl fmt::Debug for Attachment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -599,6 +605,10 @@ impl fmt::Debug for Attachment {
 }
 
 impl Attachment {
+    pub fn is_explicit(&self) -> bool {
+        self.flags & EXPLICIT_MEDIA_FLAG != 0
+    }
+
     pub fn is_image(&self) -> bool {
         self.content_type
             .as_deref()
@@ -679,7 +689,7 @@ pub struct Embed {
     pub image: Option<EmbedMedia>,
     pub thumbnail: Option<EmbedMedia>,
     pub video: Option<EmbedVideo>,
-    /// `embed.flags` (unused here, kept for round trips).
+    /// `embed.flags` (see [`EXPLICIT_MEDIA_FLAG`]).
     pub flags: u64,
 }
 
@@ -1062,6 +1072,8 @@ impl fmt::Debug for Relationship {
 pub struct ReadyData {
     pub me: Option<User>,
     pub session_id: String,
+    /// Which entry of `GET /auth/sessions` is this client.
+    pub auth_session_id_hash: String,
     pub resume_gateway_url: Option<String>,
     pub guilds: Vec<Guild>,
     pub channels: Vec<Channel>,

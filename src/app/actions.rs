@@ -716,7 +716,10 @@ impl App {
             self.anim.close_popout();
             return Task::none();
         }
-        if self.rail.menu.take().is_some() || self.panels.open.take().is_some() {
+        if self.ctx_menu.take().is_some()
+            || self.rail.menu.take().is_some()
+            || self.panels.open.take().is_some()
+        {
             return Task::none();
         }
         if self.rail.folder_dialog.take().is_some()
@@ -747,6 +750,9 @@ impl App {
         if self.admin.settings.take().is_some() {
             return Task::none();
         }
+        if self.settings_open && self.access.confirm.take().is_some() {
+            return Task::none();
+        }
         if self.settings_open {
             self.settings_open = false;
             return self.close_settings_screen();
@@ -765,7 +771,14 @@ impl App {
         if self.reply.take().is_some() {
             return Task::none();
         }
-        Task::none()
+        // Nothing left to close: Escape marks the open channel read.
+        match self.open_chan() {
+            Some(c) => {
+                self.chat.new_marker = None;
+                self.mark_read(c)
+            }
+            None => Task::none(),
+        }
     }
 
     // -- reactions ------------------------------------------------------------------
@@ -1767,6 +1780,7 @@ fn mock_upload_stream(
                         placeholder: None,
                         duration_ms: None,
                         waveform: None,
+                        flags: 0,
                     })
                     .collect();
                 return Some((UploadEvent::Done(Ok(Box::new(m))), i + 1));
