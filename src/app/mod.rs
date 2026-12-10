@@ -219,6 +219,8 @@ pub struct App {
     pub admin: guild_admin::Admin,
     /// Create / edit / delete channel dialog.
     pub channel_dialog: Option<channel_admin::ChannelDialog>,
+    /// Voice server regions, fetched when first needed.
+    pub voice_regions: Vec<crate::net::model::VoiceRegion>,
     /// Member roles / moderation dialog.
     pub member_dialog: Option<role_admin::MemberDialog>,
     /// Friends page, Message Requests and the conversation switcher.
@@ -477,6 +479,7 @@ impl App {
             server_dialog: None,
             admin: guild_admin::Admin::default(),
             channel_dialog: None,
+            voice_regions: Vec::new(),
             member_dialog: None,
             friends: friends::FriendsState::default(),
             people: people::PeopleState {
@@ -1575,6 +1578,10 @@ impl App {
             Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
+                if !f {
+                    // The key release would never arrive.
+                    self.voice.control.set_ptt_held(false);
+                }
                 if f && let Some(c) = self.open_channel()
                     && self.chat.held_unread != Some(c)
                 {
@@ -3043,6 +3050,9 @@ impl App {
             }
             input_message(e, status)
         })];
+        if self.voice.wants_keys() {
+            subs.push(iced::event::listen_with(|e, _, _| voice_key_message(e)));
+        }
         if self.cfg.tray {
             subs.push(Subscription::run(tray::events).map(Message::Tray));
             subs.push(
@@ -3190,6 +3200,27 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
             key: K::Named(Named::ArrowRight),
             ..
         }) if status == iced::event::Status::Ignored => Some(Message::Ui(Ui::LightboxStep(1))),
+        // Ctrl+Shift+M / Ctrl+Shift+D: mute / deafen.
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Character(c),
+            modifiers,
+            repeat: false,
+            ..
+        }) if modifiers.command() && modifiers.shift() && c.as_str().eq_ignore_ascii_case("m") => {
+            Some(Message::Ui(Ui::Voice(voice::VoiceUi::DefaultShortcut(
+                crate::net::voice::keys::Shortcut::ToggleMute,
+            ))))
+        }
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Character(c),
+            modifiers,
+            repeat: false,
+            ..
+        }) if modifiers.command() && modifiers.shift() && c.as_str().eq_ignore_ascii_case("d") => {
+            Some(Message::Ui(Ui::Voice(voice::VoiceUi::DefaultShortcut(
+                crate::net::voice::keys::Shortcut::ToggleDeafen,
+            ))))
+        }
         // Ctrl+K: "Find or start a conversation".
         iced::Event::Keyboard(Key::KeyPressed {
             key: K::Character(c),
@@ -3208,6 +3239,35 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
         }
         _ => None,
     }
+}
+
+/// Key and mouse button events for voice shortcuts.
+fn voice_key_message(e: iced::Event) -> Option<Message> {
+    use crate::net::voice::keys::KeyInput;
+    use iced::keyboard::{Event as Key, Key as K, key::Physical};
+    let typed = |k: &K| match k {
+        K::Character(c) => Some(c.to_string()),
+        _ => None,
+    };
+    let input = match e {
+        iced::Event::Keyboard(Key::KeyPressed {
+            key,
+            physical_key: Physical::Code(code),
+            modifiers,
+            repeat,
+            ..
+        }) => KeyInput::key(code, typed(&key).as_deref(), modifiers, true, repeat),
+        iced::Event::Keyboard(Key::KeyReleased {
+            key,
+            physical_key: Physical::Code(code),
+            modifiers,
+            ..
+        }) => KeyInput::key(code, typed(&key).as_deref(), modifiers, false, false),
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(b)) => KeyInput::mouse(b, true),
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(b)) => KeyInput::mouse(b, false),
+        _ => None,
+    };
+    input.map(|k| Message::Ui(Ui::Voice(voice::VoiceUi::Key(k))))
 }
 
 /// Subscription identity: only the generation counter is hashed, so the

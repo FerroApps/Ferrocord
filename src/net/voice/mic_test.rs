@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use super::VoiceControl;
 use super::audio::{AudioFactory, DeviceChoice};
+use super::dsp::Processor;
 use super::mixer::{FLOOR_DB, FRAME_LEN, apply_gain, finish, level_db};
 
 /// A running microphone test.
@@ -31,12 +32,20 @@ impl Drop for MicTest {
 
 /// One step: capture a frame, report its level, play it back. False when
 /// no full frame was ready.
-pub fn step(io: &mut dyn super::audio::AudioIo, control: &VoiceControl, frame: &mut [f32]) -> bool {
+pub fn step(
+    io: &mut dyn super::audio::AudioIo,
+    control: &VoiceControl,
+    processor: &mut Processor,
+    frame: &mut [f32],
+) -> bool {
     if !io.capture(frame) {
         return false;
     }
     apply_gain(frame, control.input_gain());
-    control.set_input_level(level_db(frame));
+    processor.process(frame, control);
+    let level = level_db(frame);
+    control.set_input_level(level);
+    processor.threshold(level, control);
     apply_gain(frame, control.output_gain());
     finish(frame);
     io.play(frame);
@@ -65,8 +74,9 @@ impl MicTest {
                     }
                 };
                 let mut frame = vec![0.0f32; FRAME_LEN];
+                let mut processor = Processor::default();
                 while !flag.load(Ordering::Relaxed) {
-                    if !step(io.as_mut(), &control, &mut frame) {
+                    if !step(io.as_mut(), &control, &mut processor, &mut frame) {
                         std::thread::sleep(Duration::from_millis(5));
                     }
                 }
@@ -88,7 +98,12 @@ mod tests {
         control.set_volumes(100.0, 50.0);
         let (mut io, played) = FakeIo::new(440.0, 0.5);
         let mut frame = vec![0.0; FRAME_LEN];
-        assert!(step(&mut io, &control, &mut frame));
+        assert!(step(
+            &mut io,
+            &control,
+            &mut Processor::default(),
+            &mut frame
+        ));
         assert!((control.input_level() + 9.0).abs() < 0.5);
         // Played back at half volume.
         let peak = played

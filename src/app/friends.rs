@@ -615,6 +615,7 @@ impl App {
                 message_request: false,
                 spam: false,
                 slowmode: 0,
+                voice: Default::default(),
                 thread: None,
             };
             return Task::done(msg(FriendsDone::DmOpened {
@@ -869,6 +870,7 @@ mod tests {
                 message_request: false,
                 spam: false,
                 slowmode: 0,
+                voice: Default::default(),
                 thread: None,
             },
         );
@@ -900,6 +902,7 @@ mod tests {
                 message_request: false,
                 spam: false,
                 slowmode: 0,
+                voice: Default::default(),
                 thread: None,
             },
         );
@@ -957,6 +960,7 @@ mod tests {
                     message_request: req,
                     spam,
                     slowmode: 0,
+                    voice: Default::default(),
                     thread: None,
                 },
             );
