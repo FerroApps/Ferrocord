@@ -357,7 +357,7 @@ pub(super) fn row_button<'a>(app: &App, i: Icon, msg: Option<Message>) -> El<'a>
 }
 
 /// What an invite says under its link.
-fn invite_details(i: &Invite, now_ms: u64) -> String {
+pub(super) fn invite_details(i: &Invite, now_ms: u64) -> String {
     let mut parts = Vec::new();
     if let Some(name) = &i.inviter {
         parts.push(trf(tr("By {name}"), &[("name", name)]));

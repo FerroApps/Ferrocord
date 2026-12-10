@@ -950,9 +950,8 @@ the owner). The optional reason goes in `X-Audit-Log-Reason`
 | Kick | Kick Members | `DELETE /guilds/{id}/members/{user}`. |
 | Ban (delete none / 1 h / 24 h / 7 days of messages) | Ban Members | `PUT /guilds/{id}/bans/{user} {delete_message_seconds}`. |
 
-Not implemented yet: role
-reordering, hoist/mentionable switches, drag-and-drop channel reordering,
-unban list, emoji/sticker uploads, audit log, ownership transfer.
+Not implemented yet: role icons, drag-and-drop channel reordering, bulk delete
+(the endpoint is bot-only), ownership transfer.
 
 
 ### Edit Channel tabs (`net/rest/channel_settings.rs`)
@@ -965,3 +964,14 @@ unban list, emoji/sticker uploads, audit log, ownership transfer.
 - Channel fields: `rate_limit_per_user` (slow mode), `default_auto_archive_duration`; new channel types 5
   (announcement), 13 (stage) and 15 (forum) need a Community server.
 - Lists are fetched when their tab opens; every change needs a press, destructive ones a confirmation.
+
+### Server Settings pages (`app/guild_settings/`, `net/rest/server.rs`, `ui/guild_settings.rs`)
+
+- Roles: `PATCH /guilds/{g}/roles` (positions), `GET /guilds/{g}/roles/{r}/member-ids`.
+- Expressions: `/guilds/{g}/emojis` (JSON with a data URI), `/guilds/{g}/stickers` (multipart).
+- Moderation: `GET` / `DELETE /guilds/{g}/bans`, `GET /guilds/{g}/invites`, `POST /guilds/{g}/members-search`,
+  `GET` / `POST /guilds/{g}/prune`, `GET /guilds/{g}/audit-logs`, `/guilds/{g}/auto-moderation/rules`,
+  `PUT /guilds/{g}/incident-actions`.
+- Integrations: `GET /guilds/{g}/webhooks`, `GET` / `DELETE /guilds/{g}/integrations`.
+- `members-search`, `member-ids` and `incident-actions` are user-client endpoints without public documentation.
+- A page fetches only when opened; destructive changes are sent only from their confirmation.

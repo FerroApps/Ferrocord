@@ -17,6 +17,7 @@ pub mod embeds;
 pub mod emoji_font;
 pub mod frame_stats;
 pub mod friends;
+pub mod guild_settings;
 pub mod icons;
 pub mod lightbox;
 pub mod link_cards;

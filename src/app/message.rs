@@ -241,6 +241,8 @@ pub enum Ui {
     InboxFilter(super::panels::InboxFilter),
     /// Server administration (dropdown, Server Settings).
     Admin(super::guild_admin::AdminUi),
+    /// The other pages of Server Settings.
+    Server(super::guild_settings::ServerUi),
     /// Image menu / viewer actions (copy, save, link).
     Media(super::media_menu::MediaUi),
     /// Message menu and hover toolbar actions.
@@ -516,6 +518,10 @@ pub enum Done {
     },
     Created(Result<(GuildId, String), String>),
     Admin(super::guild_admin::AdminDone),
+    Server {
+        guild: crate::net::model::GuildId,
+        done: super::guild_settings::ServerDone,
+    },
     Msg(super::message_actions::MsgDone),
     Thread(super::threads::ThreadDone),
     Compose(super::compose::ComposeDone),
