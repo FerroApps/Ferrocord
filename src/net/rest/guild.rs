@@ -133,6 +133,33 @@ impl RestClient {
         .map(|_| ())
     }
 
+    /// `PATCH /guilds/{g}/roles` — new positions of several roles.
+    pub async fn reorder_roles(&self, guild: GuildId, moves: &[(RoleId, i32)]) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/roles"),
+            Some(reorder_body(moves)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `GET /guilds/{g}/roles/{r}/member-ids` — who has the role.
+    pub async fn role_member_ids(&self, guild: GuildId, role: RoleId) -> Result<Vec<UserId>> {
+        let v = self
+            .request(
+                Method::GET,
+                &format!("/guilds/{guild}/roles/{role}/member-ids"),
+                None,
+            )
+            .await?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().and_then(|s| s.parse().ok()).map(Snowflake))
+            .collect())
+    }
+
     /// `DELETE /guilds/{g}/roles/{r}`.
     pub async fn delete_role(&self, guild: GuildId, role: RoleId) -> Result<()> {
         self.request(

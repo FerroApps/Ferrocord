@@ -332,6 +332,8 @@ mod tests {
             color: 0,
             position: 0,
             permissions,
+            hoist: false,
+            mentionable: false,
         }
     }
 

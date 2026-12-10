@@ -2730,4 +2730,16 @@ pub static ES: &[(&str, &str)] = &[
         "Default Notification Settings",
         "Notificaciones por defecto",
     ),
+    ("Display separately", "Mostrar por separado"),
+    (
+        "Show members with this role apart from the others in the member list.",
+        "Muestra a los miembros con este rol aparte en la lista de miembros.",
+    ),
+    ("Allow @mention", "Permitir @mención"),
+    (
+        "Anyone can @mention this role.",
+        "Cualquiera puede @mencionar este rol.",
+    ),
+    ("Manage Members", "Gestionar miembros"),
+    ("Nobody has this role.", "Nadie tiene este rol."),
 ];
