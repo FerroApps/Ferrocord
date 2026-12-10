@@ -2033,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "ferrocord"
-version = "0.23.11"
+version = "0.23.12"
 dependencies = [
  "aes-gcm",
  "arboard",
