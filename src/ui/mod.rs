@@ -3,6 +3,7 @@
 mod access;
 pub mod anim_image;
 pub mod audio;
+mod avatar_crop;
 pub mod channel_admin;
 mod channel_settings;
 pub mod chat;
@@ -141,6 +142,7 @@ pub fn view(app: &App) -> El<'_> {
         roles::dialog(app)
             .or_else(|| people::dialog(app))
             .or_else(|| dms::dialog(app))
+            .or_else(|| avatar_crop::dialog(app))
             .unwrap_or_else(empty),
     );
     layers.push(match &app.pending_link {

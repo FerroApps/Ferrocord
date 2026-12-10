@@ -2979,4 +2979,10 @@ pub static ES: &[(&str, &str)] = &[
         "Remove {name} from this server? Its bot leaves and its webhooks stop working.",
         "¿Quitar {name} de este servidor? Su bot se va y sus webhooks dejan de funcionar.",
     ),
+    ("Edit Image", "Editar imagen"),
+    (
+        "Drag to move, scroll to zoom.",
+        "Arrastra para mover y usa la rueda para ampliar.",
+    ),
+    ("Processing…", "Procesando…"),
 ];

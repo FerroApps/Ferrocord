@@ -678,6 +678,12 @@ pub const PICKER_PRESETS: [u32; 10] = [
     0x000000,
 ];
 
+/// Avatar crop dialog (logical px): the area the picture is dragged in,
+/// the circle of it that is kept and the card's width.
+pub const CROP_STAGE: f32 = 320.0;
+pub const CROP_CIRCLE: f32 = 280.0;
+pub const CROP_CARD_W: f32 = CROP_STAGE + 32.0;
+
 /// Radio buttons of the settings screen.
 pub fn radio(
     p: Palette,
