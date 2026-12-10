@@ -2808,4 +2808,28 @@ pub static ES: &[(&str, &str)] = &[
         "This server has no invites.",
         "Este servidor no tiene invitaciones.",
     ),
+    ("Nobody would be removed.", "No se eliminaría a nadie."),
+    (
+        "Inactive members of {guild} are being removed.",
+        "Se están eliminando los miembros inactivos de {guild}.",
+    ),
+    ("All roles", "Todos los roles"),
+    ("{days} days", "{days} días"),
+    ("Offline for", "Desconectados desde hace"),
+    ("Prune Members", "Limpiar miembros inactivos"),
+    (
+        "Only members without roles are removed. You see how many before confirming.",
+        "Solo se eliminan miembros sin roles. Verás cuántos antes de confirmar.",
+    ),
+    ("Search members", "Buscar miembros"),
+    ("Role", "Rol"),
+    (
+        "The 250 newest members are listed.",
+        "Se muestran los 250 miembros más recientes.",
+    ),
+    ("Joined {time}", "Se unió {time}"),
+    (
+        "Remove {count} members who have not been online for {days} days? They can only come back with an invite.",
+        "¿Eliminar a {count} miembros que llevan {days} días sin conectarse? Solo podrán volver con una invitación.",
+    ),
 ];

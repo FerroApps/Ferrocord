@@ -7,6 +7,7 @@ mod bans;
 mod emojis;
 mod files;
 mod invites;
+mod members;
 mod overview;
 mod stickers;
 
@@ -20,6 +21,7 @@ pub use files::PickedFile;
 pub use invites::{
     INVITE_AGES, INVITE_USES, InviteOpt, InvitesState, ServerInviteDone, ServerInviteUi,
 };
+pub use members::{MemberDone, MemberUi, MembersState, PRUNE_DAYS};
 pub use overview::{AFK_TIMEOUTS, OverviewDone, OverviewUi};
 pub use stickers::{StickerDone, StickerUi, StickersState};
 
@@ -43,6 +45,7 @@ pub enum ServerUi {
     Emojis(EmojiUi),
     Stickers(StickerUi),
     Invites(ServerInviteUi),
+    Members(MemberUi),
 }
 
 /// Answers of their REST calls.
@@ -53,6 +56,7 @@ pub enum ServerDone {
     Emojis(EmojiDone),
     Stickers(StickerDone),
     Invites(ServerInviteDone),
+    Members(MemberDone),
 }
 
 /// One option of a drop-down list.
@@ -75,6 +79,7 @@ pub enum Confirm {
     DeleteEmoji(Snowflake),
     DeleteSticker(Snowflake),
     RevokeInvite(InviteCode),
+    Prune { days: u32, count: u32 },
 }
 
 /// State of the open page; replaced when another page is opened.
@@ -88,6 +93,7 @@ pub struct Pages {
     pub emojis: EmojisState,
     pub stickers: StickersState,
     pub invites: InvitesState,
+    pub members: MembersState,
 }
 
 impl App {
@@ -97,7 +103,7 @@ impl App {
             SettingsPage::Overview => MANAGE_GUILD,
             SettingsPage::Roles => MANAGE_ROLES,
             SettingsPage::Emojis | SettingsPage::Stickers => MANAGE_EXPRESSIONS,
-            SettingsPage::Invites => MANAGE_GUILD,
+            SettingsPage::Members | SettingsPage::Invites => MANAGE_GUILD,
             SettingsPage::Bans => BAN_MEMBERS,
         };
         self.chat.can_in_guild(g, bits)
@@ -147,6 +153,7 @@ impl App {
         match page {
             SettingsPage::Overview => self.load_guild_info(g),
             SettingsPage::Roles | SettingsPage::Emojis | SettingsPage::Stickers => Task::none(),
+            SettingsPage::Members => self.load_members(g),
             SettingsPage::Invites => self.load_server_invites(g),
             SettingsPage::Bans => self.load_bans(g),
         }
@@ -163,6 +170,7 @@ impl App {
             ServerUi::Overview(u) => self.update_overview(u),
             ServerUi::Emojis(u) => self.update_emojis(u),
             ServerUi::Stickers(u) => self.update_stickers(u),
+            ServerUi::Members(u) => self.update_members(u),
             ServerUi::Invites(u) => self.update_server_invites(u),
         }
     }
@@ -189,6 +197,7 @@ impl App {
             Confirm::DeleteEmoji(id) => self.delete_emoji(g, id),
             Confirm::DeleteSticker(id) => self.delete_sticker(g, id),
             Confirm::RevokeInvite(code) => self.revoke_server_invite(g, code),
+            Confirm::Prune { days, .. } => self.prune(g, days),
         }
     }
 
@@ -220,6 +229,7 @@ impl App {
             ServerDone::Overview(d) => self.on_overview_done(d),
             ServerDone::Emojis(d) => return self.on_emojis_done(guild, d),
             ServerDone::Stickers(d) => return self.on_stickers_done(guild, d),
+            ServerDone::Members(d) => return self.on_members_done(guild, d),
             ServerDone::Invites(d) => self.on_server_invites_done(d),
         }
         Task::none()

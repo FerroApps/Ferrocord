@@ -13,9 +13,11 @@ use super::{El, ui};
 use crate::app::channel_settings::Fetch;
 use crate::app::guild_admin::{AdminUi, IconChange, InviteState, SettingsForm};
 use crate::app::guild_settings::{
-    AFK_TIMEOUTS, BanUi, Choice, Confirm, EmojiUi, INVITE_AGES, INVITE_USES, InviteOpt, OverviewUi,
-    ServerInviteUi, ServerUi, StickerUi,
+    AFK_TIMEOUTS, BanUi, Choice, Confirm, EmojiUi, INVITE_AGES, INVITE_USES, InviteOpt, MemberUi,
+    OverviewUi, PRUNE_DAYS, ServerInviteUi, ServerUi, StickerUi,
 };
+use crate::app::permissions::{BAN_MEMBERS, KICK_MEMBERS};
+use crate::app::role_admin::{ModKind, RoleUi};
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
@@ -547,6 +549,110 @@ pub(super) fn invites_page(app: &App) -> El<'_> {
     col.into()
 }
 
+pub(super) fn members_page(app: &App, g: GuildId) -> El<'_> {
+    let state = &app.admin.server.members;
+    let roles: Vec<&Role> = app
+        .chat
+        .guild(g)
+        .map(crate::app::role_admin::sorted_roles)
+        .unwrap_or_default();
+    let mut role_choices = vec![Choice {
+        value: None,
+        label: tr("All roles").to_owned(),
+    }];
+    role_choices.extend(roles.iter().filter(|r| r.id != g).map(|r| Choice {
+        value: Some(r.id),
+        label: r.name.clone(),
+    }));
+    let mut col = column![title(app, tr("Members"))].spacing(12);
+    if app.can_prune(g) {
+        let days = PRUNE_DAYS
+            .into_iter()
+            .map(|value| Choice {
+                value,
+                label: trf(tr("{days} days"), &[("days", &value)]),
+            })
+            .collect();
+        col = col.push(
+            row![
+                select(app, tr("Offline for"), days, state.days, |d| su(
+                    MemberUi::PruneDays(d)
+                )),
+                danger(
+                    app,
+                    tr("Prune Members"),
+                    (!app.admin.server.busy).then(|| su(MemberUi::CountPrune)),
+                ),
+            ]
+            .spacing(12)
+            .align_y(Alignment::End),
+        );
+        col = col.push(note(
+            app,
+            tr("Only members without roles are removed. You see how many before confirming."),
+        ));
+    }
+    col = col.push(
+        row![
+            field(app, tr("Search members"), &state.filter, |s| su(
+                MemberUi::Filter(s)
+            )),
+            select(app, tr("Role"), role_choices, state.role, |r| su(
+                MemberUi::Role(r)
+            )),
+        ]
+        .spacing(8)
+        .align_y(Alignment::End),
+    );
+    col = col.push(note(app, tr("The 250 newest members are listed.")));
+    col = col.push(error_line(app, &app.admin.server.error));
+    match &state.list {
+        Fetch::Idle => {}
+        Fetch::Loading => col = col.push(note(app, tr("Loading…"))),
+        Fetch::Ready(_) => {
+            let now = crate::mock::now_ms();
+            for m in state.shown().into_iter().take(ROWS_MAX) {
+                let names: Vec<&str> = roles
+                    .iter()
+                    .filter(|r| r.id != g && m.roles.contains(&r.id))
+                    .map(|r| r.name.as_str())
+                    .collect();
+                let mut details = vec![m.username.clone()];
+                if let Some(ms) = m.joined_ms {
+                    details.push(trf(
+                        tr("Joined {time}"),
+                        &[("time", &super::format_timestamp(ms, now))],
+                    ));
+                }
+                if !names.is_empty() {
+                    details.push(names.join(", "));
+                }
+                let mut buttons = Vec::new();
+                for (bit, kind, name) in [
+                    (KICK_MEMBERS, ModKind::Kick, tr("Kick")),
+                    (BAN_MEMBERS, ModKind::Ban, tr("Ban")),
+                ] {
+                    if app.can_moderate(g, m.user, bit) {
+                        // The dialog of the member menu asks for the reason
+                        // and confirms.
+                        buttons.push(secondary(
+                            app,
+                            name,
+                            Ui::Roles(RoleUi::OpenModeration {
+                                guild: g,
+                                user: m.user,
+                                kind,
+                            }),
+                        ));
+                    }
+                }
+                col = col.push(entry(app, m.name.clone(), details.join(" · "), buttons));
+            }
+        }
+    }
+    col.into()
+}
+
 /// The question asked before a destructive change.
 pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
     let t = &app.theme;
@@ -608,6 +714,16 @@ pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
                 &[("link", &invite_url(&code.0))],
             ),
             tr("Revoke"),
+        ),
+        Confirm::Prune { days, count } => (
+            tr("Prune Members"),
+            trf(
+                tr(
+                    "Remove {count} members who have not been online for {days} days? They can only come back with an invite.",
+                ),
+                &[("count", count), ("days", days)],
+            ),
+            tr("Prune Members"),
         ),
     };
     card(

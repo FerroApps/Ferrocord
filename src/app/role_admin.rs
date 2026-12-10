@@ -36,17 +36,19 @@ pub enum SettingsPage {
     Roles,
     Emojis,
     Stickers,
+    Members,
     Invites,
     Bans,
 }
 
 impl SettingsPage {
     /// Every page, in the order of the sidebar.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Overview,
         Self::Roles,
         Self::Emojis,
         Self::Stickers,
+        Self::Members,
         Self::Invites,
         Self::Bans,
     ];
@@ -57,6 +59,7 @@ impl SettingsPage {
             Self::Roles => tr("Roles"),
             Self::Emojis => tr("Emoji"),
             Self::Stickers => tr("Stickers"),
+            Self::Members => tr("Members"),
             Self::Invites => tr("Invites"),
             Self::Bans => tr("Bans"),
         }

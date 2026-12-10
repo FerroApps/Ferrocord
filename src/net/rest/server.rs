@@ -114,6 +114,50 @@ impl RestClient {
         Ok(parse_server_invites(&v))
     }
 
+    /// `POST /guilds/{g}/members-search` — the newest members, the call
+    /// behind the official Members page.
+    pub async fn search_members(&self, guild: GuildId) -> Result<Vec<MemberEntry>> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/guilds/{guild}/members-search"),
+                Some(json!({ "limit": MEMBERS_MAX, "sort": 1 })),
+            )
+            .await?;
+        // The search index may still be building.
+        if v["members"].as_array().is_none() {
+            return Err(Error::Protocol("member list not ready".into()));
+        }
+        Ok(parse_members(&v))
+    }
+
+    /// `GET /guilds/{g}/prune` — how many a prune would remove (members
+    /// without roles, offline for `days`).
+    pub async fn prune_count(&self, guild: GuildId, days: u32) -> Result<u32> {
+        let v = self
+            .request(
+                Method::GET,
+                &format!("/guilds/{guild}/prune?days={days}"),
+                None,
+            )
+            .await?;
+        v["pruned"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| Error::Protocol("prune answer without a count".into()))
+    }
+
+    /// `POST /guilds/{g}/prune`.
+    pub async fn prune(&self, guild: GuildId, days: u32) -> Result<()> {
+        self.request(
+            Method::POST,
+            &format!("/guilds/{guild}/prune"),
+            Some(json!({ "days": days, "compute_prune_count": false })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `GET /guilds/{g}/bans` — up to the first [`BANS_MAX`].
     pub async fn guild_bans(&self, guild: GuildId) -> Result<Vec<Ban>> {
         let v = self
@@ -280,6 +324,58 @@ pub fn parse_server_invites(v: &Value) -> Vec<ServerInvite> {
         .collect()
 }
 
+/// Most members asked for.
+pub const MEMBERS_MAX: usize = 250;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct MemberEntry {
+    pub user: UserId,
+    pub name: String,
+    pub username: String,
+    pub roles: Vec<RoleId>,
+    pub joined_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for MemberEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MemberEntry({})", self.user)
+    }
+}
+
+/// An RFC 3339 time as Unix milliseconds.
+fn millis(v: &Value) -> Option<u64> {
+    v.as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .and_then(|d| u64::try_from(d.timestamp_millis()).ok())
+}
+
+/// The members of a `members-search` answer.
+pub fn parse_members(v: &Value) -> Vec<MemberEntry> {
+    v["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let m = &entry["member"];
+            let user = id_of(&m["user"]["id"])?;
+            let (name, username) = names_of(&m["user"]);
+            Some(MemberEntry {
+                user,
+                name: m["nick"].as_str().map_or(name, str::to_owned),
+                username,
+                roles: m["roles"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(id_of)
+                    .collect(),
+                joined_ms: millis(&m["joined_at"]),
+            })
+        })
+        .take(MEMBERS_MAX)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +387,19 @@ mod tests {
         assert!(text.contains("name=\"name\"\r\n\r\ncat  --B\r\n"));
         assert!(text.contains("filename=\"sticker.png\""));
         assert!(text.ends_with("PNG\r\n--B--\r\n"));
+    }
+
+    #[test]
+    fn members_are_parsed() {
+        let list = parse_members(&json!({"members": [
+            {"member": {"user": {"id": "5", "username": "ana"}, "nick": "A",
+                        "roles": ["7"], "joined_at": "2026-01-02T00:00:00+00:00"}},
+            {"member": {}},
+        ]}));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "A");
+        assert_eq!(list[0].roles, vec![Snowflake(7)]);
+        assert_eq!(list[0].joined_ms, Some(1_767_312_000_000));
     }
 
     #[test]
