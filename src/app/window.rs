@@ -132,12 +132,103 @@ pub fn command_to_ui(c: Command) -> Ui {
     }
 }
 
-/// Window size and position to restore when the window is shown again.
+/// Window size and position to restore when the window is shown again, also
+/// after a restart.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Geometry {
     pub size: Size,
     /// Unknown on Wayland, where clients cannot read or set it.
     pub position: Option<Point>,
+    /// `size` and `position` are then the ones to un-maximize to.
+    pub maximized: bool,
+}
+
+pub const KEY_WINDOW: &str = "pref.window";
+
+impl Geometry {
+    /// The geometry to keep for a window that now looks like `now`: a
+    /// maximized one keeps the earlier normal size to return to.
+    pub fn remember(previous: Option<Self>, now: Self) -> Self {
+        if !now.maximized {
+            return now;
+        }
+        Self {
+            size: previous.map_or(DEFAULT_SIZE, |p| p.size),
+            position: previous.and_then(|p| p.position),
+            maximized: true,
+        }
+    }
+
+    pub fn encode(self) -> String {
+        let (x, y) = self.position.map_or_else(
+            || ("-".to_owned(), "-".to_owned()),
+            |p| (p.x.to_string(), p.y.to_string()),
+        );
+        format!(
+            "{} {} {x} {y} {}",
+            self.size.width,
+            self.size.height,
+            u8::from(self.maximized)
+        )
+    }
+
+    pub fn decode(s: &str) -> Option<Self> {
+        let mut parts = s.split_whitespace();
+        let number = |s: &str| s.parse::<f32>().ok().filter(|v| v.is_finite());
+        let size = Size::new(number(parts.next()?)?, number(parts.next()?)?);
+        let (x, y) = (parts.next()?, parts.next()?);
+        let position = number(x).zip(number(y)).map(|(x, y)| Point::new(x, y));
+        Some(Self {
+            size,
+            position,
+            maximized: parts.next()? == "1",
+        })
+    }
+
+    /// Drops a position that would put the window off `screen` (a monitor
+    /// that is gone), so it opens where the system likes.
+    pub fn on_screen(mut self, screen: Option<iced::Rectangle>) -> Self {
+        if let (Some(s), Some(p)) = (screen, self.position) {
+            // Enough of the title bar to grab.
+            let reachable = p.x + self.size.width > s.x + 80.0
+                && p.x < s.x + s.width - 80.0
+                && p.y > s.y - 20.0
+                && p.y < s.y + s.height - 40.0;
+            if !reachable {
+                self.position = None;
+            }
+        }
+        self
+    }
+}
+
+/// The rectangle covering every monitor, where the platform tells (Windows).
+pub fn virtual_screen() -> Option<iced::Rectangle> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
+        // SAFETY: plain metric queries.
+        let [x, y, width, height] = [
+            SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+            SM_CXVIRTUALSCREEN,
+            SM_CYVIRTUALSCREEN,
+        ]
+        .map(|m| unsafe { GetSystemMetrics(m) } as f32);
+        (width > 0.0 && height > 0.0).then_some(iced::Rectangle {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 pub const DEFAULT_SIZE: Size = Size::new(1280.0, 800.0);
@@ -157,6 +248,7 @@ pub fn window_settings(resizable: bool, last: Option<Geometry>) -> iced::window:
     );
     iced::window::Settings {
         size,
+        maximized: last.is_some_and(|g| g.maximized),
         position,
         min_size: Some(MIN_SIZE),
         resizable,
@@ -336,6 +428,7 @@ mod tests {
         let g = Geometry {
             size: Size::new(1000.0, 650.0),
             position: Some(Point::new(40.0, 60.0)),
+            maximized: false,
         };
         let s = window_settings(true, Some(g));
         assert_eq!(s.size, g.size);
@@ -346,8 +439,60 @@ mod tests {
         let tiny = Geometry {
             size: Size::new(10.0, 10.0),
             position: None,
+            maximized: true,
         };
-        assert_eq!(window_settings(true, Some(tiny)).size, MIN_SIZE);
+        let s = window_settings(true, Some(tiny));
+        assert_eq!(s.size, MIN_SIZE);
+        assert!(s.maximized);
+    }
+
+    #[test]
+    fn geometry_survives_a_restart() {
+        let normal = Geometry {
+            size: Size::new(1000.0, 650.5),
+            position: Some(Point::new(-1200.0, 60.0)),
+            maximized: false,
+        };
+        assert_eq!(Geometry::decode(&normal.encode()), Some(normal));
+        let unplaced = Geometry {
+            position: None,
+            ..normal
+        };
+        assert_eq!(Geometry::decode(&unplaced.encode()), Some(unplaced));
+        for junk in ["", "1000", "a b - - 0", "NaN 600 0 0 0"] {
+            assert_eq!(Geometry::decode(junk), None, "{junk}");
+        }
+        // Maximizing keeps the size to come back to.
+        let maximized = Geometry {
+            size: Size::new(1920.0, 1040.0),
+            position: Some(Point::new(-8.0, -8.0)),
+            maximized: true,
+        };
+        let kept = Geometry::remember(Some(normal), maximized);
+        assert_eq!((kept.size, kept.position), (normal.size, normal.position));
+        assert!(kept.maximized);
+        assert_eq!(Geometry::remember(Some(maximized), normal), normal);
+    }
+
+    #[test]
+    fn a_window_from_a_missing_monitor_is_placed_anew() {
+        let screen = Some(iced::Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        });
+        let at = |x, y| Geometry {
+            size: Size::new(1000.0, 650.0),
+            position: Some(Point::new(x, y)),
+            maximized: false,
+        };
+        assert!(at(40.0, 60.0).on_screen(screen).position.is_some());
+        assert!(at(-500.0, 0.0).on_screen(screen).position.is_some());
+        assert!(at(2500.0, 60.0).on_screen(screen).position.is_none());
+        assert!(at(-1500.0, 60.0).on_screen(screen).position.is_none());
+        assert!(at(40.0, 2000.0).on_screen(screen).position.is_none());
+        assert!(at(2500.0, 60.0).on_screen(None).position.is_some());
     }
 
     #[test]

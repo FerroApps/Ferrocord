@@ -7,12 +7,11 @@
 use ferrocord::app::App;
 use ferrocord::config::{APP_ID, Config};
 use ferrocord::error::log_sink::LogSink;
-use ferrocord::tray::instance::{self, Role};
+use ferrocord::tray::instance::{self, Request, Role};
 use tracing_subscriber::EnvFilter;
 
 /// Usage line shown by `ferrocord --help`.
-const USAGE: &str =
-    "ferrocord [--mock] [--minimized] [--no-tray] [--screenshot <screen> <out.png>]";
+const USAGE: &str = "ferrocord [--mock] [--minimized] [--no-tray] [--screenshot <screen> <out.png>] [--url <discord://link>]";
 
 fn main() -> iced::Result {
     ferrocord::cli::handle_info_flags("ferrocord", USAGE);
@@ -42,17 +41,22 @@ fn main() -> iced::Result {
     );
 
     // One instance (and one tray icon): a second launch asks the running
-    // one to show its window and exits. Screenshots never take the lock.
+    // one to show its window (or follow its link) and exits. Screenshots
+    // never take the lock.
     if cfg.tray {
         let name = if cfg.mock {
             format!("{APP_ID}.mock")
         } else {
             APP_ID.to_owned()
         };
-        match instance::acquire(&name, !cfg.minimized) {
-            Role::Primary(p) => p.serve(instance::request_show_locally),
+        let request = match &cfg.open_link {
+            Some(link) => Some(Request::Open(link.clone())),
+            None => (!cfg.minimized).then_some(Request::Show),
+        };
+        match instance::acquire(&name, request.as_ref()) {
+            Role::Primary(p) => p.serve(instance::request_locally),
             Role::Secondary => {
-                tracing::info!("already running; asked it to show its window");
+                tracing::info!("already running; passed the request on");
                 return Ok(());
             }
         }

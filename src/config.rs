@@ -296,6 +296,8 @@ pub struct Config {
     pub screenshot: Option<(ScreenshotScreen, PathBuf)>,
     /// `--minimized`: start with no window, only the tray icon.
     pub minimized: bool,
+    /// `--url <discord://link>`: a link to follow once connected.
+    pub open_link: Option<String>,
     /// System tray and background mode (off with `--no-tray`, and in
     /// screenshot mode).
     pub tray: bool,
@@ -333,12 +335,20 @@ impl Config {
         let mut screenshot = None;
         let mut minimized = false;
         let mut no_tray = false;
+        let mut open_link = None;
         let mut args = args.into_iter().skip(1);
         while let Some(a) = args.next() {
             match a.as_str() {
                 "--mock" => mock = true,
                 "--minimized" => minimized = true,
                 "--no-tray" => no_tray = true,
+                // How Windows starts the `discord://` handler. Everything
+                // after the link is ignored, so a crafted link cannot add
+                // other arguments.
+                "--url" => {
+                    open_link = args.next().filter(|l| crate::app::deeplink::is_app_link(l));
+                    break;
+                }
                 "--screenshot" => {
                     let screen = args
                         .next()
@@ -381,6 +391,7 @@ impl Config {
             mock,
             screenshot,
             minimized,
+            open_link,
             tray,
             theme,
             gateway_url,
@@ -411,6 +422,7 @@ impl Config {
             mock: true,
             screenshot: None,
             minimized: false,
+            open_link: None,
             tray: false,
             theme: ThemeChoice::Dark,
             gateway_url: DEFAULT_GATEWAY_URL.into(),
