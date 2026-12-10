@@ -211,6 +211,17 @@ pub struct GuildEdit {
     pub name: Option<String>,
     /// `Some(None)` removes the icon, `Some(Some(uri))` sets a `data:` URI.
     pub icon: Option<Option<String>>,
+    /// `Some("")` clears the description.
+    pub description: Option<String>,
+    /// `Some(None)` = no inactive channel.
+    pub afk_channel: Option<Option<ChannelId>>,
+    pub afk_timeout: Option<u32>,
+    /// `Some(None)` = no system messages channel.
+    pub system_channel: Option<Option<ChannelId>>,
+    pub notifications: Option<u8>,
+    /// Like `icon`.
+    pub banner: Option<Option<String>>,
+    pub splash: Option<Option<String>>,
 }
 
 impl std::fmt::Debug for GuildEdit {
@@ -224,13 +235,16 @@ impl std::fmt::Debug for GuildEdit {
                     .as_ref()
                     .map(|i| if i.is_some() { "<set>" } else { "<removed>" }),
             )
-            .finish()
+            .field("afk_channel", &self.afk_channel)
+            .field("system_channel", &self.system_channel)
+            .field("notifications", &self.notifications)
+            .finish_non_exhaustive()
     }
 }
 
 impl GuildEdit {
     pub fn is_empty(&self) -> bool {
-        self.name.is_none() && self.icon.is_none()
+        *self == Self::default()
     }
 
     pub fn body(&self) -> Value {
@@ -240,6 +254,31 @@ impl GuildEdit {
         }
         if let Some(i) = &self.icon {
             m.insert("icon".into(), json!(i));
+        }
+        if let Some(d) = &self.description {
+            let d = d.trim();
+            m.insert(
+                "description".into(),
+                if d.is_empty() { Value::Null } else { json!(d) },
+            );
+        }
+        if let Some(c) = self.afk_channel {
+            m.insert("afk_channel_id".into(), json!(c.map(|c| c.to_string())));
+        }
+        if let Some(t) = self.afk_timeout {
+            m.insert("afk_timeout".into(), json!(t));
+        }
+        if let Some(c) = self.system_channel {
+            m.insert("system_channel_id".into(), json!(c.map(|c| c.to_string())));
+        }
+        if let Some(n) = self.notifications {
+            m.insert("default_message_notifications".into(), json!(n));
+        }
+        if let Some(b) = &self.banner {
+            m.insert("banner".into(), json!(b));
+        }
+        if let Some(s) = &self.splash {
+            m.insert("splash".into(), json!(s));
         }
         Value::Object(m)
     }
@@ -714,17 +753,17 @@ mod tests {
         assert_eq!(GuildEdit::default().body(), json!({}));
         let e = GuildEdit {
             name: Some("  New  ".into()),
-            icon: None,
+            ..Default::default()
         };
         assert_eq!(e.body(), json!({"name": "New"}));
         let e = GuildEdit {
-            name: None,
             icon: Some(None),
+            ..Default::default()
         };
         assert_eq!(e.body(), json!({"icon": null}));
         let e = GuildEdit {
-            name: None,
             icon: Some(Some("data:image/png;base64,AA".into())),
+            ..Default::default()
         };
         assert_eq!(e.body(), json!({"icon": "data:image/png;base64,AA"}));
         assert!(!format!("{e:?}").contains("base64"));

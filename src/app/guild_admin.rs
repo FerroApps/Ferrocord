@@ -15,6 +15,7 @@ use super::{App, Done, Message, Ui, View};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
 use crate::net::rest::guild::GuildEdit;
+use crate::net::rest::server::GuildInfo;
 
 /// UI events of the admin dialogs and the Server Settings screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +118,17 @@ pub enum IconChange {
     },
 }
 
+impl IconChange {
+    /// What to send: nothing, a removal or the new `data:` URI.
+    fn sent(&self) -> Option<Option<String>> {
+        match self {
+            Self::Keep => None,
+            Self::Remove => Some(None),
+            Self::Set { uri, .. } => Some(Some(uri.clone())),
+        }
+    }
+}
+
 /// The Server Settings screen ("Overview").
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsForm {
@@ -125,6 +137,12 @@ pub struct SettingsForm {
     pub saved_name: String,
     pub name: String,
     pub icon: IconChange,
+    /// The other settings as Discord has them; `None` until fetched.
+    pub info: Option<GuildInfo>,
+    /// Their edited values.
+    pub draft: GuildInfo,
+    pub banner: IconChange,
+    pub splash: IconChange,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -136,6 +154,10 @@ impl SettingsForm {
             saved_name: guild.name.clone(),
             name: guild.name.clone(),
             icon: IconChange::Keep,
+            info: None,
+            draft: GuildInfo::default(),
+            banner: IconChange::Keep,
+            splash: IconChange::Keep,
             busy: false,
             error: None,
         }
@@ -144,14 +166,46 @@ impl SettingsForm {
     /// What "Save Changes" sends.
     pub fn edit(&self) -> GuildEdit {
         let name = self.name.trim();
-        GuildEdit {
+        let mut edit = GuildEdit {
             name: (name != self.saved_name.trim()).then(|| name.to_owned()),
-            icon: match &self.icon {
-                IconChange::Keep => None,
-                IconChange::Remove => Some(None),
-                IconChange::Set { uri, .. } => Some(Some(uri.clone())),
-            },
+            icon: self.icon.sent(),
+            banner: self.banner.sent(),
+            splash: self.splash.sent(),
+            ..Default::default()
+        };
+        if let Some(was) = &self.info {
+            let now = &self.draft;
+            edit.description =
+                (now.description.trim() != was.description.trim()).then(|| now.description.clone());
+            edit.afk_channel = (now.afk_channel != was.afk_channel).then_some(now.afk_channel);
+            edit.afk_timeout = (now.afk_timeout != was.afk_timeout).then_some(now.afk_timeout);
+            edit.system_channel =
+                (now.system_channel != was.system_channel).then_some(now.system_channel);
+            edit.notifications =
+                (now.notifications != was.notifications).then_some(now.notifications);
         }
+        edit
+    }
+
+    /// The edited values are now what Discord has.
+    fn saved(&mut self) {
+        if let Some(was) = self.info.as_mut() {
+            let (banner, splash) = (was.banner, was.splash);
+            *was = self.draft.clone();
+            was.banner = match self.banner {
+                IconChange::Keep => banner,
+                IconChange::Remove => false,
+                IconChange::Set { .. } => true,
+            };
+            was.splash = match self.splash {
+                IconChange::Keep => splash,
+                IconChange::Remove => false,
+                IconChange::Set { .. } => true,
+            };
+            self.draft = was.clone();
+        }
+        self.banner = IconChange::Keep;
+        self.splash = IconChange::Keep;
     }
 
     pub fn dirty(&self) -> bool {
@@ -169,6 +223,9 @@ impl SettingsForm {
     pub fn reset(&mut self) {
         self.name = self.saved_name.clone();
         self.icon = IconChange::Keep;
+        self.draft = self.info.clone().unwrap_or_default();
+        self.banner = IconChange::Keep;
+        self.splash = IconChange::Keep;
         self.error = None;
     }
 }
@@ -549,6 +606,7 @@ impl App {
                             g.icon = None;
                         }
                         f.icon = IconChange::Keep;
+                        f.saved();
                         self.toast = Some(tr("Server settings saved.").into());
                     }
                     Err(e) => f.error = Some(e),

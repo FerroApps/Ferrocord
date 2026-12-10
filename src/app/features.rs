@@ -778,8 +778,15 @@ impl App {
 /// Server icon file dialog: `(path, data URI)`, the reason the file was
 /// refused, or `None` when cancelled.
 pub(super) async fn pick_icon_file() -> Option<Result<(std::path::PathBuf, String), String>> {
+    pick_image_file(tr("Choose a server icon")).await
+}
+
+/// Like [`pick_icon_file`] with another title.
+pub(super) async fn pick_image_file(
+    title: &'static str,
+) -> Option<Result<(std::path::PathBuf, String), String>> {
     let picked = rfd::AsyncFileDialog::new()
-        .set_title(tr("Choose a server icon"))
+        .set_title(title)
         .add_filter(tr("Images"), &["png", "jpg", "jpeg", "gif", "webp"])
         .pick_file()
         .await?;

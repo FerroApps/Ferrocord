@@ -4,12 +4,14 @@
 //! permission Discord asks for, and Discord still has the last word.
 
 mod bans;
+mod overview;
 
 use std::future::Future;
 
 use iced::Task;
 
 pub use bans::{BanDone, BanUi, BansState};
+pub use overview::{AFK_TIMEOUTS, OverviewDone, OverviewUi};
 
 use super::guild_admin::admin_error_text;
 use super::permissions::{BAN_MEMBERS, MANAGE_GUILD, MANAGE_ROLES};
@@ -26,12 +28,27 @@ pub enum ServerUi {
     /// The confirm button of the open confirmation.
     Confirm,
     Bans(BanUi),
+    Overview(OverviewUi),
 }
 
 /// Answers of their REST calls.
 #[derive(Debug, Clone)]
 pub enum ServerDone {
     Bans(BanDone),
+    Overview(OverviewDone),
+}
+
+/// One option of a drop-down list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice<T> {
+    pub value: T,
+    pub label: String,
+}
+
+impl<T> std::fmt::Display for Choice<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
 }
 
 /// What waits for a confirmation.
@@ -103,7 +120,8 @@ impl App {
     pub(super) fn load_page(&mut self, g: GuildId, page: SettingsPage) -> Task<Message> {
         self.admin.server = Pages::default();
         match page {
-            SettingsPage::Overview | SettingsPage::Roles => Task::none(),
+            SettingsPage::Overview => self.load_guild_info(g),
+            SettingsPage::Roles => Task::none(),
             SettingsPage::Bans => self.load_bans(g),
         }
     }
@@ -116,6 +134,7 @@ impl App {
             }
             ServerUi::Confirm => self.confirm_server_change(),
             ServerUi::Bans(u) => self.update_bans(u),
+            ServerUi::Overview(u) => self.update_overview(u),
         }
     }
 
@@ -166,6 +185,7 @@ impl App {
         }
         match done {
             ServerDone::Bans(d) => self.on_bans_done(d),
+            ServerDone::Overview(d) => self.on_overview_done(d),
         }
         Task::none()
     }

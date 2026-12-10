@@ -1,18 +1,20 @@
 //! The pages of Server Settings beyond Overview and Roles, and their
 //! confirmations.
 
-use iced::widget::{Space, column, row, text, text_input};
+use iced::widget::{Space, column, pick_list, row, text, text_input};
 use iced::{Alignment, Length};
 
 use super::channel_settings::danger;
-use super::servers::{card, error_line, secondary};
+use super::servers::{card, error_line, label, secondary};
 use super::settings::{note, title};
 use super::theme::{self, INTER, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::channel_settings::Fetch;
-use crate::app::guild_settings::{BanUi, Confirm, ServerUi};
+use crate::app::guild_admin::{IconChange, SettingsForm};
+use crate::app::guild_settings::{AFK_TIMEOUTS, BanUi, Choice, Confirm, OverviewUi, ServerUi};
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
+use crate::net::model::*;
 
 fn su(u: impl Into<ServerUi>) -> Message {
     ui(Ui::Server(u.into()))
@@ -60,6 +62,173 @@ fn entry<'a>(app: &'a App, name: String, details: String, buttons: Vec<El<'a>>) 
 /// A button of a row, disabled while a change is on its way.
 fn action<'a>(app: &'a App, label: &str, msg: Message) -> El<'a> {
     danger(app, label, (!app.admin.server.busy).then_some(msg))
+}
+
+/// A labelled drop-down list.
+fn select<'a, T: Clone + PartialEq + 'a>(
+    app: &'a App,
+    title: &str,
+    options: Vec<Choice<T>>,
+    current: T,
+    on_select: impl Fn(T) -> Message + 'a,
+) -> El<'a> {
+    let selected = options.iter().find(|c| c.value == current).cloned();
+    column![
+        label(app, title),
+        pick_list(options, selected, move |c: Choice<T>| on_select(c.value))
+            .text_size(app.theme.metrics.font_s)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .into()
+}
+
+/// "None" and the channels of `g` of one kind, in list order.
+fn channel_choices(app: &App, g: GuildId, kind: ChannelKind) -> Vec<Choice<Option<ChannelId>>> {
+    let mut list: Vec<&Channel> = app
+        .chat
+        .channels
+        .values()
+        .filter(|c| c.guild_id == Some(g) && c.kind == kind)
+        .collect();
+    list.sort_by_key(|c| (c.position, c.id));
+    let mut out = vec![Choice {
+        value: None,
+        label: tr("None").to_owned(),
+    }];
+    out.extend(list.into_iter().map(|c| Choice {
+        value: Some(c.id),
+        label: c.name.clone().unwrap_or_default(),
+    }));
+    out
+}
+
+/// A banner or splash: what is set, upload and remove.
+fn image_setting<'a>(app: &'a App, f: &'a SettingsForm, splash: bool) -> El<'a> {
+    let (title, hint, change, stored) = if splash {
+        (
+            tr("Invite Background"),
+            tr("Discord only accepts it with Boost level 1."),
+            &f.splash,
+            f.draft.splash,
+        )
+    } else {
+        (
+            tr("Server Banner"),
+            tr("Discord only accepts it with Boost level 2."),
+            &f.banner,
+            f.draft.banner,
+        )
+    };
+    let (status, set) = match change {
+        IconChange::Keep if stored => (tr("An image is set.").to_owned(), true),
+        IconChange::Keep => (tr("No image.").to_owned(), false),
+        IconChange::Remove => (tr("It will be removed.").to_owned(), false),
+        IconChange::Set { path, .. } => {
+            let n = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (trf(tr("New image: {n}"), &[("n", &n)]), true)
+        }
+    };
+    let mut buttons = row![secondary(
+        app,
+        tr("Upload Image"),
+        Ui::Server(OverviewUi::PickImage(splash).into()),
+    )]
+    .spacing(8);
+    if set {
+        buttons = buttons.push(secondary(
+            app,
+            tr("Remove"),
+            Ui::Server(OverviewUi::RemoveImage(splash).into()),
+        ));
+    }
+    column![
+        label(app, title),
+        note(app, status),
+        note(app, hint),
+        buttons
+    ]
+    .spacing(8)
+    .into()
+}
+
+/// The fields of Server Overview below the name.
+pub(super) fn overview_extras<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
+    if f.info.is_none() {
+        return note(
+            app,
+            if f.error.is_some() {
+                ""
+            } else {
+                tr("Loading…")
+            },
+        );
+    }
+    let g = f.guild;
+    let timeouts = AFK_TIMEOUTS
+        .into_iter()
+        .map(|(value, name)| Choice {
+            value,
+            label: tr(name).to_owned(),
+        })
+        .collect();
+    let notifications = vec![
+        Choice {
+            value: 0,
+            label: tr("All Messages").to_owned(),
+        },
+        Choice {
+            value: 1,
+            label: tr("Only @mentions").to_owned(),
+        },
+    ];
+    column![
+        column![
+            label(app, tr("Description")),
+            field(
+                app,
+                tr("What is this server about?"),
+                &f.draft.description,
+                |s| su(OverviewUi::Description(s)),
+            ),
+        ]
+        .spacing(8),
+        select(
+            app,
+            tr("Inactive Channel"),
+            channel_choices(app, g, ChannelKind::Voice),
+            f.draft.afk_channel,
+            |c| su(OverviewUi::AfkChannel(c)),
+        ),
+        select(
+            app,
+            tr("Inactive Timeout"),
+            timeouts,
+            f.draft.afk_timeout,
+            |s| su(OverviewUi::AfkTimeout(s)),
+        ),
+        select(
+            app,
+            tr("System Messages Channel"),
+            channel_choices(app, g, ChannelKind::Text),
+            f.draft.system_channel,
+            |c| su(OverviewUi::SystemChannel(c)),
+        ),
+        select(
+            app,
+            tr("Default Notification Settings"),
+            notifications,
+            f.draft.notifications,
+            |n| su(OverviewUi::Notifications(n)),
+        ),
+        image_setting(app, f, false),
+        image_setting(app, f, true),
+    ]
+    .spacing(20)
+    .into()
 }
 
 pub(super) fn bans_page(app: &App) -> El<'_> {

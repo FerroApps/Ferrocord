@@ -9,6 +9,14 @@ use crate::error::Result;
 use crate::net::model::*;
 
 impl RestClient {
+    /// `GET /guilds/{g}` — the settings the gateway does not keep here.
+    pub async fn guild_info(&self, guild: GuildId) -> Result<GuildInfo> {
+        let v = self
+            .request(Method::GET, &format!("/guilds/{guild}"), None)
+            .await?;
+        Ok(parse_guild_info(&v))
+    }
+
     /// `GET /guilds/{g}/bans` — up to the first [`BANS_MAX`].
     pub async fn guild_bans(&self, guild: GuildId) -> Result<Vec<Ban>> {
         let v = self
@@ -82,10 +90,65 @@ pub fn parse_bans(v: &Value) -> Vec<Ban> {
         .collect()
 }
 
+/// The server settings read when Server Settings opens.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct GuildInfo {
+    pub description: String,
+    pub afk_channel: Option<ChannelId>,
+    /// Seconds.
+    pub afk_timeout: u32,
+    pub system_channel: Option<ChannelId>,
+    /// 0 = every message, 1 = only @mentions.
+    pub notifications: u8,
+    pub banner: bool,
+    pub splash: bool,
+}
+
+impl std::fmt::Debug for GuildInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GuildInfo")
+            .field("afk_channel", &self.afk_channel)
+            .field("system_channel", &self.system_channel)
+            .finish_non_exhaustive()
+    }
+}
+
+fn small(v: &Value) -> u32 {
+    v.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
+}
+
+fn level(v: &Value) -> u8 {
+    v.as_u64().and_then(|n| u8::try_from(n).ok()).unwrap_or(0)
+}
+
+pub fn parse_guild_info(v: &Value) -> GuildInfo {
+    GuildInfo {
+        description: v["description"].as_str().unwrap_or_default().to_owned(),
+        afk_channel: id_of(&v["afk_channel_id"]),
+        afk_timeout: small(&v["afk_timeout"]),
+        system_channel: id_of(&v["system_channel_id"]),
+        notifications: level(&v["default_message_notifications"]),
+        banner: v["banner"].is_string(),
+        splash: v["splash"].is_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn guild_info_is_parsed() {
+        let i = parse_guild_info(&json!({
+            "description": null, "afk_channel_id": "9", "afk_timeout": 900,
+            "system_channel_id": null, "default_message_notifications": 1, "banner": "abc",
+        }));
+        assert_eq!(i.afk_channel, Some(Snowflake(9)));
+        assert_eq!((i.afk_timeout, i.notifications), (900, 1));
+        assert!(i.description.is_empty() && i.system_channel.is_none());
+        assert!(i.banner && !i.splash);
+    }
 
     #[test]
     fn bans_are_parsed_and_hidden_from_logs() {

@@ -263,6 +263,7 @@ fn overview<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
             .spacing(24)
             .align_y(Alignment::Center),
         column![label(app, tr("Server Name")), name].spacing(8),
+        super::guild_settings::overview_extras(app, f),
         error_line(app, &f.error),
         rule(app),
         note(
