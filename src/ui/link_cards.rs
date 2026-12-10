@@ -202,8 +202,8 @@ fn event_card<'a>(app: &'a App, guild: GuildId, event: Snowflake) -> Option<El<'
     Some(frame(app, tr("SERVER EVENT"), body.into()))
 }
 
-/// The thread started from a message. Threads are not browsable yet, so an
-/// unknown one opens in the browser.
+/// The thread started from a message. Opens in the app when the thread is
+/// known, else in the browser.
 pub fn thread_card<'a>(app: &'a App, guild: Option<GuildId>, thread: &'a ThreadInfo) -> El<'a> {
     let p = app.theme.palette;
     let about = column![
@@ -226,7 +226,14 @@ pub fn thread_card<'a>(app: &'a App, guild: Option<GuildId>, thread: &'a ThreadI
     let mut line = row![icon(Icon::MessageSquareText, 20.0, p.text_muted), about]
         .spacing(12)
         .align_y(Alignment::Center);
-    if let Some(guild) = guild {
+    if app.chat.channels.contains_key(&thread.id) {
+        // Known thread: it opens in the app.
+        line = line.push(action(
+            app,
+            tr("Open"),
+            Ui::Thread(crate::app::threads::ThreadUi::Open(thread.id)),
+        ));
+    } else if let Some(guild) = guild {
         let url = format!("https://discord.com/channels/{guild}/{}", thread.id);
         line = line.push(action(app, tr("Open"), Ui::OpenUrl(url)));
     }

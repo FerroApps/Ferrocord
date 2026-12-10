@@ -224,6 +224,8 @@ pub enum Ui {
     Media(super::media_menu::MediaUi),
     /// Message menu and hover toolbar actions.
     Msg(super::message_actions::MsgUi),
+    /// Thread actions and the thread list.
+    Thread(super::threads::ThreadUi),
     Compose(super::compose::ComposeUi),
     /// "Select Text" on a message.
     Select(super::text_select::SelectUi),
@@ -474,6 +476,7 @@ pub enum Done {
     Created(Result<(GuildId, String), String>),
     Admin(super::guild_admin::AdminDone),
     Msg(super::message_actions::MsgDone),
+    Thread(super::threads::ThreadDone),
     Compose(super::compose::ComposeDone),
     Media(super::media_menu::MediaDone),
     Channel(super::channel_admin::ChannelDone),

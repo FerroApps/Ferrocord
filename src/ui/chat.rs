@@ -35,8 +35,10 @@ pub fn view(app: &App) -> El<'_> {
     let p = app.theme.palette;
     let channel = app.open_channel().and_then(|c| app.chat.channels.get(&c));
     let body: El<'_> = match channel {
+        Some(c) if app.age_gated(c) => column![header(app, c), age_gate(app, c)].into(),
         Some(c) => column![
             header(app, c),
+            thread_bar(app, c).unwrap_or_else(super::empty),
             super::voice::dm_call_area(app, c).unwrap_or_else(super::empty),
             new_bar(app, c),
             messages(app, c),
@@ -86,6 +88,7 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         ChannelKind::Dm => Icon::AtSign,
         ChannelKind::GroupDm => Icon::Users,
         ChannelKind::Announcement => Icon::Megaphone,
+        ChannelKind::Thread => Icon::MessageSquareText,
         _ => Icon::Hash,
     };
     let mut r = row![
@@ -237,6 +240,19 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
                 },
                 Ui::Voice(crate::app::voice::VoiceUi::StartCall(c.id)),
                 in_call,
+            ),
+            tools
+        ]
+        .spacing(16)
+        .align_y(Alignment::Center)
+        .into()
+    } else if in_guild {
+        row![
+            tool(
+                Icon::MessageSquareText,
+                tr("Threads"),
+                Ui::TogglePopover(Popover::Threads),
+                open == Some(Popover::Threads),
             ),
             tools
         ]
@@ -1413,6 +1429,13 @@ fn file_card<'a>(app: &'a App, a: &'a Attachment) -> El<'a> {
 }
 
 fn composer<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
+    if let Some(info) = c.thread
+        && let Some(notice) = crate::app::threads::composer_notice(info, app.thread_rights(c))
+    {
+        return container(thread_closed(app, notice))
+            .padding(Padding::from([0, 16]))
+            .into();
+    }
     // Every row keeps its slot, shown or not: a row appearing above the
     // message box must not move it in the widget tree, or the editor would
     // lose focus while typing.
@@ -1736,6 +1759,143 @@ fn typing<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         .padding(Padding::from([0, 16]).left(24))
         .align_y(Alignment::Center)
         .into()
+}
+
+/// Actions on the open thread under the header: join / leave, archive,
+/// lock, rename, delete. Rename and delete confirm inside the bar.
+fn thread_bar<'a>(app: &'a App, c: &'a Channel) -> Option<El<'a>> {
+    use crate::app::threads::ThreadUi as T;
+    let info = c.thread?;
+    let p = app.theme.palette;
+    let r = app.thread_rights(c);
+    let ts = &app.threads;
+    let label = |s: &'static str| text(s).size(13).font(INTER_SEMIBOLD).color(p.header_text);
+    let act = |s: &'static str, m: T| -> El<'a> {
+        button(label(s))
+            .padding(Padding::from([4, 10]))
+            .on_press(ui(Ui::Thread(m)))
+            .style(theme::menu_item(p, false))
+            .into()
+    };
+    let mut bar = row![icon(Icon::MessageSquareText, 16.0, p.text_muted)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    if let Some((_, name)) = ts.rename.as_ref().filter(|(id, _)| *id == c.id) {
+        bar = bar
+            .push(
+                text_input(tr("Thread name"), name)
+                    .on_input(|s| Message::Ui(Ui::Thread(T::RenameInput(s))))
+                    .on_submit(Message::Ui(Ui::Thread(T::RenameSubmit)))
+                    .size(14)
+                    .font(INTER)
+                    .padding(Padding::from([2, 6]))
+                    .width(260)
+                    .style(theme::input(p, p.bg_app)),
+            )
+            .push(act(tr("Save"), T::RenameSubmit))
+            .push(act(tr("Cancel"), T::RenameCancel));
+    } else if ts.confirm_delete == Some(c.id) {
+        bar = bar
+            .push(label(tr("Delete this thread?")))
+            .push(act(tr("Delete"), T::DeleteConfirm(c.id)))
+            .push(act(tr("Cancel"), T::DeleteCancel));
+    } else {
+        if info.archived {
+            bar = bar.push(label(tr("This thread is archived.")));
+        }
+        if info.locked {
+            bar = bar.push(icon(Icon::Lock, 14.0, p.text_muted));
+        }
+        bar = bar.push(Space::new().width(Length::Fill));
+        if info.joined {
+            bar = bar.push(act(tr("Leave Thread"), T::Leave(c.id)));
+        } else if !info.archived {
+            bar = bar.push(act(tr("Join Thread"), T::Join(c.id)));
+        }
+        if r.manage {
+            bar = bar.push(act(
+                if info.archived {
+                    tr("Unarchive")
+                } else {
+                    tr("Archive")
+                },
+                T::Archive(c.id, !info.archived),
+            ));
+            bar = bar.push(act(tr("Rename"), T::RenameStart(c.id)));
+            bar = bar.push(act(tr("Delete Thread"), T::DeleteAsk(c.id)));
+        }
+        if r.lock {
+            bar = bar.push(act(
+                if info.locked {
+                    tr("Unlock")
+                } else {
+                    tr("Lock")
+                },
+                T::Lock(c.id, !info.locked),
+            ));
+        }
+    }
+    Some(
+        container(bar.width(Length::Fill))
+            .width(Length::Fill)
+            .padding(Padding::from([4, 16]))
+            .style(theme::bg(p.bg_sidebar))
+            .into(),
+    )
+}
+
+/// Replaces the message box of a thread that takes no messages.
+fn thread_closed<'a>(app: &App, notice: String) -> El<'a> {
+    let p = app.theme.palette;
+    container(
+        row![
+            icon(Icon::Lock, 16.0, p.text_muted),
+            text(notice).size(14).color(p.text_muted)
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([14, 16]))
+    .width(Length::Fill)
+    .style(theme::rounded_bg(p.bg_elevated, 8.0))
+    .into()
+}
+
+/// The age-restricted notice that stands in for the messages until the
+/// user continues (the official client asks the same, once per channel).
+fn age_gate<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
+    let p = app.theme.palette;
+    let root = c
+        .thread
+        .and(c.parent_id)
+        .and_then(|id| app.chat.channels.get(&id))
+        .unwrap_or(c);
+    let name = root.name.clone().unwrap_or_default();
+    container(
+        column![
+            icon(Icon::Lock, 48.0, p.text_muted),
+            text(trf(tr("#{name} is age-restricted"), &[("name", &name)]))
+                .size(20)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text),
+            text(tr(
+                "This channel may contain content that is not suitable for everyone. Continue only if you are of legal age."
+            ))
+            .size(14)
+            .color(p.text_secondary),
+            button(text(tr("Continue")).size(14).font(INTER_SEMIBOLD))
+                .padding(Padding::from([8, 24]))
+                .on_press(ui(Ui::Thread(
+                    crate::app::threads::ThreadUi::AgeContinue(c.id)
+                )))
+                .style(theme::primary_button(p)),
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center)
+        .max_width(420),
+    )
+    .center(Length::Fill)
+    .into()
 }
 
 #[cfg(test)]

@@ -54,6 +54,7 @@ pub mod stickers;
 pub mod system_message;
 pub mod text_preview;
 pub mod text_select;
+pub mod threads;
 mod updates;
 pub mod upload;
 pub mod video;
@@ -163,6 +164,7 @@ pub struct App {
     pub pending_delete: Option<(ChannelId, MessageId)>,
     /// Message actions: open dialogs and the like.
     pub msg: message_actions::MsgState,
+    pub threads: threads::ThreadState,
     pub menu: Option<MessageMenu>,
     /// Right-click menu of a user or channel.
     pub ctx_menu: Option<context::CtxMenu>,
@@ -390,6 +392,7 @@ impl App {
             editing: None,
             pending_delete: None,
             msg: Default::default(),
+            threads: Default::default(),
             menu: None,
             ctx_menu: None,
             emoji_picker: None,
@@ -1468,6 +1471,7 @@ impl App {
                 Task::none()
             }
             Ui::Msg(m) => self.update_msg(m),
+            Ui::Thread(m) => self.update_thread(m),
             Ui::Compose(m) => self.update_compose(m),
             Ui::SuppressEmbeds(m) => self.suppress_embeds(m),
             Ui::CancelLink => {
@@ -2034,6 +2038,12 @@ impl App {
         let plugin_before = self.plugin_update_before(&ev);
         let ctx = self.ctx();
         let effects = self.chat.apply_event(&ev, &ctx);
+        if let Event::ChannelUpsert(c, _) = &ev
+            && self.threads.pending_open == Some(c.id)
+        {
+            self.threads.pending_open = None;
+            tasks.push(self.update_ui(Ui::SelectChannel(c.id)));
+        }
         match &ev {
             Event::Reaction(r) => self.reactions_event(r),
             Event::MessageDelete { id, .. } => self.reactions.cache.forget(*id, None),
@@ -2461,6 +2471,7 @@ impl App {
                 result,
             } => self.on_unpinned(channel, message, result),
             Done::Msg(d) => self.on_msg_done(d),
+            Done::Thread(d) => self.on_thread_done(d),
             Done::Compose(d) => self.on_compose_done(d),
             Done::Invite { generation, result } => self.on_invite(generation, result),
             Done::Joined { generation, result } => self.on_joined(generation, result),

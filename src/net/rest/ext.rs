@@ -41,6 +41,18 @@ impl RestClient {
         Ok(extras::parse_pins(v))
     }
 
+    /// `POST /channels/{c}/messages/{m}/crosspost` — publishes a message of
+    /// an announcement channel to the servers that follow it.
+    pub async fn crosspost(&self, channel: ChannelId, message: MessageId) -> Result<()> {
+        self.request(
+            Method::POST,
+            &format!("/channels/{channel}/messages/{message}/crosspost"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `PUT /channels/{c}/pins/{m}`.
     pub async fn pin(&self, channel: ChannelId, message: MessageId) -> Result<()> {
         self.request(

@@ -183,6 +183,66 @@ fn channel_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
     .into()
 }
 
+/// A thread listed under its channel: indented, with the thread icon.
+fn thread_row<'a>(app: &'a App, t: &'a Channel, selected: bool) -> El<'a> {
+    let p = app.theme.palette;
+    let unread = app.chat.is_unread(t.id) && !app.chat.is_channel_muted(t.id);
+    let mentions = app.chat.mention_count(t.id);
+    let bright = selected || unread || mentions > 0;
+    let color = if bright {
+        p.header_text
+    } else {
+        p.channel_icon
+    };
+    let font = if unread && !selected {
+        INTER_SEMIBOLD
+    } else {
+        INTER_MEDIUM
+    };
+    let locked = t.thread.is_some_and(|i| i.locked);
+    let mut r = row![
+        icon(Icon::MessageSquareText, 16.0, p.channel_icon),
+        container(emoji_text(
+            t.name.clone().unwrap_or_default(),
+            15.0,
+            color,
+            font,
+            false
+        ))
+        .width(Length::Fill),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if locked {
+        r = r.push(icon(Icon::Lock, 12.0, p.text_muted));
+    }
+    if mentions > 0 {
+        r = r.push(mention_badge(&p, mentions, p.bg_sidebar));
+    }
+    let btn = button(r)
+        .padding(Padding::from([4, 8]).left(20))
+        .width(Length::Fill)
+        .on_press(ui(Ui::SelectChannel(t.id)))
+        .style(theme::list_row(p, selected));
+    row![edge_pill(app, unread && !selected), btn]
+        .padding(Padding::ZERO.right(8).left(12))
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// Active threads of `c`, as rows to push under it.
+fn push_threads<'a>(
+    app: &'a App,
+    mut col: iced::widget::Column<'a, Message>,
+    c: &Channel,
+    open: Option<ChannelId>,
+) -> iced::widget::Column<'a, Message> {
+    for t in app.chat.sidebar_threads(c.id, open) {
+        col = col.push(thread_row(app, t, open == Some(t.id)));
+    }
+    col
+}
+
 fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
     let p = app.theme.palette;
     let mut col = column![]
@@ -251,6 +311,7 @@ fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
                 if let Some(m) = super::voice::channel_members(app, c.id) {
                     col = col.push(m);
                 }
+                col = push_threads(app, col, c, open);
             }
         } else {
             for c in kids {
@@ -258,6 +319,7 @@ fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
                 if let Some(m) = super::voice::channel_members(app, c.id) {
                     col = col.push(m);
                 }
+                col = push_threads(app, col, c, open);
             }
         }
     }

@@ -22,7 +22,9 @@ mod ext;
 mod friends;
 pub mod guild;
 mod settings;
+mod threads;
 pub use settings::ProfileEdit;
+pub use threads::{ThreadPatch, parse_archived};
 mod voice;
 pub use voice::ring_body;
 
