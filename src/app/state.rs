@@ -2472,6 +2472,7 @@ mod tests {
             spam: false,
             slowmode: 0,
             voice: Default::default(),
+            default_auto_archive: 0,
             thread: None,
         };
         s.apply_event(

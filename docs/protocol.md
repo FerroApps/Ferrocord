@@ -879,7 +879,7 @@ produced); keybind editing; translating Ferrocord's own UI (English only;
 the Language page sets the account locale); `USER_SETTINGS_PROTO_UPDATE`
 is not handled (the screen re-reads the proto when it opens instead).
 
-## 15. Permissions and server administration (`app/permissions.rs`, `app/guild_admin.rs`, `app/channel_admin.rs`, `app/role_admin.rs`, `net/rest/guild.rs`, `ui/server_settings.rs`, `ui/channel_admin.rs`, `ui/roles.rs`)
+## 15. Permissions and server administration (`app/permissions.rs`, `app/guild_admin.rs`, `app/channel_admin.rs`, `app/channel_settings.rs`, `app/role_admin.rs`, `net/rest/guild.rs`, `ui/server_settings.rs`, `ui/channel_admin.rs`, `ui/roles.rs`)
 
 **Permissions.** Computed like the official client: the owner and
 Administrator get everything; otherwise the server-wide bits are the union of
@@ -950,7 +950,18 @@ the owner). The optional reason goes in `X-Audit-Log-Reason`
 | Kick | Kick Members | `DELETE /guilds/{id}/members/{user}`. |
 | Ban (delete none / 1 h / 24 h / 7 days of messages) | Ban Members | `PUT /guilds/{id}/bans/{user} {delete_message_seconds}`. |
 
-Not implemented yet: channel permission overwrites editing, role
+Not implemented yet: role
 reordering, hoist/mentionable switches, drag-and-drop channel reordering,
 unban list, emoji/sticker uploads, audit log, ownership transfer.
 
+
+### Edit Channel tabs (`net/rest/channel_settings.rs`)
+
+- Permissions: `PUT` / `DELETE /channels/{c}/permissions/{id}` (`type` 0 role, 1 member; `allow` / `deny` as
+  decimal strings). "Sync with category" is `PATCH /channels/{c}` with the category's `permission_overwrites`.
+- Invites: `GET` / `POST /channels/{c}/invites`, `DELETE /invites/{code}`.
+- Integrations: `GET` / `POST /channels/{c}/webhooks`, `PATCH` / `DELETE /webhooks/{id}`. Type 2 entries are
+  followed announcement channels. The token is only used to build the URL the user copies: never log it.
+- Channel fields: `rate_limit_per_user` (slow mode), `default_auto_archive_duration`; new channel types 5
+  (announcement), 13 (stage) and 15 (forum) need a Community server.
+- Lists are fetched when their tab opens; every change needs a press, destructive ones a confirmation.

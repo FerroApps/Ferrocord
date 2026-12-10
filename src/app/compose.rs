@@ -715,8 +715,9 @@ impl App {
             return Task::none();
         }
         let rest = self.rest.clone();
+        let minutes = self.thread_archive_minutes(channel);
         Task::perform(
-            async move { rest.create_channel_thread(channel, &name).await },
+            async move { rest.create_channel_thread(channel, &name, minutes).await },
             move |r| {
                 Message::Done(Done::Msg(MsgDone::ThreadCreated(
                     guild,

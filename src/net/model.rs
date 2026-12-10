@@ -214,6 +214,10 @@ pub struct Channel {
     /// Voice and stage channel settings (all zero elsewhere).
     #[serde(default)]
     pub voice: VoiceChannelSettings,
+    /// Minutes of inactivity new threads get before they archive (0: not
+    /// set).
+    #[serde(default)]
+    pub default_auto_archive: u32,
 }
 
 /// What a voice channel has on top of a plain channel.
