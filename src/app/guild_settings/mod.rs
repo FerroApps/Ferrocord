@@ -1,0 +1,172 @@
+//! The pages of Server Settings beyond Overview and Roles. A page fetches its
+//! list only when it is opened. Nothing is changed without an explicit press,
+//! and anything destructive asks first. Every page is offered only with the
+//! permission Discord asks for, and Discord still has the last word.
+
+mod bans;
+
+use std::future::Future;
+
+use iced::Task;
+
+pub use bans::{BanDone, BanUi, BansState};
+
+use super::guild_admin::admin_error_text;
+use super::permissions::{BAN_MEMBERS, MANAGE_GUILD, MANAGE_ROLES};
+use super::role_admin::SettingsPage;
+use super::{App, Done, Message};
+use crate::net::model::*;
+use crate::net::rest::RestClient;
+
+/// UI events of these pages.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ServerUi {
+    /// Closes the open confirmation.
+    Cancel,
+    /// The confirm button of the open confirmation.
+    Confirm,
+    Bans(BanUi),
+}
+
+/// Answers of their REST calls.
+#[derive(Debug, Clone)]
+pub enum ServerDone {
+    Bans(BanDone),
+}
+
+/// What waits for a confirmation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Confirm {
+    Unban(UserId),
+}
+
+/// State of the open page; replaced when another page is opened.
+#[derive(Debug, Clone, Default)]
+pub struct Pages {
+    /// A change is on its way.
+    pub busy: bool,
+    pub error: Option<String>,
+    pub confirm: Option<Confirm>,
+    pub bans: BansState,
+}
+
+impl App {
+    /// Whether the user may open `page` of the settings of `g`.
+    pub fn can_open_page(&self, g: GuildId, page: SettingsPage) -> bool {
+        let bits = match page {
+            SettingsPage::Overview => MANAGE_GUILD,
+            SettingsPage::Roles => MANAGE_ROLES,
+            SettingsPage::Bans => BAN_MEMBERS,
+        };
+        self.chat.can_in_guild(g, bits)
+    }
+
+    /// The server whose settings are open.
+    fn open_settings_guild(&self) -> Option<GuildId> {
+        self.admin.settings.as_ref().map(|f| f.guild)
+    }
+
+    /// The server, when `page` is the open one and the user may use it.
+    fn on_page(&self, page: SettingsPage) -> Option<GuildId> {
+        let g = self.open_settings_guild()?;
+        (self.admin.page == page && self.can_open_page(g, page)).then_some(g)
+    }
+
+    /// Runs one call and brings its answer back; `--mock` answers `mock`
+    /// without touching the network.
+    fn server_call<T, F>(
+        &self,
+        guild: GuildId,
+        mock: T,
+        request: impl FnOnce(RestClient) -> F,
+        done: impl Fn(Result<T, String>) -> ServerDone + Send + 'static,
+    ) -> Task<Message>
+    where
+        T: Send + 'static,
+        F: Future<Output = crate::error::Result<T>> + Send + 'static,
+    {
+        let message = move |r| {
+            Message::Done(Done::Server {
+                guild,
+                done: done(r),
+            })
+        };
+        if self.cfg.mock {
+            return Task::done(message(Ok(mock)));
+        }
+        Task::perform(request(self.rest.clone()), move |r| {
+            message(r.map_err(|e| admin_error_text(&e)))
+        })
+    }
+
+    /// Fetches what the page just opened shows.
+    pub(super) fn load_page(&mut self, g: GuildId, page: SettingsPage) -> Task<Message> {
+        self.admin.server = Pages::default();
+        match page {
+            SettingsPage::Overview | SettingsPage::Roles => Task::none(),
+            SettingsPage::Bans => self.load_bans(g),
+        }
+    }
+
+    pub(super) fn update_server(&mut self, u: ServerUi) -> Task<Message> {
+        match u {
+            ServerUi::Cancel => {
+                self.admin.server.confirm = None;
+                Task::none()
+            }
+            ServerUi::Confirm => self.confirm_server_change(),
+            ServerUi::Bans(u) => self.update_bans(u),
+        }
+    }
+
+    fn ask(&mut self, c: Confirm) {
+        if !self.admin.server.busy {
+            self.admin.server.confirm = Some(c);
+            self.admin.server.error = None;
+        }
+    }
+
+    fn confirm_server_change(&mut self) -> Task<Message> {
+        let Some(g) = self.open_settings_guild() else {
+            return Task::none();
+        };
+        if self.admin.server.busy {
+            return Task::none();
+        }
+        let Some(confirm) = self.admin.server.confirm.take() else {
+            return Task::none();
+        };
+        match confirm {
+            Confirm::Unban(user) => self.unban(g, user),
+        }
+    }
+
+    /// Marks a change as being sent.
+    fn sending(&mut self) {
+        self.admin.server.busy = true;
+        self.admin.server.error = None;
+    }
+
+    /// Ends a change, keeping the reason when Discord refused it.
+    fn answered<T>(&mut self, r: Result<T, String>) -> Option<T> {
+        self.admin.server.busy = false;
+        match r {
+            Ok(v) => Some(v),
+            Err(e) => {
+                self.admin.server.error = Some(e);
+                None
+            }
+        }
+    }
+
+    pub(super) fn on_server_done(&mut self, guild: GuildId, done: ServerDone) -> Task<Message> {
+        // Answers for a server whose settings were closed are dropped.
+        if self.open_settings_guild() != Some(guild) {
+            return Task::none();
+        }
+        match done {
+            ServerDone::Bans(d) => self.on_bans_done(d),
+        }
+        Task::none()
+    }
+}

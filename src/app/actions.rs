@@ -747,6 +747,9 @@ impl App {
         if self.admin.dialog.is_some() {
             return self.update_admin(super::guild_admin::AdminUi::CloseDialog);
         }
+        if self.admin.settings.is_some() && self.admin.server.confirm.take().is_some() {
+            return Task::none();
+        }
         if self.admin.settings.take().is_some() {
             return Task::none();
         }

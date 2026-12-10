@@ -16,6 +16,7 @@ use super::settings::{note, rule, title};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::guild_admin::{AdminDialog, AdminUi, DeleteForm, IconChange, SettingsForm};
+use crate::app::guild_settings::ServerUi;
 use crate::app::role_admin::{RoleUi, SettingsPage};
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
@@ -56,6 +57,7 @@ pub fn screen(app: &App) -> Option<El<'_>> {
             container(match app.admin.page {
                 SettingsPage::Overview => overview(app, f),
                 SettingsPage::Roles => super::roles::page(app, f.guild),
+                SettingsPage::Bans => super::guild_settings::bans_page(app),
             })
             .max_width(theme::SETTINGS_CONTENT_MAX_W)
             .width(Length::Fill),
@@ -127,11 +129,10 @@ fn sidebar<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
         .on_press(ui(Ui::Roles(RoleUi::Page(page))))
         .style(theme::list_row(p, selected))
     };
-    if app.can_manage_guild(f.guild) {
-        col = col.push(entry(tr("Overview"), SettingsPage::Overview));
-    }
-    if app.can_manage_roles(f.guild) {
-        col = col.push(entry(tr("Roles"), SettingsPage::Roles));
+    for page in SettingsPage::ALL {
+        if app.can_open_page(f.guild, page) {
+            col = col.push(entry(page.label(), page));
+        }
     }
     if app.chat.owns_guild(f.guild) {
         col = col.push(Space::new().height(16));
@@ -317,6 +318,13 @@ fn unsaved_bar<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
 // -- dialogs -------------------------------------------------------------------
 
 pub fn dialog(app: &App) -> Option<El<'_>> {
+    if app.admin.settings.is_some()
+        && app.admin.dialog.is_none()
+        && let Some(c) = &app.admin.server.confirm
+    {
+        let body = super::guild_settings::confirm(app, c);
+        return Some(modal(body, Ui::Server(ServerUi::Cancel)));
+    }
     let d = app.admin.dialog.as_ref()?;
     let body = match d {
         AdminDialog::Invite(i) => invite(app, i),

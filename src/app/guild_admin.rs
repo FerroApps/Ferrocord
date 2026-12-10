@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use iced::Task;
 
 use super::permissions::MANAGE_GUILD;
+use super::role_admin::SettingsPage;
 use super::servers::{NAME_MAX, NAME_MIN};
 use super::{App, Done, Message, Ui, View};
 use crate::i18n::{tr, trf};
@@ -178,8 +179,10 @@ pub struct Admin {
     pub dialog: Option<AdminDialog>,
     pub settings: Option<SettingsForm>,
     /// Page of the Server Settings screen.
-    pub page: super::role_admin::SettingsPage,
+    pub page: SettingsPage,
     pub roles: super::role_admin::RolesPage,
+    /// The other pages.
+    pub server: super::guild_settings::Pages,
 }
 
 /// Wording for a refused admin call.
@@ -213,10 +216,9 @@ impl App {
         self.chat.invite_channel(g, None).is_some()
     }
 
-    /// Whether "Server Settings" is offered for `g`: Manage Server
-    /// (Overview) or Manage Roles (Roles).
+    /// Whether "Server Settings" is offered for `g`: any of its pages.
     pub fn can_open_server_settings(&self, g: GuildId) -> bool {
-        self.can_manage_guild(g) || self.can_manage_roles(g)
+        SettingsPage::ALL.iter().any(|p| self.can_open_page(g, *p))
     }
 
     /// Whether the user may edit the Overview of `g`.
@@ -267,17 +269,17 @@ impl App {
                 self.admin.settings = Some(SettingsForm::new(guild));
                 self.admin.dialog = None;
                 self.admin.roles = Default::default();
-                self.admin.page = if self.can_manage_guild(g) {
-                    super::role_admin::SettingsPage::Overview
-                } else {
-                    super::role_admin::SettingsPage::Roles
-                };
-                Task::none()
+                self.admin.page = SettingsPage::ALL
+                    .into_iter()
+                    .find(|p| self.can_open_page(g, *p))
+                    .unwrap_or_default();
+                self.load_page(g, self.admin.page)
             }
             AdminUi::CloseSettings => {
                 self.admin.settings = None;
                 self.admin.dialog = None;
                 self.admin.roles = Default::default();
+                self.admin.server = Default::default();
                 Task::none()
             }
             AdminUi::NameChanged(s) => {

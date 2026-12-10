@@ -34,6 +34,20 @@ pub enum SettingsPage {
     #[default]
     Overview,
     Roles,
+    Bans,
+}
+
+impl SettingsPage {
+    /// Every page, in the order of the sidebar.
+    pub const ALL: [Self; 3] = [Self::Overview, Self::Roles, Self::Bans];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Overview => tr("Overview"),
+            Self::Roles => tr("Roles"),
+            Self::Bans => tr("Bans"),
+        }
+    }
 }
 
 /// What a moderation dialog does.
@@ -307,11 +321,7 @@ impl App {
                 let Some(g) = self.settings_guild() else {
                     return Task::none();
                 };
-                let allowed = match p {
-                    SettingsPage::Overview => self.can_manage_guild(g),
-                    SettingsPage::Roles => self.can_manage_roles(g),
-                };
-                if allowed {
+                if self.can_open_page(g, p) {
                     self.admin.page = p;
                     self.admin.roles = RolesPage::default();
                     if p == SettingsPage::Overview
@@ -319,6 +329,7 @@ impl App {
                     {
                         f.reset();
                     }
+                    return self.load_page(g, p);
                 }
                 Task::none()
             }

@@ -2685,4 +2685,16 @@ pub static ES: &[(&str, &str)] = &[
         "Announcement, forum and stage channels need a Community server.",
         "Los canales de anuncios, foro y escenario necesitan un servidor Comunidad.",
     ),
+    ("Bans", "Baneos"),
+    ("Search bans", "Buscar baneos"),
+    ("No bans found.", "No hay baneos."),
+    (
+        "{username} · Reason: {reason}",
+        "{username} · Motivo: {reason}",
+    ),
+    ("Unban", "Desbanear"),
+    (
+        "Unban {name}? They will be able to join again with an invite.",
+        "¿Desbanear a {name}? Podrá volver a unirse con una invitación.",
+    ),
 ];
