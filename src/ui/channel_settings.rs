@@ -19,7 +19,6 @@ use crate::app::channel_settings::{
 use crate::app::permissions::{self, CREATE_INSTANT_INVITE, VIEW_CHANNEL};
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
-use crate::net::model::*;
 use crate::net::rest::channel_settings::{Invite, Webhook};
 use crate::net::rest::guild::invite_url;
 

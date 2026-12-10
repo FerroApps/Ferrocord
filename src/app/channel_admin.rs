@@ -82,9 +82,9 @@ impl std::fmt::Display for SlowmodeChoice {
         let s = self.0;
         let (n, unit) = if s == 0 {
             return f.write_str(tr("Off"));
-        } else if s % 3600 == 0 {
+        } else if s.is_multiple_of(3600) {
             (s / 3600, tr("{n} h"))
-        } else if s % 60 == 0 {
+        } else if s.is_multiple_of(60) {
             (s / 60, tr("{n} min"))
         } else {
             (s, tr("{n} s"))
