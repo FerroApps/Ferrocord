@@ -309,9 +309,12 @@ minimized, Quit; `NeedsAttention` plus a red-badge icon and the mention count
 in the tooltip while `ChatState::attention_count() > 0`. `tray::win`
 (Windows) is a `Shell_NotifyIconW` icon on its own thread and hidden window:
 left click shows the window, right click opens the same menu
-(`tray::menu`). Other platforms use `tray::stub` (no tray). `tray::instance` is the
+(`tray::menu`), and
+`tray::taskbar` draws the mention count on the taskbar button
+(`ITaskbarList3`). Other platforms use `tray::stub` (no tray). `tray::instance` is the
 single-instance lock (a Unix socket, or on Windows a named mutex and a
-hidden window that takes `WM_COPYDATA`) (a second launch shows the window); `tray::autostart`
+hidden window that takes `WM_COPYDATA`): a second launch shows the window.
+`tray::autostart`
 writes `~/.config/autostart/dev.ferro.ferrocord.desktop` with `--minimized`.
 Preferences live in SQLite `meta` under `pref.*` (kept on logout). Flags:
 `--minimized`, `--no-tray`.

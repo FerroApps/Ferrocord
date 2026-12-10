@@ -292,6 +292,8 @@ pub struct App {
     pub profiles: profile::ProfileState,
     /// Handle to the running tray, once it registered.
     tray_control: Option<tray::Control>,
+    /// Count on the taskbar button; `None` until (re)drawn.
+    taskbar_badge: Option<u32>,
     /// Voice channels, calls and voice settings.
     pub voice: voice::Voice,
     /// The one video that is downloading or playing.
@@ -533,6 +535,7 @@ impl App {
             anim: anim::AnimState::default(),
             profiles: profile::ProfileState::default(),
             tray_control: None,
+            taskbar_badge: None,
             voice,
             video: None,
             video_session: 0,
@@ -1356,6 +1359,10 @@ impl App {
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
         let toast_before = self.toast.clone();
+        // A new or refocused window may have lost its taskbar badge.
+        if matches!(msg, Message::Ui(Ui::WindowOpened | Ui::WindowFocus(_))) {
+            self.taskbar_badge = None;
+        }
         let task = match msg {
             Message::Ui(u) => self.update_ui(u),
             Message::Net(ev) => self.on_net(ev),
@@ -1371,6 +1378,10 @@ impl App {
             None => task,
         };
         self.sync_tray();
+        let task = match self.taskbar_badge_change() {
+            Some((id, count)) => Task::batch([task, background::apply_taskbar_badge(id, count)]),
+            None => task,
+        };
         // However the picker closed, its tile frames go with it.
         if self.gif_picker.is_none()
             && (self.gif_anims.scroll_y != 0.0 || !self.gif_anims.cache.is_empty())
@@ -3546,6 +3557,19 @@ mod tests {
         // Only a new login / logout changes the gateway's identity.
         a.gateway_generation += 1;
         assert!(!ids(&a).contains(&gateway[0]));
+    }
+
+    #[test]
+    fn the_taskbar_badge_is_redrawn_only_on_change() {
+        let (mut a, _) = App::boot(crate::config::Config::for_tests());
+        a.taskbar_badge = None;
+        let (_, count) = a.taskbar_badge_change().expect("unknown: draw");
+        assert_eq!(a.taskbar_badge_change(), None);
+        a.taskbar_badge = Some(count + 1);
+        assert!(a.taskbar_badge_change().is_some());
+        a.window_id = None;
+        a.taskbar_badge = None;
+        assert_eq!(a.taskbar_badge_change(), None, "hidden: no button");
     }
 
     #[test]

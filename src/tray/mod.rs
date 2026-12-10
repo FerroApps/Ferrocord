@@ -4,7 +4,8 @@
 //!   it can ask for (`Command`). Unit-tested without D-Bus.
 //! * `sni` (Linux): the StatusNotifierItem service, built on `ksni`.
 //! * `win` (Windows): a notification-area icon (`Shell_NotifyIconW`) with
-//!   the menu described by `menu`.
+//!   the menu described by `menu`; `taskbar` puts the `badge` with the
+//!   mention count on the taskbar button.
 //! * `stub` (other platforms): no tray; closing the window quits. Not
 //!   implemented on macOS.
 //! * `autostart`: the XDG autostart entry written by the settings toggle.
@@ -14,6 +15,7 @@
 //! Like `net`, nothing here imports iced widgets.
 
 pub mod autostart;
+pub mod badge;
 pub mod instance;
 pub mod menu;
 pub mod model;
@@ -26,9 +28,13 @@ mod sni;
 pub use sni::events;
 
 #[cfg(windows)]
+mod taskbar;
+#[cfg(windows)]
 mod win;
 #[cfg(windows)]
 mod winmsg;
+#[cfg(windows)]
+pub use taskbar::set_overlay;
 #[cfg(windows)]
 pub use win::events;
 

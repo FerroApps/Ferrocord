@@ -177,6 +177,18 @@ impl App {
         self.settings.local.taskbar_flash && !self.window_focused
     }
 
+    /// The mention count to put on the Windows taskbar button, when it
+    /// differs from what is there (`None` in `taskbar_badge`: unknown).
+    pub(super) fn taskbar_badge_change(&mut self) -> Option<(iced::window::Id, u32)> {
+        let id = self.window_id?;
+        let count = self.tray_model().mentions;
+        if self.taskbar_badge == Some(count) {
+            return None;
+        }
+        self.taskbar_badge = Some(count);
+        Some((id, count))
+    }
+
     /// Pushes the current state to the tray (a no-op when unchanged).
     pub(super) fn sync_tray(&self) {
         if let Some(control) = &self.tray_control {
@@ -263,4 +275,24 @@ impl App {
             _ => Task::none(),
         }
     }
+}
+
+/// Draws the badge on the window's taskbar button.
+#[cfg(windows)]
+pub(super) fn apply_taskbar_badge(id: iced::window::Id, count: u32) -> Task<Message> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    iced::window::run(id, move |w| {
+        if let Ok(handle) = w.window_handle()
+            && let RawWindowHandle::Win32(h) = handle.as_raw()
+        {
+            tray::set_overlay(h.hwnd.get(), count);
+        }
+    })
+    .map(|()| Message::Done(Done::Ignored))
+}
+
+/// Only Windows has a taskbar overlay.
+#[cfg(not(windows))]
+pub(super) fn apply_taskbar_badge(_id: iced::window::Id, _count: u32) -> Task<Message> {
+    Task::none()
 }

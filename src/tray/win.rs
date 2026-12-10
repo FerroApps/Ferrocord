@@ -48,7 +48,15 @@ impl Drop for Icons {
 }
 
 fn create_icon(size: u32, badged: bool) -> Option<HICON> {
-    let pixels = icon::to_bgra(&icon::render(size, badged)?);
+    icon_from_bgra(size, &icon::to_bgra(&icon::render(size, badged)?))
+}
+
+/// A `size` x `size` icon from straight-alpha BGRA pixels; the caller
+/// destroys it.
+pub fn icon_from_bgra(size: u32, pixels: &[u8]) -> Option<HICON> {
+    if pixels.len() != (size * size * 4) as usize {
+        return None;
+    }
     // The AND mask is unused with 32-bit colour but must be there: one bit
     // per pixel, rows padded to 16 bits.
     let mask = vec![0u8; (size.div_ceil(16) * 2 * size) as usize];
