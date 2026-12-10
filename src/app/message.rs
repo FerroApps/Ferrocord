@@ -182,6 +182,10 @@ pub enum Ui {
     SearchChanged(String),
     SubmitSearch,
     SearchPage(bool),
+    /// Search result tab (messages, media, links, files).
+    SearchTab(super::search::SearchTab),
+    /// Search order: `true` = oldest first.
+    SearchSort(bool),
     CloseSearch,
     /// A notification was clicked.
     OpenChannel(ChannelId),
@@ -223,6 +227,10 @@ pub enum Ui {
     Unpin(ChannelId, MessageId),
     InboxMore,
     InboxGuildOnly(bool),
+    /// Inbox tab (Mentions / Unread).
+    InboxTab(super::panels::InboxTab),
+    /// Hide or show one kind of mention in the inbox.
+    InboxFilter(super::panels::InboxFilter),
     /// Server administration (dropdown, Server Settings).
     Admin(super::guild_admin::AdminUi),
     /// Image menu / viewer actions (copy, save, link).

@@ -487,6 +487,14 @@ impl App {
                 };
                 self.run_search(off)
             }
+            Ui::SearchTab(t) => {
+                self.search.tab = t;
+                self.run_search(0)
+            }
+            Ui::SearchSort(oldest) => {
+                self.search.oldest_first = oldest;
+                self.run_search(0)
+            }
             Ui::CloseSearch => {
                 self.search.close();
                 self.sync_members()
@@ -1394,21 +1402,37 @@ impl App {
             return Task::none();
         };
         // `from:name`, `has:image`, `in:#channel` become API filters.
-        let parsed = match self.parse_search(&query) {
+        let mut parsed = match self.parse_search(&query) {
             Ok(q) => q,
             Err(e) => {
                 self.search.finish(generation, Err(e));
                 return Task::none();
             }
         };
+        if let Some(h) = self.search.tab.has().filter(|h| !parsed.has.contains(h)) {
+            parsed.has.push(h);
+        }
+        let oldest_first = self.search.oldest_first;
         if self.cfg.mock {
-            let page = mock_search(&self.chat, scope, &parsed, offset);
+            let mut page = mock_search(&self.chat, scope, &parsed, 0);
+            if oldest_first {
+                page.messages.reverse();
+            }
+            page.messages = page
+                .messages
+                .into_iter()
+                .skip(offset as usize)
+                .take(SEARCH_PAGE as usize)
+                .collect();
             self.search.finish(generation, Ok(page));
             return Task::none();
         }
         let rest = self.rest.clone();
         Task::perform(
-            async move { rest.search_query(scope, &parsed, offset).await },
+            async move {
+                rest.search_query_sorted(scope, &parsed, offset, oldest_first)
+                    .await
+            },
             move |r| {
                 Message::Done(Done::Search {
                     generation,
