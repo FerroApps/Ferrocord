@@ -685,6 +685,7 @@ pub fn switcher(app: &App) -> Option<El<'_>> {
                 _ => icon(Icon::Hash, 20.0, p.channel_icon),
             },
             SwitchTarget::User(u) => person_icon(app, Some(u), &h.label),
+            SwitchTarget::Voice(_) => icon(Icon::Volume2, 20.0, p.channel_icon),
             SwitchTarget::Guild(g) => {
                 initials_circle(&p, &h.label, theme::default_avatar_color(g.0), 20.0)
             }

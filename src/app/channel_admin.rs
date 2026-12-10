@@ -29,6 +29,8 @@ pub enum ChannelUi {
         parent: Option<ChannelId>,
         category: bool,
     },
+    /// "Duplicate Channel": the create dialog filled in from a channel.
+    Duplicate(ChannelId),
     CreateKind(NewKind),
     CreateName(String),
     CreateParent(ParentChoice),
@@ -314,6 +316,33 @@ impl App {
                     },
                     name: String::new(),
                     parent: if category { None } else { parent },
+                    busy: false,
+                    error: None,
+                }));
+                iced::widget::operation::focus(crate::ui::channel_admin::create_name_id())
+            }
+            ChannelUi::Duplicate(c) => {
+                let Some(ch) = self.chat.channels.get(&c).cloned() else {
+                    return Task::none();
+                };
+                let kind = match ch.kind {
+                    ChannelKind::Text => NewKind::Text,
+                    ChannelKind::Voice => NewKind::Voice,
+                    _ => return Task::none(),
+                };
+                let Some(guild) = ch.guild_id else {
+                    return Task::none();
+                };
+                self.close_overlays();
+                if !self.can_manage_channels(guild) {
+                    return Task::none();
+                }
+                let name = format!("{}-copy", ch.name.unwrap_or_default());
+                self.channel_dialog = Some(ChannelDialog::Create(CreateForm {
+                    guild,
+                    kind,
+                    name: name.chars().take(NAME_MAX).collect(),
+                    parent: ch.parent_id,
                     busy: false,
                     error: None,
                 }));
@@ -756,6 +785,22 @@ mod tests {
         let before = a.chat.channels[&Snowflake(212)].position;
         cu(&mut a, ChannelUi::Move(Snowflake(212), -1));
         assert_eq!(a.chat.channels[&Snowflake(212)].position, before);
+    }
+
+    #[test]
+    fn duplicating_a_channel_prefills_the_create_dialog() {
+        let mut a = app();
+        cu(&mut a, ChannelUi::Duplicate(Snowflake(412)));
+        let Some(ChannelDialog::Create(f)) = &a.channel_dialog else {
+            panic!("no dialog");
+        };
+        assert_eq!(f.name, "help-copy");
+        assert_eq!(f.kind, NewKind::Text);
+        assert_eq!(f.parent, a.chat.channels[&Snowflake(412)].parent_id);
+        // A category cannot be duplicated this way.
+        let mut a = app();
+        cu(&mut a, ChannelUi::Duplicate(Snowflake(410)));
+        assert!(a.channel_dialog.is_none());
     }
 
     #[test]

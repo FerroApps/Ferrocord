@@ -21,6 +21,8 @@ pub enum AdminUi {
     /// Header chevron: opens (or closes) the server dropdown.
     ToggleMenu(GuildId),
     OpenInvite(GuildId),
+    /// "Invite to Channel": the invite is made for this channel.
+    OpenInviteTo(GuildId, ChannelId),
     CopyInvite,
     OpenSettings(GuildId),
     CloseSettings,
@@ -242,7 +244,8 @@ impl App {
                 }
                 Task::none()
             }
-            AdminUi::OpenInvite(g) => self.open_invite(g),
+            AdminUi::OpenInvite(g) => self.open_invite(g, None),
+            AdminUi::OpenInviteTo(g, c) => self.open_invite(g, Some(c)),
             AdminUi::CopyInvite => {
                 let Some(AdminDialog::Invite(i)) = self.admin.dialog.as_mut() else {
                     return Task::none();
@@ -359,12 +362,12 @@ impl App {
         self.rail.menu = None;
     }
 
-    fn open_invite(&mut self, g: GuildId) -> Task<Message> {
+    fn open_invite(&mut self, g: GuildId, wanted: Option<ChannelId>) -> Task<Message> {
         self.close_menus();
-        let pref = match self.view {
+        let pref = wanted.or(match self.view {
             View::Guild { guild, channel } if guild == g => channel,
             _ => None,
-        };
+        });
         let Some(channel) = self.chat.invite_channel(g, pref) else {
             self.toast = Some(tr("You cannot create invites in this server.").into());
             return Task::none();
