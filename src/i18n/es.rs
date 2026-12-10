@@ -762,6 +762,23 @@ pub static ES: &[(&str, &str)] = &[
         "Open Ferrocord when I log in",
         "Abrir Ferrocord al iniciar sesión",
     ),
+    ("LINKS", "ENLACES"),
+    (
+        "Open discord:// links with Ferrocord",
+        "Abrir los enlaces discord:// con Ferrocord",
+    ),
+    (
+        "Registers Ferrocord for your Windows user; turning this off restores what was there before. The official Discord app takes these links back when it starts.",
+        "Registra Ferrocord para tu usuario de Windows; al desactivarlo se restaura lo que había. La app oficial de Discord recupera estos enlaces cuando se abre.",
+    ),
+    (
+        "That link cannot be opened with this account.",
+        "Ese enlace no se puede abrir con esta cuenta.",
+    ),
+    (
+        "Registering the link handler is only supported on Windows",
+        "Registrar el gestor de enlaces solo es posible en Windows",
+    ),
     ("Log Out", "Cerrar sesión"),
     ("Edit", "Editar"),
     ("My Account", "Mi cuenta"),

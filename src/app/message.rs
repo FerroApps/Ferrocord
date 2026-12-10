@@ -211,6 +211,9 @@ pub enum Ui {
     /// Tray "Mute notifications" / settings toggle.
     ToggleMuted,
     ToggleAutostart,
+    ToggleLinkHandler,
+    /// A `discord://` link handed over by the system.
+    OpenDeepLink(String),
     /// "Reduce motion": no avatar, emoji, decoration or effect animation.
     ToggleReduceMotion,
     /// "Play GIFs automatically" in messages.
@@ -348,6 +351,10 @@ pub enum Done {
     AutostartChanged(Result<bool, String>),
     /// Initial autostart state read from disk.
     AutostartLoaded(bool),
+    /// `discord://` registration written or restored: the resulting state.
+    LinkHandlerChanged(Result<bool, String>),
+    /// Initial `discord://` registration read from the registry.
+    LinkHandlerLoaded(bool),
     FontsLoaded,
     /// Keyring read: `Ok(true)` if a token was found (it is moved into the
     /// app through `TokenReady`, never through a cloned message).

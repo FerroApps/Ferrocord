@@ -12,6 +12,7 @@ pub mod compose;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
+pub mod deeplink;
 pub mod dms;
 pub mod dnd;
 pub mod embeds;
@@ -256,6 +257,8 @@ pub struct App {
     toast_generation: u64,
     /// Masked link waiting for confirmation ("Leaving Ferrocord").
     pub pending_link: Option<String>,
+    /// A `discord://` link waiting for the account's data.
+    pending_deep_link: Option<deeplink::Target>,
     /// Image shown full-window (a click on a chat image or GIF).
     pub lightbox: Option<lightbox::Lightbox>,
     /// Zoom factor of the open viewer.
@@ -283,6 +286,8 @@ pub struct App {
     pub prefs: Prefs,
     /// "Open at login" (the autostart file exists).
     pub autostart: bool,
+    /// `discord://` links are registered to Ferrocord (Windows).
+    pub link_handler: bool,
     pub settings_open: bool,
     /// User Settings screen: categories, synced and local settings.
     pub settings: settings::SettingsState,
@@ -514,6 +519,7 @@ impl App {
             toast: None,
             toast_generation: 0,
             pending_link: None,
+            pending_deep_link: None,
             lightbox: None,
             lightbox_zoom: 1.0,
             previews: Default::default(),
@@ -530,6 +536,7 @@ impl App {
             geometry: None,
             prefs,
             autostart: false,
+            link_handler: false,
             settings_open: false,
             settings: settings::SettingsState::new(local_settings),
             anim: anim::AnimState::default(),
@@ -606,6 +613,21 @@ impl App {
                 Message::Done(Done::TokenRestored(r.map_err(|e| e.user_message())))
             })
         };
+        let link_handler = if app.cfg.mock || !tray::protocol::SUPPORTED {
+            Task::none()
+        } else {
+            Task::perform(
+                async { tokio::task::spawn_blocking(tray::protocol::current).await },
+                |r| Message::Done(Done::LinkHandlerLoaded(r.unwrap_or(false))),
+            )
+        };
+        app.pending_deep_link = app.cfg.open_link.as_deref().and_then(deeplink::parse);
+        // Mock data is already there; an account waits for READY.
+        let link = if app.cfg.mock {
+            app.follow_pending_link(true)
+        } else {
+            Task::none()
+        };
         let sweep = app.sweep_videos();
         let plugins = app.boot_plugins();
         let hang = if app.cfg.mock_hang {
@@ -634,7 +656,9 @@ impl App {
                 fonts,
                 restore,
                 autostart,
+                link_handler,
                 sweep,
+                link,
                 plugins,
                 updater,
                 hang,
@@ -1588,8 +1612,13 @@ impl App {
                 self.lightbox = None;
                 Task::none()
             }
+            Ui::OpenDeepLink(link) => self.open_deep_link(&link),
             Ui::OpenUrl(url) => {
                 self.pending_link = None;
+                // A channel link this account can show stays in the app.
+                if let Some(task) = deeplink::parse(&url).and_then(|t| self.follow_target(t)) {
+                    return task;
+                }
                 if !(url.starts_with("https://") || url.starts_with("http://")) || self.cfg.mock {
                     return Task::none();
                 }
@@ -1636,7 +1665,8 @@ impl App {
             | Ui::ToggleCloseToTray
             | Ui::ToggleStartMinimized
             | Ui::ToggleMuted
-            | Ui::ToggleAutostart => self.update_background(u),
+            | Ui::ToggleAutostart
+            | Ui::ToggleLinkHandler => self.update_background(u),
             Ui::Tick => {
                 self.chat.prune_typing(now_ms());
                 Task::none()
@@ -2243,6 +2273,7 @@ impl App {
             tasks.push(self.update_ui(Ui::SelectGuild(guild.id)));
         }
         if matches!(ev, Event::Ready(_)) {
+            tasks.push(self.follow_pending_link(true));
             // Re-sync the open channel after (re)connect.
             if let Some(c) = self.open_channel() {
                 if !self.chat.channels.contains_key(&c) {
@@ -2316,6 +2347,17 @@ impl App {
             Done::AutostartChanged(r) => {
                 match r {
                     Ok(on) => self.autostart = on,
+                    Err(e) => self.toast = Some(e),
+                }
+                Task::none()
+            }
+            Done::LinkHandlerLoaded(on) => {
+                self.link_handler = on;
+                Task::none()
+            }
+            Done::LinkHandlerChanged(r) => {
+                match r {
+                    Ok(on) => self.link_handler = on,
                     Err(e) => self.toast = Some(e),
                 }
                 Task::none()
@@ -3136,8 +3178,10 @@ impl App {
         if self.cfg.tray {
             subs.push(Subscription::run(tray::events).map(Message::Tray));
             subs.push(
-                Subscription::run(tray::instance::show_requests)
-                    .map(|()| Message::Ui(Ui::ShowWindow)),
+                Subscription::run(tray::instance::requests).map(|r| match r {
+                    tray::instance::Request::Show => Message::Ui(Ui::ShowWindow),
+                    tray::instance::Request::Open(link) => Message::Ui(Ui::OpenDeepLink(link)),
+                }),
             );
         }
         if let Some(p) = self.plugin_subscription() {

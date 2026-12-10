@@ -8,6 +8,7 @@
 //!   mention count on the taskbar button.
 //! * `stub` (other platforms): no tray; closing the window quits. Not
 //!   implemented on macOS.
+//! * `protocol`: the opt-in `discord://` handler registration (Windows).
 //! * `autostart`: the XDG autostart entry written by the settings toggle.
 //! * `instance`: single-instance lock; a second launch asks the first one to
 //!   show its window.
@@ -19,6 +20,7 @@ pub mod badge;
 pub mod instance;
 pub mod menu;
 pub mod model;
+pub mod protocol;
 
 #[cfg(any(target_os = "linux", windows))]
 mod icon;

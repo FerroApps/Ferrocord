@@ -1,15 +1,47 @@
 //! Single-instance lock. The first process owns a Unix socket (Linux, macOS)
 //! or a named mutex plus a hidden window (Windows); a second launch sends it
-//! `show` and exits, so there is never a second tray icon and launching
-//! again brings the window back.
+//! a [`Request`] and exits, so there is never a second tray icon, launching
+//! again brings the window back and `discord://` links reach the running app.
 
 use std::path::PathBuf;
 
 /// Outcome of trying to become the one running instance.
 pub enum Role {
     Primary(Primary),
-    /// Another instance is running; it has been asked to show its window.
+    /// Another instance is running; it has been given the request.
     Secondary,
+}
+
+/// What a second launch asks of the running one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    /// Show the window.
+    Show,
+    /// Show the window and follow a `discord://` link.
+    Open(String),
+}
+
+/// Longest request line, in bytes.
+const MAX_REQUEST: usize = 512;
+
+impl Request {
+    fn line(&self) -> String {
+        match self {
+            Self::Show => "show".to_owned(),
+            Self::Open(link) => format!("open {link}"),
+        }
+    }
+
+    /// Only these two forms are understood; anything else is ignored.
+    fn parse(line: &str) -> Option<Self> {
+        let line = line.trim();
+        if line == "show" {
+            return Some(Self::Show);
+        }
+        line.strip_prefix("open ")
+            .filter(|l| l.starts_with("discord://") && !l.contains(char::is_whitespace))
+            .map(|l| Self::Open(l.to_owned()))
+    }
 }
 
 /// Held by the running instance; `serve` starts answering second launches.
@@ -42,15 +74,18 @@ pub fn release() {
     imp::release();
 }
 
-/// Wakes the app when a second launch asked for the window.
-static SHOW_REQUESTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// Wakes the app when a second launch sent a request.
+static REQUESTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// The link of the last unhandled [`Request::Open`].
+static LINK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
-/// A stream with one item per "show the window" request from a second
-/// launch (requests made before the first poll are not lost).
-pub fn show_requests() -> impl futures::Stream<Item = ()> + Send + 'static {
+/// A stream with one item per request from a second launch (requests made
+/// before the first poll are not lost).
+pub fn requests() -> impl futures::Stream<Item = Request> + Send + 'static {
     futures::stream::unfold((), |()| async {
-        SHOW_REQUESTED.notified().await;
-        Some(((), ()))
+        REQUESTED.notified().await;
+        let link = LINK.lock().ok().and_then(|mut l| l.take());
+        Some((link.map_or(Request::Show, Request::Open), ()))
     })
 }
 
@@ -74,12 +109,12 @@ mod imp {
     use std::path::Path;
     use std::time::Duration;
 
-    use super::{Primary, Role, SHOW_REQUESTED};
+    use super::{MAX_REQUEST, Primary, Request, Role};
 
     const IO_TIMEOUT: Duration = Duration::from_secs(1);
 
     /// Tries to become the primary instance on `path`.
-    pub fn acquire_at(path: &Path, ask_to_show: bool) -> std::io::Result<Role> {
+    pub fn acquire_at(path: &Path, request: Option<&Request>) -> std::io::Result<Role> {
         match UnixListener::bind(path) {
             Ok(l) => return primary(path, l),
             Err(e) if e.kind() != std::io::ErrorKind::AddrInUse => return Err(e),
@@ -88,8 +123,8 @@ mod imp {
         match UnixStream::connect(path) {
             Ok(mut s) => {
                 let _ = s.set_write_timeout(Some(IO_TIMEOUT));
-                if ask_to_show {
-                    let _ = s.write_all(b"show\n");
+                if let Some(r) = request {
+                    let _ = s.write_all(format!("{}\n", r.line()).as_bytes());
                 }
                 Ok(Role::Secondary)
             }
@@ -110,9 +145,9 @@ mod imp {
     }
 
     impl Primary {
-        /// Answers second launches on a background thread; `on_show` runs
-        /// once per `show` request.
-        pub fn serve(self, on_show: impl Fn() + Send + 'static) {
+        /// Answers second launches on a background thread; `on_request`
+        /// runs once per request.
+        pub fn serve(self, on_request: impl Fn(Request) + Send + 'static) {
             let Some(listener) = self.listener else {
                 return;
             };
@@ -124,9 +159,11 @@ mod imp {
                         let _ = conn.set_read_timeout(Some(IO_TIMEOUT));
                         let mut line = String::new();
                         // A request is one short line; cap what we read.
-                        let n = BufReader::new(conn.take(16)).read_line(&mut line);
-                        if n.is_ok() && line.trim() == "show" {
-                            on_show();
+                        let n = BufReader::new(conn.take(MAX_REQUEST as u64)).read_line(&mut line);
+                        if n.is_ok()
+                            && let Some(r) = Request::parse(&line)
+                        {
+                            on_request(r);
                         }
                     }
                 });
@@ -134,10 +171,6 @@ mod imp {
                 tracing::warn!(error = %e, "single-instance listener not started");
             }
         }
-    }
-
-    pub fn notify_show() {
-        SHOW_REQUESTED.notify_one();
     }
 }
 
@@ -157,13 +190,11 @@ mod imp {
         SendMessageTimeoutW, WM_COPYDATA,
     };
 
-    use super::{Primary, Role, SHOW_REQUESTED};
+    use super::{MAX_REQUEST, Primary, Request, Role};
     use crate::tray::winmsg::{self, wide};
 
     /// Marks our `WM_COPYDATA` messages ("FERR").
     const MAGIC: usize = 0x4645_5252;
-    /// Longest request accepted.
-    const MAX_REQUEST: u32 = 512;
 
     /// The mutex that makes this process the primary instance.
     static MUTEX: AtomicIsize = AtomicIsize::new(0);
@@ -176,7 +207,7 @@ mod imp {
         }
     }
 
-    pub fn acquire(name: &str, ask_to_show: bool) -> Role {
+    pub fn acquire(name: &str, request: Option<&Request>) -> Role {
         let class = format!("{name}.instance");
         let mutex = wide(&format!(r"Local\{name}"));
         // SAFETY: NUL-terminated name; the last error is read at once.
@@ -194,8 +225,8 @@ mod imp {
         }
         // SAFETY: our own second handle to the other instance's mutex.
         unsafe { CloseHandle(handle) };
-        if ask_to_show {
-            send(&class, "show");
+        if let Some(r) = request {
+            send(&class, &r.line());
         }
         Role::Secondary
     }
@@ -242,11 +273,11 @@ mod imp {
     ///
     /// # Safety
     /// `lp` must be the `LPARAM` of a `WM_COPYDATA` being handled.
-    unsafe fn request<'a>(lp: LPARAM) -> Option<&'a str> {
+    unsafe fn received<'a>(lp: LPARAM) -> Option<&'a str> {
         // SAFETY: per the contract, `lp` points at a COPYDATASTRUCT valid
         // for the duration of the message.
         let data = unsafe { (lp as *const COPYDATASTRUCT).as_ref() }?;
-        if data.dwData != MAGIC || data.cbData > MAX_REQUEST || data.lpData.is_null() {
+        if data.dwData != MAGIC || data.cbData as usize > MAX_REQUEST || data.lpData.is_null() {
             return None;
         }
         // SAFETY: Windows copied `cbData` bytes into this process.
@@ -256,9 +287,9 @@ mod imp {
     }
 
     impl Primary {
-        /// Answers second launches on a background thread; `on_show` runs
-        /// once per `show` request.
-        pub fn serve(self, on_show: impl Fn() + Send + 'static) {
+        /// Answers second launches on a background thread; `on_request`
+        /// runs once per request.
+        pub fn serve(self, on_request: impl Fn(Request) + Send + 'static) {
             let Some(class) = self.class else {
                 return;
             };
@@ -270,8 +301,8 @@ mod imp {
                             return None;
                         }
                         // SAFETY: `lp` belongs to this WM_COPYDATA.
-                        if unsafe { request(lp) } == Some("show") {
-                            on_show();
+                        if let Some(r) = unsafe { received(lp) }.and_then(Request::parse) {
+                            on_request(r);
                         }
                         Some(1)
                     });
@@ -287,38 +318,29 @@ mod imp {
             }
         }
     }
-
-    pub fn notify_show() {
-        SHOW_REQUESTED.notify_one();
-    }
 }
 
 #[cfg(not(any(unix, windows)))]
 mod imp {
-    use super::{Primary, SHOW_REQUESTED};
+    use super::{Primary, Request};
 
     impl Primary {
-        pub fn serve(self, _on_show: impl Fn() + Send + 'static) {}
-    }
-
-    pub fn notify_show() {
-        SHOW_REQUESTED.notify_one();
+        pub fn serve(self, _on_request: impl Fn(Request) + Send + 'static) {}
     }
 }
 
 #[cfg(unix)]
 pub use imp::acquire_at;
 
-/// Becomes the primary instance, or asks the running one to show its window
-/// (`ask_to_show`; false for `--minimized` launches). Failures to use the
-/// socket are logged and treated as "primary": better two instances than
-/// none.
-pub fn acquire(name: &str, ask_to_show: bool) -> Role {
+/// Becomes the primary instance, or hands `request` to the running one
+/// (`None` for a plain `--minimized` launch). Failures to use the lock are
+/// logged and treated as "primary": better two instances than none.
+pub fn acquire(name: &str, request: Option<&Request>) -> Role {
     #[cfg(unix)]
     {
         let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
         let path = socket_path(name, std::env::var_os("XDG_RUNTIME_DIR"), &user);
-        match acquire_at(&path, ask_to_show) {
+        match acquire_at(&path, request) {
             Ok(role) => role,
             Err(e) => {
                 tracing::warn!(error = %e, "single-instance lock unavailable");
@@ -328,18 +350,41 @@ pub fn acquire(name: &str, ask_to_show: bool) -> Role {
     }
     #[cfg(windows)]
     {
-        imp::acquire(name, ask_to_show)
+        imp::acquire(name, request)
     }
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (name, ask_to_show);
+        let _ = (name, request);
         Role::Primary(Primary {})
     }
 }
 
-/// Called by the accept thread of the running instance.
-pub fn request_show_locally() {
-    imp::notify_show();
+/// Called by the listener thread of the running instance.
+pub fn request_locally(request: Request) {
+    if let Request::Open(link) = request
+        && let Ok(mut slot) = LINK.lock()
+    {
+        *slot = Some(link);
+    }
+    REQUESTED.notify_one();
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+
+    #[test]
+    fn requests_round_trip_and_junk_is_ignored() {
+        for r in [
+            Request::Show,
+            Request::Open("discord://-/channels/1/2".into()),
+        ] {
+            assert_eq!(Request::parse(&format!("{}\n", r.line())), Some(r));
+        }
+        assert_eq!(Request::parse("open https://example.com"), None);
+        assert_eq!(Request::parse("open discord://a --screenshot"), None);
+        assert_eq!(Request::parse("quit"), None);
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -363,17 +408,21 @@ mod tests {
     fn second_launch_asks_the_first_to_show() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("a.sock");
-        let Role::Primary(first) = acquire_at(&path, true).unwrap() else {
+        let Role::Primary(first) = acquire_at(&path, Some(&Request::Show)).unwrap() else {
             panic!("first launch must be primary");
         };
         let (tx, rx) = mpsc::channel();
-        first.serve(move || {
-            let _ = tx.send(());
+        first.serve(move |r| {
+            let _ = tx.send(r);
         });
-        assert!(matches!(acquire_at(&path, true).unwrap(), Role::Secondary));
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let link = Request::Open("discord://-/channels/1/2".into());
+        for request in [Request::Show, link] {
+            let role = acquire_at(&path, Some(&request)).unwrap();
+            assert!(matches!(role, Role::Secondary));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), request);
+        }
         // `--minimized` launches do not ask for the window.
-        assert!(matches!(acquire_at(&path, false).unwrap(), Role::Secondary));
+        assert!(matches!(acquire_at(&path, None).unwrap(), Role::Secondary));
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
     }
 
@@ -384,7 +433,10 @@ mod tests {
         // A crashed instance leaves the socket file behind.
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
         assert!(path.exists());
-        assert!(matches!(acquire_at(&path, true).unwrap(), Role::Primary(_)));
+        assert!(matches!(
+            acquire_at(&path, Some(&Request::Show)).unwrap(),
+            Role::Primary(_)
+        ));
     }
 }
 
@@ -397,20 +449,23 @@ mod windows_tests {
     #[test]
     fn second_launch_asks_the_first_to_show() {
         let name = format!("dev.ferro.test.{}", std::process::id());
-        let Role::Primary(first) = acquire(&name, true) else {
+        let Role::Primary(first) = acquire(&name, Some(&Request::Show)) else {
             panic!("first launch must be primary");
         };
         let (tx, rx) = mpsc::channel();
-        first.serve(move || {
-            let _ = tx.send(());
+        first.serve(move |r| {
+            let _ = tx.send(r);
         });
-        assert!(matches!(acquire(&name, true), Role::Secondary));
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let link = Request::Open("discord://-/channels/1/2".into());
+        for request in [Request::Show, link] {
+            assert!(matches!(acquire(&name, Some(&request)), Role::Secondary));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), request);
+        }
         // `--minimized` launches do not ask for the window.
-        assert!(matches!(acquire(&name, false), Role::Secondary));
+        assert!(matches!(acquire(&name, None), Role::Secondary));
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
         release();
-        assert!(matches!(acquire(&name, false), Role::Primary(_)));
+        assert!(matches!(acquire(&name, None), Role::Primary(_)));
         release();
     }
 }

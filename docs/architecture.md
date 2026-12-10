@@ -317,7 +317,15 @@ hidden window that takes `WM_COPYDATA`): a second launch shows the window.
 `tray::autostart`
 writes `~/.config/autostart/dev.ferro.ferrocord.desktop` with `--minimized`.
 Preferences live in SQLite `meta` under `pref.*` (kept on logout). Flags:
-`--minimized`, `--no-tray`.
+`--minimized`, `--no-tray`, `--url <discord://link>`.
+
+**Links into Discord (`app/deeplink.rs`).** A clicked
+`https://discord.com/channels/...` link and a `discord://` one (from `--url`,
+or passed on by a second launch) navigate inside the app when the account's
+data has the target; otherwise a web link opens in the browser. Following a
+link only navigates. On Windows, Advanced → "Open discord:// links with
+Ferrocord" (off by default) registers the handler for the user and restores
+the previous one when turned off (`tray/protocol.rs`).
 
 **Quitting (`App::quit`, `src/shutdown.rs`).** Tray "Quit", Ctrl+Q and a lost
 tray while hidden all end in `App::quit`: the window closes at once, the video
