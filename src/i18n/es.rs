@@ -2527,6 +2527,7 @@ pub static ES: &[(&str, &str)] = &[
     ("AVATAR", "AVATAR"),
     ("Change Avatar", "Cambiar avatar"),
     ("BANNER COLOR", "COLOR DEL BANNER"),
+    ("Choose a color", "Elegir un color"),
     ("Apply", "Aplicar"),
     ("PROFILE BANNER", "BANNER DEL PERFIL"),
     ("Change Banner", "Cambiar banner"),

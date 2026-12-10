@@ -7,6 +7,7 @@ pub mod channel_admin;
 mod channel_settings;
 pub mod chat;
 pub mod clock;
+mod color_picker;
 pub mod components;
 pub mod compose;
 pub mod compose_preview;
