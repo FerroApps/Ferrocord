@@ -3,12 +3,14 @@
 use iced::widget::{Space, button, column, container, pick_list, row, text, text_input};
 use iced::{Alignment, Length, Padding};
 
+use super::color_picker;
 use super::profile::Card;
 use super::settings::{heading, note};
 use super::theme;
 use super::{El, ui};
+use crate::app::color::{parse_hex, theme_pair, to_hex};
 use crate::app::cosmetics::Phase;
-use crate::app::own_profile::{OwnProfileUi, ServerChoice, parse_hex};
+use crate::app::own_profile::{ColorSlot, OwnProfileUi, ServerChoice};
 use crate::app::profile::CARD_W;
 use crate::app::{App, Message, Ui};
 use crate::i18n::tr;
@@ -50,6 +52,18 @@ fn field<'a>(
         .style(theme::input(p, p.bg_app))
 }
 
+/// The sample next to a colour's field.
+fn sample(app: &App, slot: ColorSlot, color: Option<u32>) -> El<'_> {
+    let open = app.own_profile.picker == Some(slot);
+    color_picker::sample(&app.theme, color, open, own(OwnProfileUi::Picker(slot)))
+}
+
+/// The picker of a colour, writing what is picked into its field.
+fn picker(app: &App, color: Option<u32>, msg: fn(String) -> OwnProfileUi) -> El<'_> {
+    let start = color.unwrap_or(theme::PICKER_PRESETS[0]);
+    color_picker::panel(&app.theme, start, color, move |c| own(msg(to_hex(c))))
+}
+
 pub(super) fn pictures(app: &App) -> El<'_> {
     use OwnProfileUi as U;
     let state = &app.own_profile;
@@ -65,11 +79,14 @@ pub(super) fn pictures(app: &App) -> El<'_> {
         }
         buttons.into()
     };
+    let (saved_accent, saved_theme) = app.saved_colors();
+    let accent = parse_hex(&state.accent).or(saved_accent);
     let mut col = column![
         heading(app, tr("AVATAR")),
         image(ProfileImage::Avatar, tr("Change Avatar")),
         heading(app, tr("BANNER COLOR")),
         row![
+            sample(app, ColorSlot::Accent, accent),
             field(app, "#5865F2", &state.accent, U::Accent).width(140),
             action(app, tr("Apply"), U::SaveAccent, true),
             action(app, tr("Remove"), U::RemoveAccent, false),
@@ -78,15 +95,34 @@ pub(super) fn pictures(app: &App) -> El<'_> {
         .align_y(Alignment::Center),
     ]
     .spacing(12);
+    if state.picker == Some(ColorSlot::Accent) {
+        col = col.push(picker(app, accent, U::Accent));
+    }
     if nitro {
+        let colors = theme_pair(
+            parse_hex(&state.theme_primary),
+            parse_hex(&state.theme_accent),
+            saved_theme,
+        );
+        let (first, second) = (colors.map(|c| c.0), colors.map(|c| c.1));
         col = col
             .push(heading(app, tr("PROFILE BANNER")))
             .push(image(ProfileImage::Banner, tr("Change Banner")))
             .push(heading(app, tr("PROFILE THEME")))
             .push(
                 row![
-                    field(app, "#5865F2", &state.theme_primary, U::ThemePrimary).width(140),
-                    field(app, "#EB459E", &state.theme_accent, U::ThemeAccent).width(140),
+                    row![
+                        sample(app, ColorSlot::ThemePrimary, first),
+                        field(app, "#5865F2", &state.theme_primary, U::ThemePrimary).width(140),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                    row![
+                        sample(app, ColorSlot::ThemeAccent, second),
+                        field(app, "#EB459E", &state.theme_accent, U::ThemeAccent).width(140),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
                     action(app, tr("Apply"), U::SaveTheme, true),
                     action(app, tr("Remove"), U::RemoveTheme, false),
                 ]
@@ -94,6 +130,15 @@ pub(super) fn pictures(app: &App) -> El<'_> {
                 .align_y(Alignment::Center)
                 .wrap(),
             );
+        match state.picker {
+            Some(ColorSlot::ThemePrimary) => {
+                col = col.push(picker(app, first, U::ThemePrimary));
+            }
+            Some(ColorSlot::ThemeAccent) => {
+                col = col.push(picker(app, second, U::ThemeAccent));
+            }
+            _ => {}
+        }
     } else {
         col = col.push(note(app, tr("Banners and profile themes need Nitro.")));
     }
@@ -214,9 +259,11 @@ pub(super) fn preview(app: &App) -> Option<El<'_>> {
     let mut colors = profile.and_then(|pr| pr.theme_colors);
     if server.is_none() {
         accent = parse_hex(&state.accent).or(accent);
-        let first = parse_hex(&state.theme_primary).or(colors.map(|c| c.0));
-        let second = parse_hex(&state.theme_accent).or(colors.map(|c| c.1));
-        colors = first.zip(second);
+        colors = theme_pair(
+            parse_hex(&state.theme_primary),
+            parse_hex(&state.theme_accent),
+            colors,
+        );
     }
     // A server's own banner stays over a new main one.
     let server_banner = profile.is_some_and(|pr| pr.banner_guild.is_some());

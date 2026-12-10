@@ -4,6 +4,7 @@
 use iced::Task;
 use iced::widget::image::Handle;
 
+use super::color::{parse_hex, theme_pair};
 use super::settings::Category;
 use super::{App, Done, Message, profile};
 use crate::i18n::{tr, trf};
@@ -90,8 +91,18 @@ impl std::fmt::Debug for PendingImage {
     }
 }
 
+/// A colour of the main profile with its own field and picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorSlot {
+    Accent,
+    ThemePrimary,
+    ThemeAccent,
+}
+
 #[derive(Debug, Default)]
 pub struct OwnProfileState {
+    /// The colour whose picker is open.
+    pub picker: Option<ColorSlot>,
     /// A change is on its way.
     pub busy: bool,
     pub accent: String,
@@ -125,14 +136,6 @@ impl OwnProfileState {
     }
 }
 
-/// `#RRGGBB` (the `#` is optional).
-pub fn parse_hex(s: &str) -> Option<u32> {
-    let s = s.trim().trim_start_matches('#');
-    (s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| u32::from_str_radix(s, 16).ok())
-        .flatten()
-}
-
 #[derive(Debug, Clone)]
 pub enum OwnProfileUi {
     PickImage(ProfileImage),
@@ -141,6 +144,8 @@ pub enum OwnProfileUi {
     /// Which profile the preview shows: the server one or the main one.
     Preview(bool),
     RemoveImage(ProfileImage),
+    /// Opens the picker of a colour, or closes it if it is open.
+    Picker(ColorSlot),
     Accent(String),
     SaveAccent,
     RemoveAccent,
@@ -201,6 +206,7 @@ impl App {
         let shown = match &u {
             U::PickImage(_)
             | U::RemoveImage(_)
+            | U::Picker(_)
             | U::Accent(_)
             | U::ThemePrimary(_)
             | U::ThemeAccent(_) => self.show_preview(false),
@@ -227,6 +233,10 @@ impl App {
                 }
                 self.send_profile_image(which, None)
             }
+            U::Picker(slot) => {
+                state.picker = (state.picker != Some(slot)).then_some(slot);
+                Task::none()
+            }
             U::Accent(s) => {
                 state.accent = s.chars().take(7).collect();
                 Task::none()
@@ -244,13 +254,10 @@ impl App {
                 None => self.bad_color(),
             },
             U::RemoveAccent => self.send_accent(None),
-            U::SaveTheme => {
-                let a = parse_hex(&state.theme_primary);
-                match a.zip(parse_hex(&state.theme_accent)) {
-                    Some(c) => self.send_theme(Some(c)),
-                    None => self.bad_color(),
-                }
-            }
+            U::SaveTheme => match self.theme_to_save() {
+                Some(c) => self.send_theme(Some(c)),
+                None => self.bad_color(),
+            },
             U::RemoveTheme => self.send_theme(None),
             U::Server(choice) => self.open_server_profile(choice),
             U::ServerNick(s) => {
@@ -274,6 +281,33 @@ impl App {
             U::SaveServer => self.save_server_profile(),
         };
         Task::batch([shown, task])
+    }
+
+    /// Your saved accent and theme colours.
+    pub fn saved_colors(&self) -> (Option<u32>, Option<(u32, u32)>) {
+        let Some(me) = self.chat.me.as_ref() else {
+            return (None, None);
+        };
+        let profile = self.profiles.get((me.id, None));
+        (
+            profile.and_then(|p| p.accent_color).or(me.accent_color),
+            profile.and_then(|p| p.theme_colors),
+        )
+    }
+
+    /// `None`: neither field was filled, or one is not a colour.
+    fn theme_to_save(&self) -> Option<(u32, u32)> {
+        let read = |s: &str| {
+            if s.trim().is_empty() {
+                Some(None)
+            } else {
+                parse_hex(s).map(Some)
+            }
+        };
+        let first = read(&self.own_profile.theme_primary)?;
+        let second = read(&self.own_profile.theme_accent)?;
+        first.or(second)?;
+        theme_pair(first, second, self.saved_colors().1)
     }
 
     fn bad_color(&mut self) -> Task<Message> {
@@ -544,15 +578,6 @@ mod tests {
     use crate::app::Ui;
     use crate::app::settings::SettingsUi;
 
-    #[test]
-    fn colors_are_six_hex_digits() {
-        assert_eq!(parse_hex("#5865F2"), Some(0x5865F2));
-        assert_eq!(parse_hex(" 000000 "), Some(0));
-        assert_eq!(parse_hex("#fff"), None);
-        assert_eq!(parse_hex("+12345"), None);
-        assert_eq!(parse_hex("zzzzzz"), None);
-    }
-
     fn settings_on_profiles() -> App {
         let mut a = App::boot(crate::config::Config::for_tests()).0;
         let _ = a.update(Message::Ui(Ui::OpenSettings));
@@ -585,6 +610,26 @@ mod tests {
         assert_eq!(a.own_preview_key(), Some((me, Some(guild))));
         let _ = a.update(Message::Ui(Ui::Escape));
         assert_eq!(a.own_preview_key(), None);
+    }
+
+    #[test]
+    fn picked_colors_wait_for_apply() {
+        let mut a = settings_on_profiles();
+        edit(&mut a, OwnProfileUi::Picker(ColorSlot::Accent));
+        assert_eq!(a.own_profile.picker, Some(ColorSlot::Accent));
+        edit(&mut a, OwnProfileUi::Accent("#112233".into()));
+        let _ = crate::ui::view(&a);
+        assert!(!a.own_profile.busy);
+        assert_ne!(a.saved_colors().0, Some(0x112233));
+        edit(&mut a, OwnProfileUi::Picker(ColorSlot::Accent));
+        assert_eq!(a.own_profile.picker, None);
+
+        assert_eq!(a.theme_to_save(), None);
+        edit(&mut a, OwnProfileUi::ThemePrimary("#445566".into()));
+        let pair = a.theme_to_save().unwrap();
+        assert_eq!(pair.0, 0x445566);
+        edit(&mut a, OwnProfileUi::ThemeAccent("#77".into()));
+        assert_eq!(a.theme_to_save(), None);
     }
 
     #[test]
