@@ -1,6 +1,6 @@
 [package]
 name = "ferrocord"
-version = "0.23.15"
+version = "0.23.16"
 edition = "2024"
 rust-version = "1.88"
 description = "Lightweight native Discord desktop client (unofficial)"
