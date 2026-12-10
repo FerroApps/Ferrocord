@@ -6,6 +6,7 @@
 
 use crate::i18n::tr;
 use chrono::{DateTime, Local};
+use iced::widget::image::Handle;
 use iced::widget::{Space, column, container, image, row, scrollable, text};
 use iced::{Alignment, Background, Border, Color, Gradient, Length, Padding, Point, Radians, Size};
 
@@ -31,7 +32,8 @@ const BADGE: f32 = 22.0;
 pub fn popout(app: &App) -> Option<(El<'_>, Point)> {
     let (po, profile) = app.open_profile()?;
     let user = known_user(app, po.user, profile);
-    let card = card(app, &user, profile, po.guild, CARD_W, true);
+    let data = Card::of(app, user, profile, po.guild);
+    let card = card(app, &data, CARD_W, true);
     Some((card, po.at))
 }
 
@@ -40,8 +42,9 @@ pub fn panel<'a>(app: &'a App, u: &User) -> El<'a> {
     let profile = app.profiles.get((u.id, None));
     let user = known_user(app, u.id, profile);
     let w = super::members::WIDTH;
+    let data = Card::of(app, user, profile, None);
     super::smooth_scroll::smooth(
-        scrollable(card(app, &user, profile, None, w, false))
+        scrollable(card(app, &data, w, false))
             .direction(scrollable::Direction::Vertical(
                 scrollable::Scrollbar::new().width(4).scroller_width(4),
             ))
@@ -63,24 +66,66 @@ fn known_user(app: &App, id: UserId, profile: Option<&Profile>) -> User {
         })
 }
 
-fn card<'a>(
-    app: &'a App,
-    user: &User,
-    profile: Option<&Profile>,
-    guild: Option<GuildId>,
-    width: f32,
-    effects: bool,
-) -> El<'a> {
+/// What a profile card shows. The popout and the DM panel take it from the
+/// fetched profile; the settings preview overlays what is being edited.
+pub(super) struct Card<'p> {
+    pub user: User,
+    pub profile: Option<&'p Profile>,
+    pub guild: Option<GuildId>,
+    pub name: String,
+    pub pronouns: String,
+    pub bio: String,
+    pub accent: Option<u32>,
+    pub theme: Option<(u32, u32)>,
+    /// Chosen pictures that are not uploaded yet.
+    pub new_avatar: Option<Handle>,
+    pub new_banner: Option<Handle>,
+    /// Your own card in the settings: no call button, nothing mutual.
+    pub preview: bool,
+}
+
+impl<'p> Card<'p> {
+    fn of(app: &App, user: User, profile: Option<&'p Profile>, guild: Option<GuildId>) -> Self {
+        // Inside a server the nickname is the main name (the username is
+        // shown below), like the official popout.
+        let name = app
+            .chat
+            .nick(guild, user.id)
+            .or_else(|| {
+                guild
+                    .and(profile)
+                    .and_then(|pr| pr.nick.as_deref())
+                    .filter(|n| !n.is_empty())
+            })
+            .unwrap_or_else(|| user.display_name())
+            .to_owned();
+        Card {
+            name,
+            pronouns: profile.map(|pr| pr.pronouns.clone()).unwrap_or_default(),
+            bio: profile.map(|pr| pr.bio.clone()).unwrap_or_default(),
+            accent: profile.and_then(|pr| pr.accent_color).or(user.accent_color),
+            theme: profile.and_then(|pr| pr.theme_colors),
+            new_avatar: None,
+            new_banner: None,
+            preview: false,
+            user,
+            profile,
+            guild,
+        }
+    }
+}
+
+/// `effects` frames the card and draws the profile effect over it.
+pub(super) fn card<'a>(app: &'a App, c: &Card<'_>, width: f32, effects: bool) -> El<'a> {
     let p = app.theme.palette;
-    let colors = profile.and_then(|pr| pr.theme_colors);
+    let colors = c.theme;
     let base_bg = colors.map_or(p.bg_elevated, |(a, _)| darken(theme::from_int(a), 0.55));
-    let content = body(app, user, profile, guild, width, base_bg);
+    let content = body(app, c, width, base_bg);
     // The overlay slot always exists (empty when there is no effect) so the
     // tree keeps its shape while effects load.
-    let overlay: El<'a> = if effects {
-        effect_overlay(app, width)
-    } else {
-        Space::new().into()
+    let overlay: El<'a> = match c.profile {
+        Some(pr) if effects => effect_overlay(app, pr, width),
+        _ => Space::new().into(),
     };
     let radius = if effects { RADIUS } else { 0.0 };
     let bg = move |_: &iced::Theme| container::Style {
@@ -112,21 +157,20 @@ fn darken(c: Color, amount: f32) -> Color {
     Color::from_rgb(c.r * k, c.g * k, c.b * k)
 }
 
-fn body<'a>(
-    app: &'a App,
-    user: &User,
-    profile: Option<&Profile>,
-    guild: Option<GuildId>,
-    width: f32,
-    ring: Color,
-) -> El<'a> {
+fn body<'a>(app: &'a App, c: &Card<'_>, width: f32, ring: Color) -> El<'a> {
     let p = app.theme.palette;
-    let colors = profile.and_then(|pr| pr.theme_colors);
+    let (user, profile, guild) = (&c.user, c.profile, c.guild);
 
     // Banner or accent colour.
     let banner_h = banner_height(width);
     let banner_anim = profile.and_then(|pr| app.banner_anim(pr));
-    let banner: El<'a> = if let Some(a) = banner_anim {
+    let banner: El<'a> = if let Some(h) = &c.new_banner {
+        image(h.clone())
+            .width(Length::Fill)
+            .height(banner_h)
+            .content_fit(iced::ContentFit::Fill)
+            .into()
+    } else if let Some(a) = banner_anim {
         let (epoch, playing) = app.anim_clock(Phase::Popout);
         super::anim_image::anim_image(a.clone(), epoch, playing, width, banner_h).into()
     } else {
@@ -139,51 +183,47 @@ fn body<'a>(
                 .content_fit(iced::ContentFit::Fill)
                 .into(),
             None => {
-                let c = profile
-                    .and_then(|pr| pr.accent_color)
-                    .or(user.accent_color)
+                let color = c
+                    .accent
+                    .or(c.theme.map(|(a, _)| a))
                     .map(theme::from_int)
-                    .or(colors.map(|(a, _)| theme::from_int(a)))
                     .unwrap_or(p.accent);
                 container(Space::new())
                     .width(Length::Fill)
                     .height(banner_h)
-                    .style(theme::bg(c))
+                    .style(theme::bg(color))
                     .into()
             }
         }
     };
     let presence = app.chat.presence_of(user.id);
-    let avatar = with_presence(
-        app,
-        cosmetics::avatar_decorated(app, user, AVATAR, Phase::Popout),
-        AVATAR,
-        presence,
-        ring,
-    );
+    let face: El<'a> = match &c.new_avatar {
+        Some(h) => {
+            let base = image(h.clone())
+                .width(AVATAR)
+                .height(AVATAR)
+                .border_radius(AVATAR / 2.0);
+            match cosmetics::decoration(app, user, AVATAR, Phase::Popout) {
+                Some(d) => iced::widget::stack![base, d]
+                    .width(AVATAR)
+                    .height(AVATAR)
+                    .into(),
+                None => base.into(),
+            }
+        }
+        None => cosmetics::avatar_decorated(app, user, AVATAR, Phase::Popout),
+    };
+    let avatar = with_presence(app, face, AVATAR, presence, ring);
     let head = iced::widget::stack![
         column![banner, Space::new().height(OVERLAP)].width(Length::Fill),
         container(avatar).padding(Padding::ZERO.top(banner_h - OVERLAP).left(16)),
     ];
 
     // Name, username, pronouns, badges.
-    // Inside a server the nickname is the main name (the username is
-    // shown below), like the official popout.
-    let display = app
-        .chat
-        .nick(guild, user.id)
-        .or_else(|| {
-            guild
-                .and(profile)
-                .and_then(|pr| pr.nick.as_deref())
-                .filter(|n| !n.is_empty())
-        })
-        .unwrap_or_else(|| user.display_name())
-        .to_owned();
     let mut name_row = row![cosmetics::name(
         app,
         user,
-        &display,
+        &c.name,
         20.0,
         INTER_BOLD,
         p.header_text
@@ -206,8 +246,8 @@ fn body<'a>(
         );
     }
     let mut sub = user.username.clone();
-    if let Some(pr) = profile.filter(|pr| !pr.pronouns.is_empty()) {
-        sub = format!("{sub} \u{b7} {}", pr.pronouns);
+    if !c.pronouns.is_empty() {
+        sub = format!("{sub} \u{b7} {}", c.pronouns);
     }
     let mut ident = column![
         name_row,
@@ -249,20 +289,20 @@ fn body<'a>(
     if let Some(a) = cos::headline(acts) {
         sections = sections.push(activity(app, a));
     }
-    if let Some(pr) = profile {
-        if !pr.bio.is_empty() {
-            sections = sections.push(section(
+    if !c.bio.is_empty() {
+        sections = sections.push(section(
+            app,
+            tr("ABOUT ME"),
+            super::markdown::render(
                 app,
-                tr("ABOUT ME"),
-                super::markdown::render(
-                    app,
-                    Snowflake(user.id.0 ^ (1 << 62)),
-                    &pr.bio,
-                    p.text_normal,
-                    14.0,
-                ),
-            ));
-        }
+                Snowflake(user.id.0 ^ (1 << 62)),
+                &c.bio,
+                p.text_normal,
+                14.0,
+            ),
+        ));
+    }
+    if let Some(pr) = profile {
         sections = sections.push(section(
             app,
             tr("MEMBER SINCE"),
@@ -274,10 +314,10 @@ fn body<'a>(
         if !pr.connections.is_empty() {
             sections = sections.push(section(app, tr("CONNECTIONS"), connections(app, pr)));
         }
-        if !pr.mutual_guilds.is_empty() || pr.mutual_friends_count > 0 {
+        if !c.preview && (!pr.mutual_guilds.is_empty() || pr.mutual_friends_count > 0) {
             sections = sections.push(mutual(app, pr));
         }
-    } else {
+    } else if !c.preview {
         sections = sections.push(
             text(tr("Loading profile\u{2026}"))
                 .size(13)
@@ -292,7 +332,7 @@ fn body<'a>(
     // "Call" for someone we have a DM with (the official popout offers a
     // voice call next to the message box).
     let mut ident_col = column![ident].spacing(12);
-    if let Some(dm) = app.dm_with(user.id) {
+    if let Some(dm) = app.dm_with(user.id).filter(|_| !c.preview) {
         let in_call = app.voice.connected_channel() == Some(dm);
         ident_col = ident_col.push(
             iced::widget::button(
@@ -595,12 +635,12 @@ fn connections<'a>(app: &'a App, pr: &Profile) -> El<'a> {
 
 /// The profile-effect layers over the card, scaled so the effect canvas
 /// spans the card width.
-fn effect_overlay<'a>(app: &'a App, width: f32) -> El<'a> {
-    let layers = app.effect_layers();
+fn effect_overlay<'a>(app: &'a App, pr: &Profile, width: f32) -> El<'a> {
+    let layers = app.effect_layers_of(pr);
     if layers.is_empty() {
         return Space::new().into();
     }
-    let (cw, _ch) = app.effect_canvas();
+    let (cw, _ch) = app.effect_canvas(pr);
     let scale = width / cw;
     let mut stack = iced::widget::Stack::new()
         .width(Length::Fill)

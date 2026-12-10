@@ -1027,6 +1027,9 @@ impl App {
             Some(ScreenshotScreen::Settings | ScreenshotScreen::SettingsPage(_))
         );
         self.mock_settings(screen);
+        if self.own_preview_key().is_some() {
+            let _ = self.request_images();
+        }
         self.mock_update_screen(screen);
         self.mock_plugin_screen(screen);
         let _ = self.sync_members();

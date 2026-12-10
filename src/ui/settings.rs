@@ -67,12 +67,32 @@ pub fn view(app: &App) -> El<'_> {
     .width(Length::FillPortion(2))
     .height(Length::Fill)
     .style(theme::bg(p.bg_panel));
+    let mut columns = row![sidebar, content];
+    // A column of its own: it stays in sight while the fields scroll.
+    if preview_beside()
+        && let Some(card) = super::own_profile::preview(app)
+    {
+        columns = columns.push(
+            container(
+                scrollable(container(card).padding(Padding::from([60, 16]).bottom(80)))
+                    .style(theme::thin_scrollbar(p, false))
+                    .height(Length::Fill),
+            )
+            .height(Length::Fill)
+            .style(theme::bg(p.bg_panel)),
+        );
+    }
     opaque(
-        container(row![sidebar, content])
+        container(columns)
             .width(Length::Fill)
             .height(Length::Fill)
             .style(theme::bg(p.bg_panel)),
     )
+}
+
+/// Whether the window has room for the profile preview next to the page.
+fn preview_beside() -> bool {
+    crate::app::input::window_size().width >= theme::SETTINGS_PREVIEW_MIN_WINDOW_W
 }
 
 fn close_button(app: &App) -> El<'_> {
@@ -413,8 +433,14 @@ fn profiles(app: &App) -> El<'_> {
     };
     let username = app.chat.me.as_ref().map_or("", |u| u.username.as_str());
     let bio_len = f.bio.text().trim_end_matches('\n').chars().count();
-    let mut col = page_col()
-        .push(title(app, tr("Profiles")))
+    let mut col = page_col().push(title(app, tr("Profiles")));
+    // A narrow window has no room beside the page.
+    if !preview_beside()
+        && let Some(card) = super::own_profile::preview(app)
+    {
+        col = col.push(card);
+    }
+    col = col
         .push(heading(app, tr("DISPLAY NAME")))
         .push(
             text_input(username, &f.name)

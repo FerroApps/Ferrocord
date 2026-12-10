@@ -7,6 +7,7 @@ use iced::{Alignment, Color, Length, Padding};
 use super::theme::{self, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar_with_presence, cosmetics};
 use crate::app::anim::{Hover, Zone};
+use crate::app::cosmetics::Phase;
 use crate::app::members::{MemberListState, RowMetrics};
 use crate::app::{App, Message, Ui};
 use crate::net::model::*;
@@ -149,7 +150,7 @@ fn member_row<'a>(app: &'a App, m: &'a MemberEntry, guild: Option<&Guild>) -> El
     )
 }
 
-/// Avatar with presence, name and (for bots) a BOT tag: one list row.
+/// One list row, clickable and animating while hovered.
 fn person_row<'a>(
     app: &'a App,
     user: &User,
@@ -157,6 +158,24 @@ fn person_row<'a>(
     color: Color,
     presence: Presence,
     guild: Option<GuildId>,
+) -> El<'a> {
+    let h = Hover::row(user.id, Zone::Members);
+    let content = row_face(app, user, name, color, presence, app.list_phase(h));
+    iced::widget::mouse_area(cosmetics::clickable(content, user, guild))
+        .on_enter(Message::Ui(Ui::HoverEnter(h)))
+        .on_exit(Message::Ui(Ui::HoverLeave(h)))
+        .into()
+}
+
+/// Avatar with presence, name, (for bots) a BOT tag and the nameplate: how
+/// a row looks. The profile preview draws it too.
+pub(super) fn row_face<'a>(
+    app: &'a App,
+    user: &User,
+    name: &str,
+    color: Color,
+    presence: Presence,
+    phase: Phase,
 ) -> El<'a> {
     let p = app.theme.palette;
     let mut name_row = row![cosmetics::name(app, user, name, 16.0, INTER_MEDIUM, color)]
@@ -168,10 +187,9 @@ fn person_row<'a>(
     if user.bot {
         name_row = name_row.push(bot_tag(app));
     }
-    let h = Hover::row(user.id, Zone::Members);
     let content: El<'a> = container(
         row![
-            avatar_with_presence(app, user, 32.0, presence, p.bg_sidebar, app.list_phase(h),),
+            avatar_with_presence(app, user, 32.0, presence, p.bg_sidebar, phase),
             name_row,
         ]
         .spacing(12)
@@ -180,11 +198,7 @@ fn person_row<'a>(
     .padding(Padding::from([6, 8]))
     .width(Length::Fill)
     .into();
-    let content = cosmetics::with_nameplate(app, user, content);
-    iced::widget::mouse_area(cosmetics::clickable(content, user, guild))
-        .on_enter(Message::Ui(Ui::HoverEnter(h)))
-        .on_exit(Message::Ui(Ui::HoverLeave(h)))
-        .into()
+    cosmetics::with_nameplate(app, user, content)
 }
 
 fn bot_tag<'a>(app: &App) -> El<'a> {

@@ -506,7 +506,7 @@ impl Forms {
         self.profile_loaded = true;
     }
 
-    fn bio_text(&self) -> String {
+    pub fn bio_text(&self) -> String {
         // `text()` adds a trailing newline to the last line.
         let t = self.bio.text();
         t.strip_suffix('\n').map(str::to_owned).unwrap_or(t)
@@ -1119,7 +1119,9 @@ impl App {
         };
         let category = self.settings.category();
         let access = self.open_access_page(category);
+        let preview = self.request_images();
         Task::batch([
+            preview,
             self.load_user_settings(),
             self.load_own_profile(),
             plugins,
@@ -1154,6 +1156,11 @@ impl App {
                     self.settings.mic_test = None;
                     let scan = self.on_plugin(super::plugins::PluginMsg::OpenPage);
                     return Task::batch([top, scan]);
+                }
+                if c == Category::Profiles {
+                    self.settings.mic_test = None;
+                    self.access.confirm = None;
+                    return Task::batch([top, self.request_images()]);
                 }
                 if c == Category::Updates {
                     self.settings.mic_test = None;
@@ -1193,11 +1200,11 @@ impl App {
             SettingsUi::SaveLocal => self.save_local_settings(),
             SettingsUi::ProfileName(s) => {
                 forms.name = s.chars().take(NAME_MAX).collect();
-                Task::none()
+                self.show_preview(false)
             }
             SettingsUi::ProfilePronouns(s) => {
                 forms.pronouns = s.chars().take(PRONOUNS_MAX).collect();
-                Task::none()
+                self.show_preview(false)
             }
             SettingsUi::BioAction(a) => {
                 let edit = a.is_edit();
@@ -1206,7 +1213,11 @@ impl App {
                     let cut: String = forms.bio_text().chars().take(BIO_MAX).collect();
                     forms.bio = text_editor::Content::with_text(&cut);
                 }
-                Task::none()
+                if edit {
+                    self.show_preview(false)
+                } else {
+                    Task::none()
+                }
             }
             SettingsUi::ResetProfile => {
                 forms.reset_profile();
@@ -1426,7 +1437,8 @@ impl App {
                             Some(trf(tr("Could not save your profile: {e}"), &[("e", &e)]));
                     }
                 }
-                Task::none()
+                // The preview card needs the forgotten profile again.
+                self.request_images()
             }
         }
     }

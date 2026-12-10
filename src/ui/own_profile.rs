@@ -1,12 +1,15 @@
 //! The picture, colour and per-server parts of Settings > Profiles.
 
-use iced::widget::{Space, button, column, pick_list, row, text, text_input};
+use iced::widget::{Space, button, column, container, pick_list, row, text, text_input};
 use iced::{Alignment, Length, Padding};
 
+use super::profile::Card;
 use super::settings::{heading, note};
 use super::theme;
 use super::{El, ui};
-use crate::app::own_profile::{OwnProfileUi, ServerChoice};
+use crate::app::cosmetics::Phase;
+use crate::app::own_profile::{OwnProfileUi, ServerChoice, parse_hex};
+use crate::app::profile::CARD_W;
 use crate::app::{App, Message, Ui};
 use crate::i18n::tr;
 use crate::net::rest::ProfileImage;
@@ -52,12 +55,15 @@ pub(super) fn pictures(app: &App) -> El<'_> {
     let state = &app.own_profile;
     let nitro = app.chat.premium_type == 2;
     let image = |which: ProfileImage, change: &'static str| -> El<'_> {
-        row![
-            action(app, change, U::PickImage(which), true),
-            action(app, tr("Remove"), U::RemoveImage(which), false),
-        ]
-        .spacing(12)
-        .into()
+        let mut buttons = row![action(app, change, U::PickImage(which), true)].spacing(12);
+        if state.pending(which).is_some() {
+            buttons = buttons
+                .push(action(app, tr("Save"), U::SaveImage(which), true))
+                .push(action(app, tr("Cancel"), U::DiscardImage(which), false));
+        } else {
+            buttons = buttons.push(action(app, tr("Remove"), U::RemoveImage(which), false));
+        }
+        buttons.into()
     };
     let mut col = column![
         heading(app, tr("AVATAR")),
@@ -85,7 +91,8 @@ pub(super) fn pictures(app: &App) -> El<'_> {
                     action(app, tr("Remove"), U::RemoveTheme, false),
                 ]
                 .spacing(12)
-                .align_y(Alignment::Center),
+                .align_y(Alignment::Center)
+                .wrap(),
             );
     } else {
         col = col.push(note(app, tr("Banners and profile themes need Nitro.")));
@@ -154,4 +161,128 @@ pub(super) fn server_profile(app: &App) -> El<'_> {
         );
     }
     col.into()
+}
+
+/// The card as others will see it, with what is being edited and not saved
+/// yet. `None` until we know who you are.
+pub(super) fn preview(app: &App) -> Option<El<'_>> {
+    use OwnProfileUi as U;
+    let t = &app.theme;
+    let p = t.palette;
+    let me = app.chat.me.as_ref()?;
+    let key = app.own_preview_key()?;
+    let state = &app.own_profile;
+    let forms = &app.settings.forms;
+    let server = state.previewed_server();
+    let profile = app.profiles.get(key);
+
+    let mut user = profile.map_or_else(|| me.clone(), |pr| pr.user.clone());
+    user.username = me.username.clone();
+    user.avatar = me.avatar.clone();
+    user.avatar_decoration = user
+        .avatar_decoration
+        .or_else(|| me.avatar_decoration.clone());
+    user.collectibles = user.collectibles.or_else(|| me.collectibles.clone());
+    user.name_style = user.name_style.or_else(|| me.name_style.clone());
+    user.primary_guild = user.primary_guild.or_else(|| me.primary_guild.clone());
+
+    // Until your pronouns and bio arrive the fields are empty, not edited.
+    let edited = forms.profile_loaded || forms.profile_dirty();
+    user.global_name = if edited {
+        Some(forms.name.trim().to_owned()).filter(|n| !n.is_empty())
+    } else {
+        me.global_name.clone()
+    };
+    let mut pronouns = match profile {
+        Some(pr) if !edited => pr.pronouns.clone(),
+        _ => forms.pronouns.trim().to_owned(),
+    };
+    let mut bio = match profile {
+        Some(pr) if !edited => pr.bio.clone(),
+        _ => forms.bio_text(),
+    };
+    let mut name = user.display_name().to_owned();
+    // A server shows its own values where they are set.
+    if let Some(f) = server {
+        let set = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
+        name = set(&f.fields.nick).unwrap_or(name);
+        pronouns = set(&f.fields.pronouns).unwrap_or(pronouns);
+        bio = set(&f.fields.bio).unwrap_or(bio);
+    }
+
+    let mut accent = profile.and_then(|pr| pr.accent_color).or(me.accent_color);
+    let mut colors = profile.and_then(|pr| pr.theme_colors);
+    if server.is_none() {
+        accent = parse_hex(&state.accent).or(accent);
+        let first = parse_hex(&state.theme_primary).or(colors.map(|c| c.0));
+        let second = parse_hex(&state.theme_accent).or(colors.map(|c| c.1));
+        colors = first.zip(second);
+    }
+    // A server's own banner stays over a new main one.
+    let server_banner = profile.is_some_and(|pr| pr.banner_guild.is_some());
+    let card = Card {
+        name,
+        pronouns,
+        bio,
+        accent,
+        theme: colors,
+        new_avatar: state.new_avatar.as_ref().map(|i| i.handle.clone()),
+        new_banner: state
+            .new_banner
+            .as_ref()
+            .filter(|_| !server_banner)
+            .map(|i| i.handle.clone()),
+        preview: true,
+        guild: key.1,
+        profile,
+        user,
+    };
+
+    let mut col = column![heading(app, tr("PREVIEW"))]
+        .spacing(12)
+        .width(CARD_W);
+    if let Some(f) = state.server.as_ref() {
+        let tab = |label: String, on: bool, show_server: bool| -> El<'_> {
+            let color = if on { p.accent_text } else { p.text_normal };
+            let b = button(text(label).size(t.metrics.font_s).color(color))
+                .padding(Padding::from([4, 10]))
+                .on_press(own(U::Preview(show_server)));
+            if on {
+                b.style(theme::primary_button(p)).into()
+            } else {
+                b.style(theme::secondary_button(p)).into()
+            }
+        };
+        col = col.push(
+            row![
+                tab(tr("Main profile").to_owned(), server.is_none(), false),
+                tab(f.server.name.clone(), server.is_some(), true),
+            ]
+            .spacing(8)
+            .wrap(),
+        );
+    }
+    col = col.push(super::profile::card(app, &card, CARD_W, true));
+    // The nameplate only shows in lists.
+    let plated = card
+        .user
+        .collectibles
+        .as_ref()
+        .is_some_and(|c| c.nameplate.is_some());
+    if plated {
+        let face = super::members::row_face(
+            app,
+            &card.user,
+            &card.name,
+            p.text_secondary,
+            app.chat.presence_of(card.user.id),
+            Phase::Still,
+        );
+        col = col.push(
+            container(face)
+                .width(Length::Fill)
+                .style(theme::rounded_bg(p.bg_sidebar, t.metrics.radius_large)),
+        );
+    }
+    Some(col.into())
 }
