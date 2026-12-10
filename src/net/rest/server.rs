@@ -2,10 +2,10 @@
 //! Answers are parsed by the pure helpers below (unit-tested). Names and
 //! reasons are personal data: the types here hide them from `Debug`.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Method, RestClient};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::net::model::*;
 
 impl RestClient {
@@ -15,6 +15,46 @@ impl RestClient {
             .request(Method::GET, &format!("/guilds/{guild}"), None)
             .await?;
         Ok(parse_guild_info(&v))
+    }
+
+    /// `POST /guilds/{g}/emojis` with a `data:` URI.
+    pub async fn create_emoji(
+        &self,
+        guild: GuildId,
+        name: &str,
+        image: &str,
+    ) -> Result<CustomEmoji> {
+        let v = self
+            .request(
+                Method::POST,
+                &format!("/guilds/{guild}/emojis"),
+                Some(json!({ "name": name, "image": image, "roles": [] })),
+            )
+            .await?;
+        serde_json::from_value(v)
+            .map_err(|_| Error::Protocol("emoji answer without an emoji".into()))
+    }
+
+    /// `PATCH /guilds/{g}/emojis/{e}`.
+    pub async fn rename_emoji(&self, guild: GuildId, id: Snowflake, name: &str) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/guilds/{guild}/emojis/{id}"),
+            Some(json!({ "name": name })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `DELETE /guilds/{g}/emojis/{e}`.
+    pub async fn delete_emoji(&self, guild: GuildId, id: Snowflake) -> Result<()> {
+        self.request(
+            Method::DELETE,
+            &format!("/guilds/{guild}/emojis/{id}"),
+            None,
+        )
+        .await
+        .map(|_| ())
     }
 
     /// `GET /guilds/{g}/bans` — up to the first [`BANS_MAX`].
@@ -136,7 +176,6 @@ pub fn parse_guild_info(v: &Value) -> GuildInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn guild_info_is_parsed() {

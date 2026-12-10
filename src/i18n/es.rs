@@ -2742,4 +2742,29 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Manage Members", "Gestionar miembros"),
     ("Nobody has this role.", "Nadie tiene este rol."),
+    ("Choose an emoji image", "Elige una imagen para el emoji"),
+    (
+        "Emoji names need at least 2 letters or numbers.",
+        "Los nombres de emoji necesitan al menos 2 letras o números.",
+    ),
+    (
+        "That file is too large ({kb} KB at most).",
+        "Ese archivo es demasiado grande ({kb} KB como máximo).",
+    ),
+    ("Emoji", "Emojis"),
+    ("Name", "Nombre"),
+    ("Upload Emoji", "Subir emoji"),
+    (
+        "PNG, JPEG, GIF or WebP, 256 KB at most.",
+        "PNG, JPEG, GIF o WebP, 256 KB como máximo.",
+    ),
+    (
+        "This server has no custom emoji.",
+        "Este servidor no tiene emojis propios.",
+    ),
+    ("Delete Emoji", "Eliminar emoji"),
+    (
+        "Delete the emoji {name}? This cannot be undone.",
+        "¿Eliminar el emoji {name}? No se puede deshacer.",
+    ),
 ];

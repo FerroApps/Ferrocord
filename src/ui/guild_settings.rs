@@ -1,17 +1,20 @@
 //! The pages of Server Settings beyond Overview and Roles, and their
 //! confirmations.
 
-use iced::widget::{Space, column, pick_list, row, text, text_input};
+use iced::widget::{Space, column, container, image, pick_list, row, text, text_input};
 use iced::{Alignment, Length};
 
-use super::channel_settings::danger;
-use super::servers::{card, error_line, label, secondary};
+use super::channel_settings::{danger, row_button};
+use super::icons::{Icon, icon};
+use super::servers::{card, error_line, label, primary, secondary};
 use super::settings::{note, title};
 use super::theme::{self, INTER, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::channel_settings::Fetch;
 use crate::app::guild_admin::{IconChange, SettingsForm};
-use crate::app::guild_settings::{AFK_TIMEOUTS, BanUi, Choice, Confirm, OverviewUi, ServerUi};
+use crate::app::guild_settings::{
+    AFK_TIMEOUTS, BanUi, Choice, Confirm, EmojiUi, OverviewUi, ServerUi,
+};
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
 use crate::net::model::*;
@@ -262,10 +265,107 @@ pub(super) fn bans_page(app: &App) -> El<'_> {
     col.into()
 }
 
+/// Side of a picture in a list.
+const THUMB: f32 = 32.0;
+
+/// A small picture, or a placeholder until it is downloaded.
+fn thumb<'a>(app: &'a App, handle: Option<&image::Handle>) -> El<'a> {
+    match handle {
+        Some(h) => image(h.clone()).width(THUMB).height(THUMB).into(),
+        None => container(icon(Icon::Image, 16.0, app.theme.palette.text_muted))
+            .center(THUMB)
+            .into(),
+    }
+}
+
+/// A row with a picture whose name can be edited in place.
+fn asset_row<'a>(
+    app: &'a App,
+    picture: El<'a>,
+    name: &str,
+    renaming: Option<&str>,
+    messages: [Message; 4],
+    on_rename: impl Fn(String) -> Message + 'a,
+) -> El<'a> {
+    let t = &app.theme;
+    let [edit, save, cancel, delete] = messages;
+    let free = !app.admin.server.busy;
+    let r = row![picture].spacing(8).align_y(Alignment::Center);
+    match renaming {
+        Some(new) => r
+            .push(field(app, tr("Name"), new, on_rename).on_submit(save.clone()))
+            .push(row_button(app, Icon::Check, free.then_some(save)))
+            .push(row_button(app, Icon::X, Some(cancel))),
+        None => r
+            .push(
+                text(name.to_owned())
+                    .size(t.metrics.font_m)
+                    .color(t.palette.text_normal)
+                    .width(Length::Fill),
+            )
+            .push(row_button(app, Icon::Pencil, free.then_some(edit)))
+            .push(row_button(app, Icon::Trash, free.then_some(delete))),
+    }
+    .into()
+}
+
+pub(super) fn emojis_page(app: &App, g: GuildId) -> El<'_> {
+    let state = &app.admin.server.emojis;
+    let mut col = column![
+        row![
+            title(app, tr("Emoji")),
+            Space::new().width(Length::Fill),
+            primary(
+                app,
+                tr("Upload Emoji"),
+                (!app.admin.server.busy).then_some(Ui::Server(EmojiUi::Upload.into())),
+            ),
+        ]
+        .align_y(Alignment::Center),
+        note(app, tr("PNG, JPEG, GIF or WebP, 256 KB at most.")),
+        error_line(app, &app.admin.server.error),
+    ]
+    .spacing(12);
+    let emojis = app
+        .chat
+        .guild(g)
+        .map(|x| x.emojis.as_slice())
+        .unwrap_or(&[]);
+    if emojis.is_empty() {
+        col = col.push(note(app, tr("This server has no custom emoji.")));
+    }
+    for e in emojis.iter().take(ROWS_MAX * 2) {
+        let renaming = state
+            .renaming
+            .as_ref()
+            .filter(|(id, _)| *id == e.id)
+            .map(|(_, n)| n.as_str());
+        col = col.push(asset_row(
+            app,
+            thumb(app, app.emoji_frame(e.id)),
+            &e.name,
+            renaming,
+            [
+                su(EmojiUi::Edit(Some(e.id))),
+                su(EmojiUi::SaveName),
+                su(EmojiUi::Edit(None)),
+                su(EmojiUi::AskDelete(e.id)),
+            ],
+            |s| su(EmojiUi::Rename(s)),
+        ));
+    }
+    col.into()
+}
+
 /// The question asked before a destructive change.
 pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
     let t = &app.theme;
     let p = t.palette;
+    let guild = app
+        .admin
+        .settings
+        .as_ref()
+        .and_then(|f| app.chat.guild(f.guild));
     let (heading, body, label) = match what {
         Confirm::Unban(user) => {
             let name = app
@@ -283,6 +383,19 @@ pub(super) fn confirm<'a>(app: &'a App, what: &'a Confirm) -> El<'a> {
                     &[("name", &name)],
                 ),
                 tr("Unban"),
+            )
+        }
+        Confirm::DeleteEmoji(id) => {
+            let name = guild
+                .and_then(|g| g.emojis.iter().find(|e| e.id == *id))
+                .map_or_else(String::new, |e| e.name.clone());
+            (
+                tr("Delete Emoji"),
+                trf(
+                    tr("Delete the emoji {name}? This cannot be undone."),
+                    &[("name", &name)],
+                ),
+                tr("Delete"),
             )
         }
     };

@@ -2960,6 +2960,13 @@ impl App {
                 }
             }
         }
+        // The emoji of the server whose settings list them.
+        if let Some(f) = &self.admin.settings
+            && self.admin.page == role_admin::SettingsPage::Emojis
+            && let Some(g) = self.chat.guild(f.guild)
+        {
+            urls.extend(g.emojis.iter().map(|e| emoji_url(&self.cfg.cdn_url, e.id)));
+        }
         if self.sticker_picker.is_some() {
             for g in &self.chat.guilds {
                 urls.extend(
