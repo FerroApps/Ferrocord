@@ -281,6 +281,27 @@ impl MemberListState {
         }
     }
 
+    /// The count shown in the header row at `index` (group `id`, `count`
+    /// as the item carried it). The official gateway may leave `count` out
+    /// of the header items (op 37 lists): then the top-level `groups` count,
+    /// and failing that the members loaded under the header.
+    pub fn group_count(&self, index: usize, id: &str, count: u32) -> u32 {
+        if count > 0 {
+            return count;
+        }
+        if let Some((_, n)) = self.groups.iter().find(|(g, _)| g == id)
+            && *n > 0
+        {
+            return *n;
+        }
+        let below = self
+            .items
+            .range(index.saturating_add(1)..)
+            .take_while(|(_, v)| matches!(v, MemberItem::Member(_)))
+            .count();
+        u32::try_from(below).unwrap_or(u32::MAX)
+    }
+
     /// Indexes of the group header rows, from the group counts (or the
     /// loaded headers when the server sent no groups).
     pub fn header_rows(&self) -> Vec<usize> {
@@ -465,6 +486,37 @@ mod tests {
         assert!(l.is_synced());
         assert_eq!(l.len(), 2);
         assert_eq!(l.loaded_count(), 2);
+    }
+
+    #[test]
+    fn header_count_falls_back_to_groups_then_loaded_members() {
+        let items = || {
+            vec![
+                group("online", 0),
+                member(10, Presence::Online),
+                member(11, Presence::Online),
+            ]
+        };
+        let mut l = new();
+        l.apply(&upd(
+            vec![MemberOp::Sync {
+                start: 0,
+                items: items(),
+            }],
+            vec![("online", 2)],
+        ));
+        assert_eq!(l.group_count(0, "online", 0), 2);
+        let mut l = new();
+        l.apply(&upd(
+            vec![MemberOp::Sync {
+                start: 0,
+                items: items(),
+            }],
+            vec![],
+        ));
+        assert_eq!(l.group_count(0, "online", 0), 2);
+        // A count the item carried wins.
+        assert_eq!(l.group_count(0, "online", 7), 7);
     }
 
     #[test]

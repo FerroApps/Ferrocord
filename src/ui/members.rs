@@ -46,8 +46,9 @@ pub fn view(app: &App) -> El<'_> {
         let row: El<'_> = match list.get(i) {
             Some(MemberItem::Group { id, count }) if !id.is_empty() => container(
                 text(format!(
-                    "{} \u{2014} {count}",
-                    MemberListState::group_label(id, guild)
+                    "{} \u{2014} {}",
+                    MemberListState::group_label(id, guild),
+                    list.group_count(i, id, *count)
                 ))
                 .size(12)
                 .font(INTER_SEMIBOLD)
