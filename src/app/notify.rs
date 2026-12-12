@@ -8,6 +8,7 @@
 //! app quits, and dropping a runtime waits for every blocking task, so one
 //! open notification froze the window on "Quit" (the v0.17.0 hang).
 
+#[cfg(all(unix, not(target_os = "macos")))]
 use crate::i18n::tr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

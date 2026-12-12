@@ -319,7 +319,7 @@ impl App {
 /// Draws the badge on the window's taskbar button.
 #[cfg(windows)]
 pub(super) fn apply_taskbar_badge(id: iced::window::Id, count: u32) -> Task<Message> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::RawWindowHandle;
     iced::window::run(id, move |w| {
         if let Ok(handle) = w.window_handle()
             && let RawWindowHandle::Win32(h) = handle.as_raw()
