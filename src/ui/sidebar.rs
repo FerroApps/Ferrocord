@@ -2,7 +2,7 @@
 //! the DM list, plus the user panel at the bottom.
 
 use crate::i18n::tr;
-use iced::widget::{Space, button, column, container, row, scrollable, text, tooltip};
+use iced::widget::{Space, button, column, container, row, scrollable, stack, text, tooltip};
 use iced::{Alignment, Length, Padding};
 
 use super::emoji_font::emoji_text;
@@ -41,7 +41,8 @@ pub fn view(app: &App) -> El<'_> {
                 .height(Length::Fill)
         ),
         super::voice::connected_panel(app).unwrap_or_else(super::empty),
-        user_panel(app),
+        // The user card floats over this strip (see `user_card`).
+        Space::new().height(card_reserve(&app.theme.metrics)),
     ])
     .width(t.metrics.sidebar_width)
     .height(Length::Fill)
@@ -64,22 +65,23 @@ fn guild_header(app: &App, g: GuildId) -> El<'_> {
             ..
         }) if x == g
     );
-    button(
+    // Name and chevron together on the left, like the official header.
+    let title = button(
         row![
-            container(emoji_text(
+            emoji_text(
                 name,
                 theme::text_px(16.0),
                 p.header_text,
                 INTER_SEMIBOLD,
                 false
-            ))
-            .width(Length::Fill),
+            ),
             icon(
                 if open { Icon::X } else { Icon::ChevronDown },
-                18.0,
+                16.0,
                 p.text_normal
             ),
         ]
+        .spacing(4)
         .height(Length::Fill)
         .align_y(Alignment::Center),
     )
@@ -87,7 +89,47 @@ fn guild_header(app: &App, g: GuildId) -> El<'_> {
     .width(Length::Fill)
     .height(Length::Fill)
     .on_press(ui(Ui::Admin(AdminUi::ToggleMenu(g))))
-    .style(theme::list_row(p, open))
+    .style(theme::list_row(p, open));
+    let mut r = row![title].align_y(Alignment::Center);
+    if app.can_invite(g) {
+        r = r.push(
+            container(row_tip(
+                app,
+                button(icon(Icon::UserPlus, 20.0, p.text_secondary))
+                    .padding(4)
+                    .on_press(ui(Ui::Admin(AdminUi::OpenInvite(g))))
+                    .style(theme::icon_button(p))
+                    .into(),
+                tr("Invite People"),
+                tooltip::Position::Bottom,
+            ))
+            .padding(Padding::ZERO.right(12)),
+        );
+    }
+    r.height(Length::Fill).into()
+}
+
+/// A small tooltip over a sidebar button.
+fn row_tip<'a>(
+    app: &App,
+    content: El<'a>,
+    label: &'static str,
+    position: tooltip::Position,
+) -> El<'a> {
+    let p = app.theme.palette;
+    tooltip(
+        content,
+        container(
+            text(label)
+                .size(13)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text),
+        )
+        .padding(Padding::from([6, 10]))
+        .style(theme::rounded_bg(p.bg_elevated, 5.0)),
+        position,
+    )
+    .gap(6)
     .into()
 }
 
@@ -146,6 +188,14 @@ fn channel_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
     } else {
         INTER_MEDIUM
     };
+    // The invite / settings icons take the right end of the row: shorten the name.
+    let tools_shown = selected || joined || app.hover_channel == Some(c.id);
+    let name = c.name.clone().unwrap_or_default();
+    let name = if tools_shown {
+        super::ellipsize(&name, 120.0, theme::text_px(16.0), false)
+    } else {
+        name
+    };
     let mut r = row![
         icon(
             channel_icon(c.kind),
@@ -156,14 +206,7 @@ fn channel_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
                 p.channel_icon
             }
         ),
-        container(emoji_text(
-            c.name.clone().unwrap_or_default(),
-            theme::text_px(16.0),
-            color,
-            font,
-            false
-        ))
-        .width(Length::Fill),
+        container(emoji_text(name, theme::text_px(16.0), color, font, false)).width(Length::Fill),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
@@ -187,18 +230,76 @@ fn channel_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
             Ui::SelectChannel(c.id)
         }))
         .style(theme::list_row(p, selected || joined));
+    let tools = if tools_shown {
+        row_tools(app, c)
+    } else {
+        super::empty()
+    };
     row![
         edge_pill(app, unread && !selected),
-        iced::widget::mouse_area(btn).on_right_press(ui(Ui::ContextOpen(
-            crate::app::context::CtxTarget::Channel(c.id)
-        ))),
+        iced::widget::mouse_area(stack![btn, tools])
+            .on_right_press(ui(Ui::ContextOpen(
+                crate::app::context::CtxTarget::Channel(c.id)
+            )))
+            .on_enter(ui(Ui::HoverChannel(c.id, true)))
+            .on_exit(ui(Ui::HoverChannel(c.id, false))),
     ]
     .padding(Padding::ZERO.right(8))
     .align_y(Alignment::Center)
     .into()
 }
 
-/// A thread listed under its channel: indented, with the thread icon.
+/// Invite and settings icons at the right end of the selected or hovered
+/// channel row; they open the existing invite and channel dialogs. Settings
+/// only with Manage Channels in that channel.
+fn row_tools<'a>(app: &'a App, c: &Channel) -> El<'a> {
+    let p = app.theme.palette;
+    let Some(g) = c.guild_id else {
+        return super::empty();
+    };
+    let mut r = row![].spacing(2).align_y(Alignment::Center);
+    let mut any = false;
+    if app.chat.invite_channel(g, Some(c.id)) == Some(c.id) {
+        r = r.push(row_tip(
+            app,
+            button(icon(Icon::UserPlus, 16.0, p.text_secondary))
+                .padding(3)
+                .on_press(ui(Ui::Admin(AdminUi::OpenInviteTo(g, c.id))))
+                .style(theme::icon_button(p))
+                .into(),
+            tr("Create Invite"),
+            tooltip::Position::Bottom,
+        ));
+        any = true;
+    }
+    if app.chat.channel_permissions(c.id) & crate::app::permissions::MANAGE_CHANNELS != 0 {
+        r = r.push(row_tip(
+            app,
+            button(icon(Icon::Settings, 16.0, p.text_secondary))
+                .padding(3)
+                .on_press(ui(Ui::Channel(
+                    crate::app::channel_admin::ChannelUi::OpenEdit(c.id),
+                )))
+                .style(theme::icon_button(p))
+                .into(),
+            tr("Edit Channel"),
+            tooltip::Position::Bottom,
+        ));
+        any = true;
+    }
+    if !any {
+        return super::empty();
+    }
+    container(r)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(Padding::ZERO.right(4))
+        .align_x(iced::alignment::Horizontal::Right)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// A thread listed under its channel: indented, with a tree elbow.
 fn thread_row<'a>(app: &'a App, t: &'a Channel, selected: bool) -> El<'a> {
     let p = app.theme.palette;
     let unread = app.chat.is_unread(t.id) && !app.chat.is_channel_muted(t.id);
@@ -216,7 +317,7 @@ fn thread_row<'a>(app: &'a App, t: &'a Channel, selected: bool) -> El<'a> {
     };
     let locked = t.thread.is_some_and(|i| i.locked);
     let mut r = row![
-        icon(Icon::MessageSquareText, 16.0, p.channel_icon),
+        super::icons::icon_sized(Icon::TreeElbow, 16.0, 14.0, p.channel_icon),
         container(emoji_text(
             t.name.clone().unwrap_or_default(),
             theme::text_px(15.0),
@@ -267,11 +368,49 @@ fn hidden_muted(app: &App, g: GuildId, c: &Channel, selected: bool) -> bool {
         && app.chat.mention_count(c.id) == 0
 }
 
+/// "Events" above the channel list with a rule under it. Ferrocord has no
+/// server events page of its own, so it opens the server's events on Discord's
+/// website. (The official client also offers Server Boosts here: not offered.)
+fn events_entry(app: &App, g: GuildId) -> El<'_> {
+    let p = app.theme.palette;
+    let entry = button(
+        row![
+            icon(Icon::CalendarDays, 20.0, p.channel_icon),
+            text(tr("Events"))
+                .size(theme::text_px(16.0))
+                .font(INTER_MEDIUM)
+                .color(p.channel_icon)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::from([6, 8]))
+    .width(Length::Fill)
+    .on_press(ui(Ui::OpenUrl(format!(
+        "https://discord.com/events/{}",
+        g.0
+    ))))
+    .style(theme::list_row(p, false));
+    column![
+        container(entry).padding(Padding::from([0, 8])),
+        container(
+            container(Space::new().height(1))
+                .width(Length::Fill)
+                .style(theme::bg(p.border))
+        )
+        .padding(Padding::from([0, 8])),
+    ]
+    .spacing(8)
+    .padding(Padding::ZERO.bottom(2))
+    .into()
+}
+
 fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
     let p = app.theme.palette;
-    let mut col = column![]
+    let mut col = column![events_entry(app, g)]
         .spacing(2)
-        .padding(Padding::ZERO.top(12).bottom(8));
+        .padding(Padding::ZERO.top(8).bottom(8));
     for (cat, kids) in app.chat.channel_tree(g) {
         if let Some(cat) = cat {
             let collapsed = app.collapsed.contains(&cat.id);
@@ -364,31 +503,38 @@ fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
 
 fn dm_header(app: &App) -> El<'_> {
     let p = app.theme.palette;
+    let flat = p.flat();
     container(
         button(
             container(
                 text(tr("Find or start a conversation"))
-                    .size(14)
+                    .size(theme::text_px(13.0))
                     .font(INTER_MEDIUM)
                     .color(p.text_muted)
                     .wrapping(text::Wrapping::None),
             )
-            .center(Length::Fill),
+            .center(Length::Fill)
+            .clip(true),
         )
         .width(Length::Fill)
         .height(28)
-        .padding(Padding::from([0, 6]))
+        .padding(Padding::from([0, 4]))
         .on_press(Message::Ui(Ui::Friends(FriendsUi::OpenSwitcher)))
         .style(move |_, _| button::Style {
-            background: Some(iced::Background::Color(p.bg_app)),
+            background: Some(iced::Background::Color(if flat {
+                p.composer_bg
+            } else {
+                p.bg_app
+            })),
             border: iced::Border {
-                radius: 4.0.into(),
-                ..Default::default()
+                radius: 6.0.into(),
+                width: if flat { 1.0 } else { 0.0 },
+                color: p.border,
             },
             ..Default::default()
         }),
     )
-    .padding(Padding::from([0, 10]))
+    .padding(Padding::from([0, 8]))
     .height(Length::Fill)
     .align_y(Alignment::Center)
     .into()
@@ -411,21 +557,27 @@ fn home_entry<'a>(
     };
     let mut r = row![
         icon(i, 22.0, color),
-        text(label)
-            .size(theme::text_px(16.0))
-            .font(INTER_MEDIUM)
-            .color(color)
-            .wrapping(text::Wrapping::None)
-            .width(Length::Fill),
+        text(super::ellipsize(
+            label,
+            // Sidebar less gaps, padding, icon and the badge when there is one.
+            app.theme.metrics.sidebar_width - 52.0 - if badge > 0 { 28.0 } else { 0.0 },
+            theme::text_px(16.0),
+            false,
+        ))
+        .size(theme::text_px(16.0))
+        .font(INTER_MEDIUM)
+        .color(color)
+        .wrapping(text::Wrapping::None)
+        .width(Length::Fill),
     ]
-    .spacing(12)
+    .spacing(10)
     .align_y(Alignment::Center);
     if badge > 0 {
         r = r.push(mention_badge(&p, badge as u32, p.bg_sidebar));
     }
     container(
         button(r)
-            .padding(Padding::from([10, 12]))
+            .padding(Padding::from([10, 8]))
             .width(Length::Fill)
             .on_press(Message::Ui(Ui::Friends(msg)))
             .style(theme::list_row(p, selected)),
@@ -441,6 +593,20 @@ fn dm_list(app: &App, open: Option<ChannelId>) -> El<'_> {
     } else {
         None
     };
+    // "Message Requests" only while there is one (or its page is open).
+    let pending_requests = app.chat.message_requests(false).len();
+    let requests_entry: El<'_> = if pending_requests > 0 || page == Some(HomePage::Requests) {
+        home_entry(
+            app,
+            Icon::Mail,
+            tr("Message Requests"),
+            page == Some(HomePage::Requests),
+            pending_requests,
+            FriendsUi::OpenRequests,
+        )
+    } else {
+        super::empty()
+    };
     let mut col = column![
         home_entry(
             app,
@@ -450,14 +616,7 @@ fn dm_list(app: &App, open: Option<ChannelId>) -> El<'_> {
             crate::app::friends::incoming_count(&app.chat),
             FriendsUi::OpenFriends,
         ),
-        home_entry(
-            app,
-            Icon::Mail,
-            tr("Message Requests"),
-            page == Some(HomePage::Requests),
-            app.chat.message_requests(false).len(),
-            FriendsUi::OpenRequests,
-        ),
+        requests_entry,
         row![
             text(tr("Direct Messages"))
                 .size(12)
@@ -566,27 +725,40 @@ fn dm_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
 
 /// Width of every user-panel icon button.
 const PANEL_BTN: f32 = 28.0;
+/// The small arrow next to the mic and headphones.
+const PANEL_ARROW: f32 = 16.0;
 const PANEL_GAP: f32 = 2.0;
 const PANEL_PAD: f32 = 8.0;
-/// Buttons in the panel: mic, deafen, settings.
-const PANEL_BUTTONS: f32 = 3.0;
+
+/// Height the sidebar and the rail keep free at their foot for the floating
+/// user card (its height plus the gap below and above it).
+pub fn card_reserve(m: &theme::Metrics) -> f32 {
+    m.user_panel_height + 2.0 * m.user_card_margin
+}
+
+/// Width of the floating user card: the rail plus the sidebar, less the gaps.
+pub fn card_width(m: &theme::Metrics) -> f32 {
+    m.rail_width + m.sidebar_width - 2.0 * m.user_card_margin
+}
 
 /// Width available to the name / status text next to the avatar.
-pub fn panel_text_width(sidebar_width: f32) -> f32 {
+pub fn panel_text_width(card_width: f32) -> f32 {
     const AVATAR: f32 = 32.0;
     const IDENTITY_PAD: f32 = 4.0;
     const IDENTITY_GAP: f32 = 8.0;
-    let buttons = PANEL_BUTTONS * PANEL_BTN + PANEL_BUTTONS * PANEL_GAP;
-    (sidebar_width - 2.0 * PANEL_PAD - buttons - 2.0 * IDENTITY_PAD - AVATAR - IDENTITY_GAP)
-        .max(0.0)
+    // Mic + arrow, headphones + arrow, settings, and the gaps between them.
+    let buttons = 3.0 * PANEL_BTN + 2.0 * PANEL_ARROW + 4.0 * PANEL_GAP;
+    (card_width - 2.0 * PANEL_PAD - buttons - 2.0 * IDENTITY_PAD - AVATAR - IDENTITY_GAP).max(0.0)
 }
 
-/// Bottom-left user panel like the official client: identity on the left
-/// (name and status truncated with an ellipsis inside a fixed-width area,
-/// so they can never run under the buttons), then fixed-size icon buttons.
-/// Mic and deafen toggle self mute / deafen (remembered when not in voice,
-/// like the official client); active states are drawn red.
-fn user_panel(app: &App) -> El<'_> {
+/// The user card: a rounded, bordered tile floating at the foot of the rail
+/// and the sidebar, like the official client. Identity on the left (name and
+/// status truncated with an ellipsis inside a fixed-width area, so they can
+/// never run under the buttons), then fixed-size icon buttons. Mic and
+/// deafen toggle self mute / deafen (remembered when not in voice, like the
+/// official client); active states are drawn red. The arrows next to them
+/// open Voice & Video settings, where the devices are chosen.
+pub fn user_card<'a>(app: &'a App) -> El<'a> {
     let t = &app.theme;
     let p = t.palette;
     let me = app.chat.me.clone().unwrap_or(User {
@@ -620,32 +792,35 @@ fn user_panel(app: &App) -> El<'_> {
             None => b,
         }
     };
-    let toggle = |(i, tip, msg, active): (Icon, &'static str, Ui, bool)| -> El<'_> {
-        let b = button(
-            container(icon(
-                i,
-                18.0,
-                if active { p.danger } else { p.text_secondary },
-            ))
-            .center(PANEL_BTN),
-        )
-        .width(PANEL_BTN)
-        .height(PANEL_BTN)
-        .padding(0)
-        .style(theme::icon_button(p))
-        .on_press(ui(msg));
-        iced::widget::tooltip(
-            b,
-            container(text(tip).size(13).color(p.header_text))
-                .padding(Padding::from([6, 10]))
-                .style(theme::rounded_bg(p.bg_elevated, 5.0)),
-            iced::widget::tooltip::Position::Top,
-        )
-        .gap(6)
-        .into()
-    };
+    let tipped = |b: El<'a>, tip: &'static str| row_tip(app, b, tip, tooltip::Position::Top);
+    let toggle =
+        |(i, tip, msg, active, arrow): (Icon, &'static str, Ui, bool, &'static str)| -> El<'a> {
+            let b = button(
+                container(icon(
+                    i,
+                    18.0,
+                    if active { p.danger } else { p.text_secondary },
+                ))
+                .center(PANEL_BTN),
+            )
+            .width(PANEL_BTN)
+            .height(PANEL_BTN)
+            .padding(0)
+            .style(theme::icon_button(p))
+            .on_press(ui(msg));
+            let arrow_btn =
+                button(container(icon(Icon::ChevronDown, 12.0, p.text_muted)).center(PANEL_ARROW))
+                    .width(PANEL_ARROW)
+                    .height(PANEL_BTN)
+                    .padding(0)
+                    .style(theme::icon_button(p))
+                    .on_press(ui(Ui::OpenVoiceSettings));
+            row![tipped(b.into(), tip), tipped(arrow_btn.into(), arrow)]
+                .align_y(Alignment::Center)
+                .into()
+        };
     let [mic, deaf] = super::voice::panel_buttons(app);
-    let avail = panel_text_width(t.metrics.sidebar_width);
+    let avail = panel_text_width(card_width(&t.metrics));
     // Clicking the avatar or name opens the status menu, like the
     // official user panel. The avatar animates while the panel's identity
     // area is hovered, like every avatar outside a profile.
@@ -682,19 +857,35 @@ fn user_panel(app: &App) -> El<'_> {
     let identity = iced::widget::mouse_area(identity)
         .on_enter(Message::Ui(Ui::HoverEnter(hover)))
         .on_exit(Message::Ui(Ui::HoverLeave(hover)));
+    let radius = t.metrics.radius_large;
     container(
-        row![
-            identity,
-            toggle(mic),
-            toggle(deaf),
-            small(Icon::Settings, Some(Ui::OpenSettings)),
-        ]
-        .spacing(PANEL_GAP)
-        .align_y(Alignment::Center),
+        container(
+            row![
+                identity,
+                toggle((mic.0, mic.1, mic.2, mic.3, tr("Input Device"))),
+                toggle((deaf.0, deaf.1, deaf.2, deaf.3, tr("Output Device"))),
+                small(Icon::Settings, Some(Ui::OpenSettings)),
+            ]
+            .spacing(PANEL_GAP)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(t.metrics.user_panel_height)
+        .padding(Padding::from([0.0, PANEL_PAD]))
+        .align_y(Alignment::Center)
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(p.user_panel)),
+            border: iced::Border {
+                radius: radius.into(),
+                width: 1.0,
+                color: p.border,
+            },
+            ..Default::default()
+        }),
     )
-    .height(t.metrics.user_panel_height)
-    .padding(Padding::from([0.0, PANEL_PAD]))
-    .align_y(Alignment::Center)
-    .style(theme::bg(p.user_panel))
+    .padding(t.metrics.user_card_margin)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_y(iced::alignment::Vertical::Bottom)
     .into()
 }

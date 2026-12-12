@@ -147,6 +147,9 @@ pub enum ScreenshotScreen {
     VisualBar,
     /// The visual server with a message's context menu open.
     VisualMenu,
+    /// The visual server with the pointer on a channel row (invite and
+    /// settings icons).
+    VisualHover,
 }
 
 impl ScreenshotScreen {
@@ -260,6 +263,7 @@ impl ScreenshotScreen {
             "visual-dm" => Some(Self::VisualDm),
             "visual-bar" => Some(Self::VisualBar),
             "visual-menu" => Some(Self::VisualMenu),
+            "visual-hover" => Some(Self::VisualHover),
             _ => None,
         }
     }

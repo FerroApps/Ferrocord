@@ -236,6 +236,12 @@ impl App {
                     self.update_voice(super::voice::VoiceUi::RefreshDevices),
                 ])
             }
+            Ui::OpenVoiceSettings => Task::batch([
+                self.update_background(Ui::OpenSettings),
+                self.update_settings(super::settings::SettingsUi::Select(
+                    super::settings::Category::VoiceVideo,
+                )),
+            ]),
             Ui::CloseSettings => {
                 self.settings_open = false;
                 self.close_settings_screen()
@@ -347,4 +353,32 @@ fn remember_and_close(id: iced::window::Id) -> Task<Message> {
         };
         Task::done(Message::Ui(Ui::RememberWindow(geometry))).chain(iced::window::close(id))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::settings::Category;
+
+    #[test]
+    fn the_device_arrows_open_voice_and_video_settings() {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let _ = a.update(Message::Ui(Ui::OpenVoiceSettings));
+        assert!(a.settings_open);
+        assert_eq!(a.settings.category, Some(Category::VoiceVideo));
+    }
+
+    #[test]
+    fn hovering_a_channel_row_is_tracked_and_cleared() {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let c = crate::net::model::Snowflake(5);
+        let d = crate::net::model::Snowflake(6);
+        let _ = a.update(Message::Ui(Ui::HoverChannel(c, true)));
+        assert_eq!(a.hover_channel, Some(c));
+        // Leaving another row does not clear it.
+        let _ = a.update(Message::Ui(Ui::HoverChannel(d, false)));
+        assert_eq!(a.hover_channel, Some(c));
+        let _ = a.update(Message::Ui(Ui::HoverChannel(c, false)));
+        assert_eq!(a.hover_channel, None);
+    }
 }

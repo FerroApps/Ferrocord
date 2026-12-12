@@ -219,6 +219,8 @@ pub struct App {
     upload_handles: HashMap<u64, iced::task::Handle>,
     next_upload_id: u64,
     pub members_open: bool,
+    /// Channel row under the pointer (its invite / settings icons show).
+    pub hover_channel: Option<ChannelId>,
     /// Member sidebar scroll position and height (y, height): picks the
     /// rows drawn and the ranges subscribed.
     pub members_viewport: (f32, f32),
@@ -518,6 +520,7 @@ impl App {
             upload_handles: HashMap::new(),
             next_upload_id: 0,
             members_open: true,
+            hover_channel: None,
             members_viewport: (0.0, 800.0),
             reactions: reactions::ReactionsUi::default(),
             status_menu: false,
@@ -986,7 +989,8 @@ impl App {
                 s @ (ScreenshotScreen::Visual
                 | ScreenshotScreen::VisualFew
                 | ScreenshotScreen::VisualBar
-                | ScreenshotScreen::VisualMenu),
+                | ScreenshotScreen::VisualMenu
+                | ScreenshotScreen::VisualHover),
             ) => {
                 let channel = if s == ScreenshotScreen::VisualFew {
                     mock::CH_VISUAL_FEW
@@ -1002,6 +1006,9 @@ impl App {
                 };
                 self.chat.mark_read(channel);
                 let _ = self.request_images();
+                if s == ScreenshotScreen::VisualHover {
+                    self.hover_channel = Some(mock::CH_VISUAL_FEW);
+                }
                 if matches!(
                     s,
                     ScreenshotScreen::VisualBar | ScreenshotScreen::VisualMenu
@@ -1754,6 +1761,7 @@ impl App {
             | Ui::HideWindow
             | Ui::Quit
             | Ui::OpenSettings
+            | Ui::OpenVoiceSettings
             | Ui::CloseSettings
             | Ui::ToggleCloseToTray
             | Ui::ToggleStartMinimized
@@ -1762,6 +1770,14 @@ impl App {
             | Ui::ToggleLinkHandler
             | Ui::ToggleStartMenu
             | Ui::RememberWindow(_) => self.update_background(u),
+            Ui::HoverChannel(c, on) => {
+                if on {
+                    self.hover_channel = Some(c);
+                } else if self.hover_channel == Some(c) {
+                    self.hover_channel = None;
+                }
+                Task::none()
+            }
             Ui::Tick => {
                 self.chat.prune_typing(now_ms());
                 Task::none()

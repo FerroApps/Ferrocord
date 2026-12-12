@@ -865,7 +865,15 @@ pub fn with_visual(mut r: ReadyData) -> ReadyData {
     r.channels.append(&mut added);
     r.guilds.push(Guild {
         owner_id: Some(Snowflake(2)),
-        ..guild(GUILD_VISUAL, "Visual Parity", vec![])
+        ..guild(
+            GUILD_VISUAL,
+            "Visual Parity",
+            vec![Role {
+                // Invite and Manage Channels too, like the captures' admin.
+                permissions: EVERYONE_PERMISSIONS | 1 << 4,
+                ..role(GUILD_VISUAL, "@everyone", 0, 0)
+            }],
+        )
     });
     r.guild_order.push(GUILD_VISUAL);
     r

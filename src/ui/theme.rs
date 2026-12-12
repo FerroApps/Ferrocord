@@ -260,6 +260,8 @@ pub struct Metrics {
     pub sidebar_width: f32,
     pub header_height: f32,
     pub user_panel_height: f32,
+    /// Gap around the floating user card (it spans the rail and the sidebar).
+    pub user_card_margin: f32,
     pub avatar: f32,
     pub avatar_small: f32,
     pub radius_small: f32,
@@ -284,7 +286,8 @@ impl Metrics {
         rail_icon: 48.0,
         sidebar_width: 240.0,
         header_height: 48.0,
-        user_panel_height: 52.0,
+        user_panel_height: 56.0,
+        user_card_margin: 8.0,
         avatar: 40.0,
         avatar_small: 32.0,
         radius_small: 3.0,
@@ -310,6 +313,9 @@ impl Metrics {
 /// the official client without the weight looking thin. Applied to message
 /// bodies, names and channel / DM rows; fixed row heights do not depend on it.
 pub const TEXT_SCALE: f32 = 0.94;
+
+/// The server owner's crown in the member list.
+pub const OWNER_CROWN: Color = rgb(0xf0b232);
 
 /// `size` as drawn in Inter so it takes the width gg sans would at `size`.
 pub fn text_px(size: f32) -> f32 {

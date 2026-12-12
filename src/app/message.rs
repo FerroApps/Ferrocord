@@ -205,6 +205,10 @@ pub enum Ui {
     HideWindow,
     Quit,
     OpenSettings,
+    /// The mic / headphones arrow of the user panel: Settings on Voice & Video.
+    OpenVoiceSettings,
+    /// The pointer entered (`true`) or left a channel row of the sidebar.
+    HoverChannel(ChannelId, bool),
     CloseSettings,
     ToggleCloseToTray,
     ToggleStartMinimized,

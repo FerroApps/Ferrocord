@@ -41,7 +41,11 @@ pub fn layers(app: &App) -> Vec<El<'_>> {
         let size = Size::new(240.0, 188.0);
         let at = Point::new(
             8.0,
-            window.height - app.theme.metrics.user_panel_height - size.height - 8.0,
+            window.height
+                - app.theme.metrics.user_panel_height
+                - app.theme.metrics.user_card_margin
+                - size.height
+                - 8.0,
         );
         popup_layer(app, status_menu(app), at, Ui::ToggleStatusMenu)
     } else {

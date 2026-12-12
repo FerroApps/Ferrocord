@@ -81,9 +81,13 @@ pub enum Icon {
     ArrowRight,
     MessagesSquare,
     ThreadSpine,
+    CalendarDays,
+    Video,
+    Crown,
+    TreeElbow,
 }
 
-const ALL: [(Icon, &[u8]); 73] = [
+const ALL: [(Icon, &[u8]); 77] = [
     (
         Icon::ChevronLeft,
         include_bytes!("../../assets/icons/chevron-left.svg"),
@@ -306,6 +310,16 @@ const ALL: [(Icon, &[u8]); 73] = [
     (
         Icon::ThreadSpine,
         include_bytes!("../../assets/icons/thread-spine.svg"),
+    ),
+    (
+        Icon::CalendarDays,
+        include_bytes!("../../assets/icons/calendar-days.svg"),
+    ),
+    (Icon::Video, include_bytes!("../../assets/icons/video.svg")),
+    (Icon::Crown, include_bytes!("../../assets/icons/crown.svg")),
+    (
+        Icon::TreeElbow,
+        include_bytes!("../../assets/icons/tree-elbow.svg"),
     ),
 ];
 

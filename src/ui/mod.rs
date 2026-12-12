@@ -86,13 +86,12 @@ pub fn view(app: &App) -> El<'_> {
         Screen::Splash => splash(t),
         Screen::Login => login::view(app),
         Screen::Main => {
-            let mut r = row![
-                rail::view(app),
-                divider(app),
-                sidebar::view(app),
-                divider(app),
-                chat::view(app)
+            // The user card floats over the foot of the rail and the sidebar.
+            let left = stack![
+                row![rail::view(app), divider(app), sidebar::view(app)].height(Length::Fill),
+                sidebar::user_card(app),
             ];
+            let mut r = row![left, divider(app), chat::view(app)];
             if app.search.panel_visible() {
                 r = r.push(divider(app)).push(search::view(app));
             } else if app.members_open {
@@ -901,7 +900,8 @@ mod tests {
 
     #[test]
     fn user_panel_text_area_never_goes_negative() {
-        assert!(sidebar::panel_text_width(240.0) > 60.0);
+        let m = theme::Metrics::DEFAULT;
+        assert!(sidebar::panel_text_width(sidebar::card_width(&m)) > 60.0);
         assert_eq!(sidebar::panel_text_width(10.0), 0.0);
     }
 }

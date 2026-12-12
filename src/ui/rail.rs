@@ -420,7 +420,7 @@ pub fn view(app: &App) -> El<'_> {
         false,
     )]
     .spacing(8)
-    .padding(Padding::from([12, 0]))
+    .padding(Padding::from([12, 0]).bottom(12.0 + super::sidebar::card_reserve(&t.metrics)))
     .align_x(Alignment::Center);
 
     // Unread DMs show up as their own entries under Home.

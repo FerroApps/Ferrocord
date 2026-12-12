@@ -2991,4 +2991,14 @@ pub static ES: &[(&str, &str)] = &[
         "Arrastra para mover y usa la rueda para ampliar.",
     ),
     ("Processing…", "Procesando…"),
+    ("Events", "Eventos"),
+    ("Search {name}", "Buscar {name}"),
+    (
+        "Video calls are not supported yet",
+        "Las videollamadas aún no están disponibles",
+    ),
+    ("Input Device", "Dispositivo de entrada"),
+    ("Output Device", "Dispositivo de salida"),
+    ("Add Friends to DM", "Añadir amigos al MD"),
+    ("Edit Channel", "Editar canal"),
 ];
