@@ -40,7 +40,8 @@ pub const DM_SPAM: ChannelId = Snowflake(605);
 /// "Visual Parity" server and DM: the cases of the visual comparison with
 /// the official client (see `VISUAL.md`). Only added by [`with_visual`], so
 /// the plain [`ready`] (and the tests built on it) stay as they were.
-pub const GUILD_VISUAL: GuildId = Snowflake(700);
+/// Id built from 2026-12-01, so the invite card reads "Est. dic 2026".
+pub const GUILD_VISUAL: GuildId = Snowflake(1577293185024000000);
 pub const CAT_VISUAL: ChannelId = Snowflake(710);
 pub const CH_VISUAL_MAIN: ChannelId = Snowflake(711);
 /// Almost empty channel (two messages).
@@ -914,6 +915,23 @@ fn visual_cases(channel: ChannelId, server: bool) -> Vec<Message> {
         ..Default::default()
     }];
     v.push(img);
+    // A video file: the poster must not carry a size tag.
+    let mut clip = gm(channel, 165, 0, b, &[], "");
+    clip.attachments = vec![Attachment {
+        id: Snowflake(7900 + channel.0),
+        filename: "clip.mp4".into(),
+        size: 9_340_000,
+        url: "mock://video/1".into(),
+        proxy_url: Some("mock://image/1".into()),
+        content_type: Some("video/mp4".into()),
+        width: Some(1280),
+        height: Some(720),
+        placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
+    }];
+    v.push(clip);
     // An invitation card (resolved by `invite_preview`).
     v.push(gm(
         channel,
@@ -1788,11 +1806,30 @@ pub fn invite_preview(code: &str) -> Option<crate::net::extras::InvitePreview> {
     if code.eq_ignore_ascii_case("invalid") {
         return None;
     }
+    if code == "visualparity" {
+        // The invite of the visual-comparison cases: a small server with no
+        // icon, like the one in the official client's capture.
+        return Some(crate::net::extras::InvitePreview {
+            code: code.into(),
+            guild_id: GUILD_VISUAL,
+            name: "Visual Parity".into(),
+            icon: None,
+            banner: Some("mock://embed/wide".into()),
+            description: None,
+            members: Some(2),
+            online: Some(1),
+            inviter: Some("Ayra".into()),
+            channel: Some("general".into()),
+            verified: false,
+            partnered: false,
+        });
+    }
     Some(crate::net::extras::InvitePreview {
         code: code.into(),
         guild_id: Snowflake(910_001),
         name: "Rustaceans".into(),
         icon: None,
+        banner: None,
         description: Some("Crabs, compilers and friendly help.".into()),
         members: Some(48_213),
         online: Some(9_870),
@@ -1950,7 +1987,7 @@ mod tests {
         assert!(ready().guilds.iter().all(|g| g.id != GUILD_VISUAL));
         for (ch, server) in [(CH_VISUAL_MAIN, true), (DM_VISUAL, false)] {
             let h = history(ch);
-            assert!(h.iter().any(Message::content_is_gif_link));
+            assert!(h.iter().any(Message::content_is_media_link));
             assert!(h.iter().any(|m| m.edited));
             assert!(h.iter().any(|m| m.kind == 6 && m.reply_to.is_some()));
             assert!(

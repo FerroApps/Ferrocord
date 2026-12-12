@@ -1,11 +1,12 @@
 //! The cards of `app::link_cards`.
 
-use iced::widget::{button, column, container, row, text};
-use iced::{Alignment, Background, Border, Length, Padding};
+use chrono::{DateTime, Local};
+use iced::widget::{Space, button, column, container, row, stack, text};
+use iced::{Alignment, Background, Border, Color, ContentFit, Length, Padding};
 
 use super::emoji_font::emoji_text;
 use super::icons::{Icon, icon};
-use super::theme::{self, INTER, INTER_SEMIBOLD};
+use super::theme::{self, INTER, INTER_BOLD, INTER_SEMIBOLD};
 use super::ui;
 use super::{El, format_timestamp};
 use crate::app::link_cards::{Link, Lookup, links};
@@ -62,6 +63,23 @@ fn action<'a>(app: &'a App, label: &'static str, msg: Ui) -> El<'a> {
         .into()
 }
 
+/// Width of the invite card (the official client's).
+const INVITE_W: f32 = 300.0;
+const BANNER_H: f32 = 70.0;
+const INVITE_ICON: f32 = 56.0;
+/// Ring of the card colour around the icon, where it overlaps the banner.
+const ICON_RING: f32 = 4.0;
+
+fn dot<'a>(color: Color) -> El<'a> {
+    container(Space::new())
+        .width(8)
+        .height(8)
+        .style(theme::rounded_bg(color, 4.0))
+        .into()
+}
+
+/// The invite card: banner, the server's icon (or its letters) straddling
+/// it, name, online / member counts, creation date and a full-width button.
 fn invite<'a>(app: &'a App, code: &str) -> Option<El<'a>> {
     let p = app.theme.palette;
     let preview: &'a InvitePreview = match app.cards.invites.get(code)? {
@@ -74,51 +92,147 @@ fn invite<'a>(app: &'a App, code: &str) -> Option<El<'a>> {
         }
         Lookup::Ready(preview) => preview,
     };
+    let top = iced::border::Radius::default().top(7.0);
+    let banner: El<'a> = match preview
+        .banner_url(&app.cfg.cdn_url)
+        .and_then(|u| app.image(&u))
+    {
+        Some(h) => iced::widget::image(h.clone())
+            .width(Length::Fill)
+            .height(BANNER_H)
+            .content_fit(ContentFit::Cover)
+            .border_radius(top)
+            .into(),
+        None => container(Space::new())
+            .width(Length::Fill)
+            .height(BANNER_H)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(p.bg_panel)),
+                border: Border {
+                    radius: top,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .into(),
+    };
     let face: El<'a> = match preview
         .icon_url(&app.cfg.cdn_url)
         .and_then(|u| app.image(&u))
     {
         Some(h) => iced::widget::image(h.clone())
-            .width(48)
-            .height(48)
-            .border_radius(12.0)
+            .width(INVITE_ICON)
+            .height(INVITE_ICON)
+            .border_radius(14.0)
             .into(),
-        None => container(icon(Icon::Users, 24.0, p.text_muted))
-            .center(48)
-            .style(theme::rounded_bg(p.bg_panel, 12.0))
-            .into(),
+        None => container(
+            text(preview.acronym())
+                .size(18)
+                .font(INTER_BOLD)
+                .color(p.header_text),
+        )
+        .center(INVITE_ICON)
+        .style(theme::rounded_bg(p.bg_app, 14.0))
+        .into(),
     };
+    let icon_pad = Padding {
+        top: BANNER_H - INVITE_ICON / 2.0 - ICON_RING,
+        left: 12.0,
+        ..Padding::ZERO
+    };
+    let header = stack![
+        banner,
+        container(
+            container(face)
+                .padding(ICON_RING)
+                .style(theme::rounded_bg(p.embed_bg, 18.0))
+        )
+        .padding(icon_pad)
+    ]
+    .width(Length::Fill);
+
     let mut about = column![emoji_text(
         preview.name.clone(),
         16.0,
         p.header_text,
-        INTER_SEMIBOLD,
+        INTER_BOLD,
         true
     )]
-    .spacing(2);
-    if let (Some(online), Some(members)) = (preview.online, preview.members) {
-        about = about.push(emoji_text(
-            trf(
-                tr("Online: {online} • Members: {members}"),
-                &[("online", &online), ("members", &members)],
-            ),
-            12.0,
-            p.text_secondary,
-            INTER,
-            false,
-        ));
+    .spacing(4);
+    let mut counts = row![].spacing(12).align_y(Alignment::Center);
+    if let Some(online) = preview.online {
+        counts = counts.push(
+            row![
+                dot(p.success),
+                text(trf(tr("{online} online"), &[("online", &online)]))
+                    .size(12)
+                    .color(p.text_secondary)
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        );
+    }
+    if let Some(members) = preview.members {
+        let template = if members == 1 {
+            tr("{members} member")
+        } else {
+            tr("{members} members")
+        };
+        counts = counts.push(
+            row![
+                dot(p.status_offline),
+                text(trf(template, &[("members", &members)]))
+                    .size(12)
+                    .color(p.text_secondary)
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        );
+    }
+    about = about.push(counts);
+    if let Some(created) = DateTime::from_timestamp_millis(preview.created_ms() as i64) {
+        let when = super::date_month_year(&created.with_timezone(&Local));
+        about = about.push(
+            text(trf(tr("Est. {date}"), &[("date", &when)]))
+                .size(12)
+                .color(p.text_secondary),
+        );
     }
     let joined = app.chat.guilds.iter().any(|g| g.id == preview.guild_id);
-    let button = if joined {
-        action(app, tr("Go to server"), Ui::SelectGuild(preview.guild_id))
+    let (label, msg) = if joined {
+        (tr("Go to server"), Ui::SelectGuild(preview.guild_id))
     } else {
         // Opens the join dialog; nothing is joined without its button.
-        action(app, tr("Join"), Ui::JoinFromCard(code.to_owned()))
+        (tr("Join"), Ui::JoinFromCard(code.to_owned()))
     };
-    let body = row![face, about.width(Length::Fill), button]
+    let button = button(
+        text(label)
+            .size(14)
+            .font(INTER_SEMIBOLD)
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding(Padding::from([8, 16]))
+    .on_press(ui(msg))
+    .style(theme::success_button(p));
+    let body = column![about, button]
         .spacing(12)
-        .align_y(Alignment::Center);
-    Some(frame(app, tr("SERVER INVITE"), body.into()))
+        .padding(Padding::from([0, 16]).bottom(16));
+    Some(
+        container(column![header, body].spacing(4))
+            .width(INVITE_W)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(p.embed_bg)),
+                border: Border {
+                    radius: 8.0.into(),
+                    width: 1.0,
+                    color: p.border,
+                },
+                ..Default::default()
+            })
+            .into(),
+    )
 }
 
 /// A link to a channel (or a message in one) we can see.

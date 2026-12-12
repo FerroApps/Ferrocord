@@ -2963,10 +2963,9 @@ impl App {
             urls.push(u);
         }
         for found in self.cards.invites.values() {
-            if let link_cards::Lookup::Ready(p) = found
-                && let Some(u) = p.icon_url(&self.cfg.cdn_url)
-            {
-                urls.push(u);
+            if let link_cards::Lookup::Ready(p) = found {
+                urls.extend(p.icon_url(&self.cfg.cdn_url));
+                urls.extend(p.banner_url(&self.cfg.cdn_url));
             }
         }
         // Authors in the pins / inbox popovers.
@@ -3530,7 +3529,7 @@ fn attachment_preview_url(a: &Attachment) -> String {
     if base.starts_with("mock://") {
         return base;
     }
-    let (w, h) = crate::ui::fit_size(a.width.unwrap_or(400), a.height.unwrap_or(300), 400, 300);
+    let (w, h) = crate::ui::fit_media(a.width.unwrap_or(400), a.height.unwrap_or(300));
     let sep = if base.contains('?') { '&' } else { '?' };
     format!("{base}{sep}width={w}&height={h}")
 }

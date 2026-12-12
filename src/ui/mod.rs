@@ -556,6 +556,16 @@ pub fn mention_badge<'a>(p: &Palette, count: u32, border: iced::Color) -> El<'a>
     .into()
 }
 
+/// Largest box of an attachment or a bare image / GIF / video in a message
+/// (the official client's: 550 x 400). Embed cards keep 400 x 300.
+pub const MEDIA_MAX_W: u32 = 550;
+pub const MEDIA_MAX_H: u32 = 400;
+
+/// [`fit_size`] into the message media box; never enlarges.
+pub fn fit_media(w: u32, h: u32) -> (u32, u32) {
+    fit_size(w, h, MEDIA_MAX_W, MEDIA_MAX_H)
+}
+
 /// Fits (w, h) into (max_w, max_h) preserving aspect ratio.
 pub fn fit_size(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     if w == 0 || h == 0 {
@@ -663,6 +673,18 @@ where
         format!("{} {m} {}", t.day(), t.year())
     } else {
         t.format("%b %-d, %Y").to_string()
+    }
+}
+
+/// "Dec 2026" / "dic 2026".
+pub fn date_month_year<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if is_es() {
+        format!("{} {}", MONTHS_ES_SHORT[t.month0() as usize], t.year())
+    } else {
+        t.format("%b %Y").to_string()
     }
 }
 
@@ -778,6 +800,9 @@ mod tests {
         assert_eq!(fit_size(800, 450, 400, 300), (400, 225));
         assert_eq!(fit_size(100, 100, 400, 300), (100, 100));
         assert_eq!(fit_size(300, 1200, 400, 300), (75, 300));
+        assert_eq!(fit_media(1920, 1080), (550, 309));
+        assert_eq!(fit_media(300, 1200), (100, 400));
+        assert_eq!(fit_media(215, 172), (215, 172));
     }
 
     #[test]
@@ -788,6 +813,16 @@ mod tests {
         assert!(format_timestamp(now - 10 * 86_400_000, now).contains('/'));
         assert_eq!(relative(-5 * 60_000), "5 minutes ago");
         assert_eq!(relative(3_600_000), "in 1 hour");
+    }
+
+    #[test]
+    fn month_and_year() {
+        let t = Local
+            .with_ymd_and_hms(2026, 12, 9, 12, 0, 0)
+            .single()
+            .unwrap();
+        let s = date_month_year(&t);
+        assert!(s == "Dec 2026" || s == "dic 2026", "{s}");
     }
 
     #[test]

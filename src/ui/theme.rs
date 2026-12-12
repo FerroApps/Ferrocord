@@ -613,6 +613,31 @@ pub fn danger_button(p: Palette) -> impl Fn(&Theme, button::Status) -> button::S
     }
 }
 
+/// Green filled button (Discord's "success": "Go to server" on an invite).
+pub fn success_button(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let k = match status {
+            button::Status::Hovered => 0.88,
+            button::Status::Pressed => 0.78,
+            _ => 1.0,
+        };
+        button::Style {
+            background: Some(Background::Color(Color {
+                r: p.success.r * k,
+                g: p.success.g * k,
+                b: p.success.b * k,
+                a: 1.0,
+            })),
+            text_color: Color::WHITE,
+            border: Border {
+                radius: Metrics::DEFAULT.radius.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+
 /// Borderless icon button (header, user panel).
 pub fn icon_button(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {

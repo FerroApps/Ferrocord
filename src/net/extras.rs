@@ -408,6 +408,8 @@ pub struct InvitePreview {
     pub guild_id: GuildId,
     pub name: String,
     pub icon: Option<String>,
+    /// Server banner hash, else the invite splash: the strip on top of the card.
+    pub banner: Option<String>,
     pub description: Option<String>,
     pub members: Option<u32>,
     pub online: Option<u32>,
@@ -418,6 +420,33 @@ pub struct InvitePreview {
 }
 
 impl InvitePreview {
+    /// Banner of the card (CDN `banners/` or `splashes/`); `None` when the
+    /// server has neither.
+    pub fn banner_url(&self, cdn: &str) -> Option<String> {
+        self.banner.as_ref().map(|h| {
+            if h.starts_with("mock://") {
+                return h.clone();
+            }
+            format!("{}/{h}.png?size=480", cdn.trim_end_matches('/'))
+        })
+    }
+
+    /// When the server was created (from its id).
+    pub fn created_ms(&self) -> u64 {
+        self.guild_id.timestamp_ms()
+    }
+
+    /// Letters shown when the server has no icon ("Tu Madre's server" -> "TMs").
+    pub fn acronym(&self) -> String {
+        let a: String = self
+            .name
+            .split_whitespace()
+            .filter_map(|w| w.chars().next())
+            .take(3)
+            .collect();
+        if a.is_empty() { "?".into() } else { a }
+    }
+
     pub fn icon_url(&self, cdn: &str) -> Option<String> {
         self.icon.as_ref().map(|h| {
             format!(
@@ -439,11 +468,16 @@ pub fn parse_invite(code: &str, v: &Value) -> Option<InvitePreview> {
     let inviter = v
         .get("inviter")
         .and_then(|u| s(u, "global_name").or_else(|| s(u, "username")));
+    let guild_id = sf(g, "id").or_else(|| sf(v, "guild_id"))?;
+    let banner = s(g, "banner")
+        .map(|h| format!("banners/{guild_id}/{h}"))
+        .or_else(|| s(g, "splash").map(|h| format!("splashes/{guild_id}/{h}")));
     Some(InvitePreview {
         code: code.to_owned(),
-        guild_id: sf(g, "id").or_else(|| sf(v, "guild_id"))?,
+        guild_id,
         name: s(g, "name")?,
         icon: s(g, "icon"),
+        banner,
         description: s(g, "description"),
         members: n(v, "approximate_member_count"),
         online: n(v, "approximate_presence_count"),
@@ -837,6 +871,34 @@ mod tests {
             Some("https://cdn.example/icons/55/hash.png?size=96")
         );
         assert!(parse_invite("abc", &json!({"code": "abc"})).is_none());
+    }
+
+    #[test]
+    fn invite_card_banner_acronym_and_creation() {
+        let mut v = json!({
+            "code": "abc",
+            "guild": {"id": "55", "name": "Tu Madre's server", "splash": "sp"},
+        });
+        let p = parse_invite("abc", &v).unwrap();
+        assert_eq!(p.acronym(), "TMs");
+        assert_eq!(
+            p.banner_url("https://cdn.example/").as_deref(),
+            Some("https://cdn.example/splashes/55/sp.png?size=480")
+        );
+        // A banner wins over the splash.
+        v["guild"]["banner"] = json!("bn");
+        let p = parse_invite("abc", &v).unwrap();
+        assert_eq!(
+            p.banner_url("https://cdn.example").as_deref(),
+            Some("https://cdn.example/banners/55/bn.png?size=480")
+        );
+        // The creation time comes from the id.
+        let id = Snowflake::from_timestamp_ms(1_796_000_000_000, 0);
+        let q = InvitePreview { guild_id: id, ..p };
+        assert_eq!(q.created_ms(), 1_796_000_000_000);
+        let none = parse_invite("x", &json!({"guild": {"id": "5", "name": "  "}})).unwrap();
+        assert_eq!(none.acronym(), "?");
+        assert!(none.banner_url("https://cdn.example").is_none());
     }
 
     #[test]
