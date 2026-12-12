@@ -330,6 +330,25 @@ impl App {
                 }
             }
         }
+        // The "Active Now" panel of the Friends page.
+        if matches!(self.view, super::View::Home(None))
+            && self.friends.page == super::friends::HomePage::Friends
+        {
+            for a in super::friends::active_now(&self.chat, &self.voice.members)
+                .iter()
+                .take(30)
+            {
+                if let Some(u) = self.chat.users.get(&a.user) {
+                    user_urls(cdn, &mut urls, u, true, false);
+                }
+                let Some(act) = &a.activity else { continue };
+                for img in [&act.large_image, &act.small_image].into_iter().flatten() {
+                    if let Some(u) = cosmetics::activity_image_url(cdn, act.application_id, img) {
+                        urls.push(u);
+                    }
+                }
+            }
+        }
         if let Some(me) = &self.chat.me {
             user_urls(cdn, &mut urls, me, true, false);
         }
