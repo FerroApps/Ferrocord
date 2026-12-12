@@ -27,8 +27,17 @@ pub fn bar(app: &App) -> El<'_> {
     if !app.custom_titlebar() {
         return super::empty();
     }
-    let p = app.theme.palette;
+    let mut p = app.theme.palette;
     let main = app.screen() == crate::app::Screen::Main;
+    if !main {
+        // Over the login page's gradient the bar is light in every theme.
+        p.text_normal = Color::WHITE;
+        p.text_secondary = Color {
+            a: 0.85,
+            ..Color::WHITE
+        };
+        p.header_text = Color::WHITE;
+    }
 
     let tip = |content, label| tip(p, content, label);
     let enabled = |on: bool| if on { p.text_secondary } else { dim(p) };
@@ -145,7 +154,7 @@ pub fn bar(app: &App) -> El<'_> {
     let controls = row![left, Space::new().width(Length::Fill), right]
         .height(Length::Fill)
         .align_y(Alignment::Center);
-    let centered = container(title(app))
+    let centered = container(title(app, p))
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(Padding::from([0.0, SIDE_ROOM]))
@@ -209,8 +218,7 @@ fn name<'a>(p: Palette, s: String) -> El<'a> {
     emoji_text(s, TITLE_SIZE, p.text_normal, INTER_SEMIBOLD, false)
 }
 
-fn title<'a>(app: &'a App) -> El<'a> {
-    let p = app.theme.palette;
+fn title<'a>(app: &'a App, p: Palette) -> El<'a> {
     if app.screen() != crate::app::Screen::Main {
         return name(p, "Ferrocord".into());
     }

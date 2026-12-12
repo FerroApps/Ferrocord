@@ -1797,7 +1797,7 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     container(
         row![
             tools_end(tool(
-                Icon::CirclePlus,
+                Icon::Plus,
                 Some(crate::app::compose::ComposeUi::TogglePlus.into())
             )),
             input,

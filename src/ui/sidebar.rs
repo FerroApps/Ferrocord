@@ -563,11 +563,11 @@ fn home_entry<'a>(
     let mut r = row![
         icon(i, 22.0, color),
         text(super::ellipsize(label, room, size, false))
-        .size(size)
-        .font(INTER_MEDIUM)
-        .color(color)
-        .wrapping(text::Wrapping::None)
-        .width(Length::Fill),
+            .size(size)
+            .font(INTER_MEDIUM)
+            .color(color)
+            .wrapping(text::Wrapping::None)
+            .width(Length::Fill),
     ]
     .spacing(10)
     .align_y(Alignment::Center);

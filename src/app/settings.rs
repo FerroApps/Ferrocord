@@ -1360,8 +1360,13 @@ impl App {
         // (once the new page and its sections are in the view tree).
         if let SettingsUi::Select(c) = &u {
             let c = *c;
-            let nav = Task::perform(tokio::time::sleep(Duration::from_millis(80)), |()| ())
-                .then(move |()| super::jump::scroll_to_anchor(sidebar_id(), nav_id(c)));
+            let nav = Task::perform(
+                async {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                },
+                |()| (),
+            )
+            .then(move |()| super::jump::scroll_to_anchor(sidebar_id(), nav_id(c)));
             return Task::batch([self.update_settings_inner(u), nav]);
         }
         self.update_settings_inner(u)

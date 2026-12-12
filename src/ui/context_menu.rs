@@ -2,7 +2,7 @@
 //! server menu in `ui::rail` is drawn with).
 
 use crate::i18n::{tr, trf};
-use iced::widget::{button, column, container, row, rule, text};
+use iced::widget::{button, column, container, row, rule, scrollable, text};
 use iced::{Alignment, Length, Padding, Point, Size};
 
 use super::icons::{Icon, icon};
@@ -24,9 +24,11 @@ use crate::app::{App, Ui, input};
 use crate::net::extras::{MuteDuration, NotifyLevel};
 use crate::net::model::*;
 
-pub const MENU_W: f32 = 220.0;
+/// Same width and row metrics as the message menu (`ui::popups`).
+pub const MENU_W: f32 = 280.0;
 const ROW_H: f32 = 32.0;
-const SEP_H: f32 = 9.0;
+const SEP_H: f32 = 7.0;
+const MENU_MARGIN: f32 = 16.0;
 /// Durations offered by the context menus next to the plain mute.
 const TIMED_MUTES: [MuteDuration; 3] = [
     MuteDuration::Hour1,
@@ -68,15 +70,15 @@ impl Row {
 /// The menu card for `rows`, placed at `at` (clamped to the window).
 pub fn card(app: &App, rows: Vec<Row>, at: Point) -> (El<'_>, Point) {
     let p = app.theme.palette;
-    let mut height = 16.0;
+    let mut height = 16.0 - 2.0;
     let mut col = column![].spacing(2).padding(8);
     for r in rows {
         match r {
             Row::Separator => {
-                height += SEP_H;
+                height += SEP_H + 2.0;
                 col = col.push(
                     container(rule::horizontal(1).style(move |_| rule::Style {
-                        color: p.bg_selected,
+                        color: p.border,
                         radius: 0.0.into(),
                         fill_mode: rule::FillMode::Full,
                         snap: true,
@@ -90,14 +92,20 @@ pub fn card(app: &App, rows: Vec<Row>, at: Point) -> (El<'_>, Point) {
                 action,
                 danger,
             } => {
-                height += ROW_H;
+                height += ROW_H + 2.0;
                 let fg = if danger { p.danger } else { p.text_secondary };
+                // Icon on the left, label after it, like the message menu.
                 col = col.push(
                     button(
                         row![
-                            text(label).size(14).font(INTER_MEDIUM).width(Length::Fill),
                             icon(i, 18.0, fg),
+                            text(super::ellipsize(&label, MENU_W - 60.0, 14.0, false))
+                                .size(14)
+                                .font(INTER_MEDIUM)
+                                .width(Length::Fill)
+                                .wrapping(text::Wrapping::None),
                         ]
+                        .spacing(10)
                         .align_y(Alignment::Center),
                     )
                     .padding(Padding::from([6, 8]))
@@ -108,9 +116,26 @@ pub fn card(app: &App, rows: Vec<Row>, at: Point) -> (El<'_>, Point) {
             }
         }
     }
+    // Taller than the window: scroll instead of running off the screen.
+    let max_h = input::window_size().height - MENU_MARGIN;
+    let (body, height): (El<'_>, f32) = if height > max_h {
+        (
+            container(
+                scrollable(col.width(Length::Fill))
+                    .width(Length::Fill)
+                    .style(theme::thin_scrollbar(p, false))
+                    .height(Length::Fill),
+            )
+            .height(max_h)
+            .into(),
+            max_h,
+        )
+    } else {
+        (col.into(), height)
+    };
     let at = input::clamp_popup(at, Size::new(MENU_W, height), input::window_size());
     (
-        container(col).width(MENU_W).style(theme::popup(p)).into(),
+        container(body).width(MENU_W).style(theme::popup(p)).into(),
         at,
     )
 }
@@ -176,7 +201,17 @@ fn user_rows(app: &App, user: UserId, guild: Option<GuildId>) -> Vec<Row> {
     if let Some(g) = guild {
         rows.extend(member_rows(app, g, user));
     }
-    rows.push(Row::Separator);
+    // The dangerous ones (remove friend, block, kick, ban) go together in a
+    // block of their own after the rest, as in the official client.
+    let (danger, safe): (Vec<Row>, Vec<Row>) = rows
+        .into_iter()
+        .partition(|r| matches!(r, Row::Item { danger: true, .. }));
+    let mut rows = tidy(safe);
+    if !danger.is_empty() {
+        separate(&mut rows);
+        rows.extend(danger);
+    }
+    separate(&mut rows);
     if let Some(u) = app.chat.users.get(&user) {
         rows.push(Row::item(
             Icon::Copy,
@@ -350,6 +385,29 @@ fn member_rows(app: &App, g: GuildId, user: UserId) -> Vec<Row> {
     rows
 }
 
+/// Drops the separators at the ends and the repeated ones.
+fn tidy(rows: Vec<Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len());
+    for r in rows {
+        if matches!(r, Row::Separator) && !matches!(out.last(), Some(Row::Item { .. })) {
+            continue;
+        }
+        out.push(r);
+    }
+    if matches!(out.last(), Some(Row::Separator)) {
+        out.pop();
+    }
+    out
+}
+
+/// A line between two blocks of a menu, unless one is there already or the
+/// menu is still empty.
+fn separate(rows: &mut Vec<Row>) {
+    if !rows.is_empty() && !matches!(rows.last(), Some(Row::Separator)) {
+        rows.push(Row::Separator);
+    }
+}
+
 fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
     let Some(ch) = app.chat.channels.get(&c) else {
         return vec![];
@@ -407,11 +465,14 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
                 Ui::MarkChannelRead(c),
             ));
         }
+        // Lowercase: it sits in the middle of a sentence ("Silenciar canal").
         let what = if ch.guild_id.is_some() {
             tr("Channel")
         } else {
             tr("Conversation")
-        };
+        }
+        .to_lowercase();
+        separate(&mut rows);
         if app.chat.is_channel_muted(c) {
             rows.push(Row::item(
                 Icon::Bell,
@@ -424,7 +485,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
                     Icon::BellOff,
                     trf(
                         tr("Mute {what} {when}"),
-                        &[("what", &what), ("when", &d.label())],
+                        &[("what", &what), ("when", &d.label().to_lowercase())],
                     ),
                     Ui::MuteChannel(c, d),
                 ));
@@ -436,6 +497,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
             ));
         }
         if ch.guild_id.is_some() {
+            separate(&mut rows);
             let current = app.chat.channel_notify(c).level;
             for level in [
                 NotifyLevel::All,
@@ -503,7 +565,8 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
             tr("Expand All Categories"),
             Ui::CollapseCategories(g, false),
         ));
-        let what = tr("Category");
+        let what = tr("Category").to_lowercase();
+        separate(&mut rows);
         if app.chat.is_channel_muted(c) {
             rows.push(Row::item(
                 Icon::Bell,
@@ -516,7 +579,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
                     Icon::BellOff,
                     trf(
                         tr("Mute {what} {when}"),
-                        &[("what", &what), ("when", &d.label())],
+                        &[("what", &what), ("when", &d.label().to_lowercase())],
                     ),
                     Ui::MuteChannel(c, d),
                 ));
@@ -529,6 +592,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
         }
     }
     if ch.kind != ChannelKind::Category {
+        separate(&mut rows);
         if let Some(g) = ch.guild_id
             && app.chat.invite_channel(g, Some(c)) == Some(c)
         {
@@ -589,7 +653,8 @@ fn channel_admin_rows(app: &App, ch: &Channel) -> Vec<Row> {
         tr("Category")
     } else {
         tr("Channel")
-    };
+    }
+    .to_lowercase();
     let mut rows = vec![Row::Separator];
     if category && app.can_manage_channels(g) {
         rows.push(Row::item(
@@ -692,13 +757,13 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
             Ui::MuteGuild(g, false),
         ));
     } else {
-        let what = tr("Server");
+        let what = tr("Server").to_lowercase();
         for d in TIMED_MUTES {
             rows.push(Row::item(
                 Icon::BellOff,
                 trf(
                     tr("Mute {what} {when}"),
-                    &[("what", &what), ("when", &d.label())],
+                    &[("what", &what), ("when", &d.label().to_lowercase())],
                 ),
                 Ui::MuteGuildFor(g, d),
             ));
