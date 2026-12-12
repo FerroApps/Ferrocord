@@ -10,6 +10,7 @@ use super::{El, avatar_with_presence, cosmetics};
 use crate::app::anim::{Hover, Zone};
 use crate::app::cosmetics::Phase;
 use crate::app::members::{MemberListState, RowMetrics};
+use crate::app::scroll_notify;
 use crate::app::{App, Message, Ui};
 use crate::net::model::*;
 
@@ -83,13 +84,20 @@ pub fn view(app: &App) -> El<'_> {
             .center_x(Length::Fill),
         );
     }
+    // Scrolling reaches `update` only when the rows to draw or to
+    // subscribe to change.
+    let (len, before) = (list.len(), app.members_viewport);
     container(super::smooth_scroll::smooth(
         scrollable(col)
             .id(scroll_id())
             .direction(scrollable::Direction::Vertical(
                 scrollable::Scrollbar::new().width(4).scroller_width(4),
             ))
-            .on_scroll(|vp| Message::Ui(Ui::MembersScrolled(vp)))
+            .on_scroll_maybe(move |vp| {
+                let after = (vp.absolute_offset().y, vp.bounds().height);
+                scroll_notify::members_changed(ROWS, &headers, len, before, after, OVERSCAN)
+                    .then_some(Message::Ui(Ui::MembersScrolled(vp)))
+            })
             .style(theme::thin_scrollbar(p, false))
             .height(Length::Fill),
     ))

@@ -25,6 +25,7 @@ use crate::app::lightbox::Lightbox;
 use crate::app::media_menu::MediaUi;
 use crate::app::message_actions::MsgUi;
 use crate::app::panels::Popover;
+use crate::app::scroll_notify;
 use crate::app::state::continues_group;
 use crate::app::system_message::Link;
 use crate::app::text_preview::{self, Preview};
@@ -466,6 +467,8 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         }
     }
     col = col.push(Space::new().height(24));
+    // Scrolling reaches `update` only near an edge with a page to load.
+    let edges = app.chat_edges();
     // `direction` resets the anchor, so it must come first. The scrollable
     // shrinks to its content (up to the free height) under a filler, so a
     // channel with few messages sits at the bottom, just above the composer,
@@ -480,7 +483,14 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
                     .margin(2),
             ))
             .anchor_bottom()
-            .on_scroll(|vp| Message::Ui(Ui::Scrolled(vp)))
+            .on_scroll_maybe(move |vp| {
+                scroll_notify::chat_wants_load(
+                    edges,
+                    vp.absolute_offset_reversed().y,
+                    vp.absolute_offset().y,
+                )
+                .then_some(Message::Ui(Ui::Scrolled(vp)))
+            })
             .style(theme::thin_scrollbar(p, true))
             .height(Length::Shrink),
     )

@@ -56,6 +56,7 @@ pub mod profile;
 pub mod rail;
 pub mod reactions;
 pub mod role_admin;
+pub mod scroll_notify;
 pub mod search;
 pub mod servers;
 pub mod settings;
@@ -1751,13 +1752,15 @@ impl App {
                 task
             }
             Ui::Scrolled(vp) => {
+                // The chat publishes this only when `chat_edges` says a page
+                // can be loaded (`scroll_notify`).
                 let from_top = vp.absolute_offset_reversed().y;
-                if from_top < 400.0 {
+                if from_top < scroll_notify::OLDER_MARGIN {
                     return self.load_older();
                 }
                 // `absolute_offset` of an anchor_bottom list is the
                 // distance from the newest message.
-                if vp.absolute_offset().y < 200.0 {
+                if vp.absolute_offset().y < scroll_notify::NEWER_MARGIN {
                     return self.load_newer();
                 }
                 Task::none()
@@ -2107,6 +2110,23 @@ impl App {
             },
         );
         Task::batch([cached, fetch])
+    }
+
+    /// What the open channel could load at either end, mirroring the
+    /// checks of [`Self::load_older`] and [`Self::load_newer`]: the chat's
+    /// scroll reaches `update` only when one of them would do something.
+    pub fn chat_edges(&self) -> scroll_notify::ChatEdges {
+        let w = self
+            .open_channel()
+            .filter(|_| !self.cfg.mock)
+            .and_then(|c| self.chat.messages.get(&c));
+        let Some(w) = w else {
+            return scroll_notify::ChatEdges::default();
+        };
+        scroll_notify::ChatEdges {
+            older: !w.loading && !w.reached_start && w.synced && w.oldest().is_some(),
+            newer: !w.loading && w.detached && w.newest().is_some(),
+        }
     }
 
     fn load_older(&mut self) -> Task<Message> {
