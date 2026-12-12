@@ -13,8 +13,8 @@ use super::icons::{Icon, icon};
 use super::theme::{self, INTER, INTER_BOLD, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::video;
 use super::{
-    El, avatar, cosmetics, fit_size, format_day, format_time, format_timestamp, human_size,
-    markdown, same_day, ui,
+    El, avatar, cosmetics, format_day, format_time, format_timestamp, human_size, markdown,
+    same_day, ui,
 };
 use crate::app::actions::{composer_id, edit_id, search_id};
 use crate::app::composer;
@@ -454,7 +454,7 @@ fn message<'a>(
         body = body.push(edit_box(app, e));
     } else if let Some(s) = app.selecting(m.id) {
         body = body.push(select_box(app, s));
-    } else if !m.content.is_empty() && (!m.content_is_gif_link() || !app.show_embeds()) {
+    } else if !m.content.is_empty() && (!m.content_is_media_link() || !app.show_embeds()) {
         body = body.push(if m.edited {
             markdown::render_marked(app, m.id, &m.content, base, app.chat_font(), tr("(edited)"))
         } else {
@@ -681,7 +681,7 @@ fn forwarded_block<'a>(app: &'a App, outer: &model::Message, f: &'a model::Messa
         .align_y(Alignment::Center)
     ]
     .spacing(4);
-    if !f.content.is_empty() && (!f.content_is_gif_link() || !app.show_embeds()) {
+    if !f.content.is_empty() && (!f.content_is_media_link() || !app.show_embeds()) {
         col = col.push(markdown::render(
             app,
             f.id,
@@ -1210,7 +1210,7 @@ fn detached_bar<'a>(app: &'a App, c: &Channel) -> El<'a> {
     .into()
 }
 
-/// An image (attachment, GIF or image link) fitted into 400x300, with a
+/// An image (attachment, GIF or image link) fitted into 550x400, with a
 /// placeholder until it has loaded.
 fn image_box<'a>(
     app: &'a App,
@@ -1220,7 +1220,7 @@ fn image_box<'a>(
     zoom: Lightbox,
 ) -> El<'a> {
     let p = app.theme.palette;
-    let (w, h) = fit_size(width.unwrap_or(400), height.unwrap_or(300), 400, 300);
+    let (w, h) = super::fit_media(width.unwrap_or(400), height.unwrap_or(300));
     if let Some(a) = app.media_anim(key) {
         return zoomable(
             message_anim(app, a, w as f32, h as f32).border_radius(8.0),

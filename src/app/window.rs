@@ -234,9 +234,23 @@ pub fn virtual_screen() -> Option<iced::Rectangle> {
 pub const DEFAULT_SIZE: Size = Size::new(1280.0, 800.0);
 pub const MIN_SIZE: Size = Size::new(940.0, 500.0);
 
+/// The size of a fresh window: [`DEFAULT_SIZE`], or `FERROCORD_SHOT_SIZE=WxH`
+/// (taller captures of the `--screenshot` screens, for visual comparisons).
+fn shot_size() -> Size {
+    std::env::var("FERROCORD_SHOT_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some(Size::new(w.parse().ok()?, h.parse().ok()?))
+        })
+        .map_or(DEFAULT_SIZE, |s: Size| {
+            Size::new(s.width.max(MIN_SIZE.width), s.height.max(MIN_SIZE.height))
+        })
+}
+
 /// Settings for (re)opening the main window.
 pub fn window_settings(resizable: bool, last: Option<Geometry>) -> iced::window::Settings {
-    let size = last.map_or(DEFAULT_SIZE, |g| {
+    let size = last.map_or_else(shot_size, |g| {
         Size::new(
             g.size.width.max(MIN_SIZE.width),
             g.size.height.max(MIN_SIZE.height),

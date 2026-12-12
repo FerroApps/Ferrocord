@@ -145,7 +145,7 @@ impl Clip {
         if !by_type && !has_video_extension(&a.filename) {
             return None;
         }
-        let (w, h) = crate::ui::fit_size(a.width.unwrap_or(400), a.height.unwrap_or(225), 400, 300);
+        let (w, h) = crate::ui::fit_media(a.width.unwrap_or(400), a.height.unwrap_or(225));
         let poster = a.proxy_url.as_deref().map(|p| {
             if p.starts_with("mock://") {
                 p.to_owned()
@@ -177,7 +177,7 @@ impl Clip {
             .into_iter()
             .flatten()
             .find(|u| has_video_extension(u))?;
-        let (w, h) = crate::ui::fit_size(v.width.unwrap_or(400), v.height.unwrap_or(225), 400, 300);
+        let (w, h) = crate::ui::fit_media(v.width.unwrap_or(400), v.height.unwrap_or(225));
         let poster = e
             .thumbnail
             .as_ref()
@@ -209,15 +209,10 @@ impl Clip {
         })
     }
 
-    /// Size the inline player takes: at most 400 px wide, 300 px tall,
+    /// Size the inline player takes: at most 550 px wide, 400 px tall,
     /// never enlarged (the official client's box).
     pub fn inline_size(&self) -> (u32, u32) {
-        crate::ui::fit_size(
-            self.width.unwrap_or(400),
-            self.height.unwrap_or(225),
-            400,
-            300,
-        )
+        crate::ui::fit_media(self.width.unwrap_or(400), self.height.unwrap_or(225))
     }
 }
 
@@ -260,10 +255,10 @@ mod tests {
         assert_eq!(
             c.poster.as_deref(),
             Some(
-                "https://media.discordapp.net/attachments/1/2/a.mp4?format=webp&width=400&height=225"
+                "https://media.discordapp.net/attachments/1/2/a.mp4?format=webp&width=550&height=309"
             )
         );
-        assert_eq!(c.inline_size(), (400, 225));
+        assert_eq!(c.inline_size(), (550, 309));
         assert_eq!(c.id, "att:9");
         // The signature of the proxy URL stays (else: 404, no poster);
         // size and format are replaced, not doubled.
@@ -282,7 +277,7 @@ mod tests {
         let mut a = att("a.mp4", Some("video/mp4"));
         a.width = Some(720);
         a.height = Some(1280);
-        assert_eq!(Clip::from_attachment(&a).unwrap().inline_size(), (169, 300));
+        assert_eq!(Clip::from_attachment(&a).unwrap().inline_size(), (225, 400));
         a.width = Some(160);
         a.height = Some(90);
         assert_eq!(Clip::from_attachment(&a).unwrap().inline_size(), (160, 90));

@@ -2,7 +2,7 @@
 //! video routing); this file only draws it. Image handles come from the
 //! app's cache (created in `update`, never here).
 
-use iced::widget::{Space, button, column, container, rich_text, row, span, stack, text};
+use iced::widget::{Space, button, column, container, hover, rich_text, row, span, stack, text};
 use iced::{Alignment, Background, Border, Color, ContentFit, Font, Length, Padding};
 
 use super::icons::{Icon, icon};
@@ -69,16 +69,15 @@ fn with_suppress<'a>(app: &'a App, m: &model::Message, card: El<'a>) -> El<'a> {
     .padding(0)
     .on_press(ui(Ui::SuppressEmbeds(m.id)))
     .style(theme::link_button(p));
-    // The button is always laid out (hover never changes layout).
-    stack![
+    // Only drawn while the pointer is over the card, like the official
+    // client; it never changes the layout.
+    hover(
         card,
         container(x)
             .width(Length::Fill)
             .align_right(Length::Fill)
             .padding(Padding::new(6.0).right(10.0)),
-    ]
-    .width(Length::Shrink)
-    .into()
+    )
 }
 
 fn placeholder<'a>(app: &App, w: u32, h: u32, glyph: Icon) -> El<'a> {
@@ -162,12 +161,12 @@ fn media_slot<'a>(
         .height(h)
         .center_x(w)
         .center_y(h)
-        .style(theme::rounded_bg(app.theme.palette.bg_app, radius))
         .into();
     }
     match b.key.as_deref().and_then(|k| app.image(k)) {
-        // No `Cover`/crop/clip: the software renderer ignores them and the
-        // image would overflow its box. `Contain` letterboxes instead.
+        // The box has the image's own aspect ratio (from the embed), so the
+        // picture fills it: no letterbox bars. No `Cover`/crop/clip: the
+        // software renderer ignores them.
         Some(handle) => container(
             iced::widget::image(handle.clone())
                 .width(w)
@@ -179,7 +178,6 @@ fn media_slot<'a>(
         .height(h)
         .center_x(w)
         .center_y(h)
-        .style(theme::rounded_bg(app.theme.palette.bg_app, radius))
         .into(),
         None => placeholder(
             app,
@@ -249,7 +247,7 @@ fn group_view<'a>(app: &'a App, m: &'a model::Message, g: &Group<'a>) -> El<'a> 
             // The message text already shows the link, unless it is a bare
             // GIF link (hidden while its embed shows).
             return match url {
-                Some(u) if !m.content.contains(&u) || m.content_is_gif_link() => {
+                Some(u) if !m.content.contains(&u) || m.content_is_media_link() => {
                     link_span(u.clone(), Some(&u), 16.0, INTER, app.theme.palette.link)
                 }
                 _ => Space::new().into(),
@@ -273,7 +271,7 @@ fn group_view<'a>(app: &'a App, m: &'a model::Message, g: &Group<'a>) -> El<'a> 
         {
             b.key = Some(src.to_owned());
         }
-        return media(app, m, &b, ContentFit::Contain, 8.0, spoiler);
+        return media(app, m, &b, ContentFit::Fill, 8.0, spoiler);
     }
     if plan.grid.len() >= 2 && is_bare_group(e) {
         return grid_view(app, m, &plan, spoiler);
@@ -286,7 +284,7 @@ fn is_bare_group(e: &Embed) -> bool {
 }
 
 fn bare_box(bm: &model::EmbedMedia) -> MediaBox {
-    let (w, h) = super::fit_size(bm.width.unwrap_or(400), bm.height.unwrap_or(300), 400, 300);
+    let (w, h) = super::fit_media(bm.width.unwrap_or(400), bm.height.unwrap_or(300));
     MediaBox {
         key: Some(bm.download_url().to_owned()),
         link: Some(bm.url.clone()),
@@ -310,7 +308,7 @@ fn grid_view<'a>(app: &'a App, m: &model::Message, plan: &Plan, spoiler: bool) -
                 w,
                 h,
             };
-            c = c.push(media(app, m, &cell, ContentFit::Contain, 4.0, spoiler));
+            c = c.push(media(app, m, &cell, ContentFit::Fill, 4.0, spoiler));
         }
         r = r.push(c);
     }
@@ -351,7 +349,7 @@ fn video_view<'a>(
         };
         return video::inline(app, &clip);
     }
-    let poster = media_slot(app, m, b, ContentFit::Contain, 4.0, spoiler);
+    let poster = media_slot(app, m, b, ContentFit::Fill, 4.0, spoiler);
     // Not playable here (an HLS stream, a page, an iframe player): say where
     // the click goes instead of showing a play button that cannot play.
     let play: El<'a> = container(
@@ -486,12 +484,9 @@ fn card<'a>(
     }
 
     let top: El<'a> = match &plan.thumb {
-        Some(th) => row![
-            text_col,
-            media(app, m, th, ContentFit::Contain, 4.0, spoiler)
-        ]
-        .spacing(16)
-        .into(),
+        Some(th) => row![text_col, media(app, m, th, ContentFit::Fill, 4.0, spoiler)]
+            .spacing(16)
+            .into(),
         None => text_col.into(),
     };
     let mut body = column![top].spacing(8);
@@ -499,7 +494,7 @@ fn card<'a>(
         body = body.push(if plan.video {
             video_view(app, m, e, l, spoiler)
         } else {
-            media(app, m, l, ContentFit::Contain, 4.0, spoiler)
+            media(app, m, l, ContentFit::Fill, 4.0, spoiler)
         });
     }
     if plan.grid.len() >= 2 {
