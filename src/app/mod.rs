@@ -626,7 +626,14 @@ impl App {
 
         let restore = if app.cfg.mock {
             app.boot_mock();
-            Task::none()
+            if crate::ui::bench::enabled() && app.cfg.screenshot.is_none() {
+                // The scroll benchmark ends the run by itself.
+                Task::perform(tokio::time::sleep(crate::ui::bench::quit_after()), |_| {
+                    Message::Ui(Ui::Quit)
+                })
+            } else {
+                Task::none()
+            }
         } else {
             // First frame from the SQLite cache; session restore in the
             // background.
@@ -730,7 +737,11 @@ impl App {
         let me = ready.me.as_ref().map(|u| u.id);
         let _ = self.voice.apply(&Event::Ready(Box::new(ready.clone())), me);
         for c in ready.channels.iter().filter(|c| c.kind.is_textual()) {
-            let mut h = mock::history(c.id);
+            let mut h = if c.id == mock::CH_GENERAL && crate::ui::bench::enabled() {
+                mock::bench_history(c.id)
+            } else {
+                mock::history(c.id)
+            };
             for m in &mut h {
                 m.channel_id = c.id;
                 m.guild_id = c.guild_id;
@@ -1553,6 +1564,7 @@ impl App {
     }
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
+        crate::ui::frame_stats::message();
         let toast_before = self.toast.clone();
         // A new or refocused window may have lost its taskbar badge.
         if matches!(msg, Message::Ui(Ui::WindowOpened | Ui::WindowFocus(_))) {

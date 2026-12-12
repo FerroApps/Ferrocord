@@ -1038,6 +1038,35 @@ and an answer below it with `inline code` and a [link](https://example.com)",
     out
 }
 
+/// The scroll benchmark's channel (`FERROCORD_BENCH_SCROLL=1`): 200 messages
+/// of [`long_history`] (text, code, images, raster avatars) with a rich embed
+/// (thumbnail, fields) every 10 and a large image embed every 15.
+pub fn bench_history(channel: ChannelId) -> Vec<Message> {
+    let mut out = long_history(channel);
+    out.truncate(200);
+    for (i, m) in out.iter_mut().enumerate() {
+        if i % 10 == 3 {
+            let mut e = embed_rich_demo()
+                .pop()
+                .map(|mut d| std::mem::take(&mut d.embeds))
+                .unwrap_or_default();
+            m.embeds.append(&mut e);
+        } else if i % 15 == 8 {
+            m.embeds.push(Embed {
+                kind: Some("rich".into()),
+                url: Some("https://x.example.com/ferris/status/1".into()),
+                title: Some("Ferris (@ferris)".into()),
+                description: Some("Photos from the meetup!".into()),
+                color: Some(0x1d9bf0),
+                provider_name: Some("Example Social".into()),
+                image: Some(proxied("mock://embed/tw1", 400, 267)),
+                ..Default::default()
+            });
+        }
+    }
+    out
+}
+
 fn general(channel: ChannelId) -> Vec<Message> {
     let mut v = vec![
         gm(

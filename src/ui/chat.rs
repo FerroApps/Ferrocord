@@ -483,7 +483,8 @@ fn messages<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
             .on_scroll(|vp| Message::Ui(Ui::Scrolled(vp)))
             .style(theme::thin_scrollbar(p, true))
             .height(Length::Shrink),
-    );
+    )
+    .bench(super::bench::enabled() && app.cfg.mock);
     column![Space::new().height(Length::Fill), list]
         .height(Length::Fill)
         .into()

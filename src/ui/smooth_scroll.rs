@@ -28,12 +28,23 @@ const MAX_FRAME: Duration = Duration::from_millis(50);
 
 pub struct SmoothScroll<'a, M, T, R> {
     content: Element<'a, M, T, R>,
+    bench: bool,
 }
 
 /// Wraps `content` (a scrollable) so wheel notches scroll smoothly.
 pub fn smooth<'a, M, T, R>(content: impl Into<Element<'a, M, T, R>>) -> SmoothScroll<'a, M, T, R> {
     SmoothScroll {
         content: content.into(),
+        bench: false,
+    }
+}
+
+impl<M, T, R> SmoothScroll<'_, M, T, R> {
+    /// Spins the wheel by itself when the scroll benchmark runs
+    /// ([`super::bench`]).
+    pub fn bench(mut self, on: bool) -> Self {
+        self.bench = on;
+        self
     }
 }
 
@@ -46,6 +57,9 @@ struct State {
     at: Option<Point>,
     last_frame: Option<Instant>,
     shift: bool,
+    /// Scroll benchmark: its first frame and the notches it sent.
+    bench_start: Option<Instant>,
+    bench_sent: u64,
 }
 
 /// One animation step: how much of `pending` to scroll after `dt`.
@@ -122,6 +136,23 @@ where
             return;
         };
         let state = tree.state.downcast_mut::<State>();
+        if self.bench
+            && let Event::Window(window::Event::RedrawRequested(now)) = event
+        {
+            super::frame_stats::redraw(*now);
+            let elapsed = now.saturating_duration_since(*state.bench_start.get_or_insert(*now));
+            for lines in super::bench::notches(elapsed, state.bench_sent) {
+                if state.pending == Vector::ZERO {
+                    state.last_frame = None;
+                }
+                state.pending += Vector::new(0.0, lines * LINE);
+                state.at = Some(layout.bounds().center());
+                state.bench_sent += 1;
+            }
+            if super::bench::running(elapsed) {
+                shell.request_redraw_at(*now + FIRST_FRAME);
+            }
+        }
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => state.shift = m.shift(),
             Event::Mouse(mouse::Event::WheelScrolled {
