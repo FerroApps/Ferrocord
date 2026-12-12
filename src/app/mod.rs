@@ -688,7 +688,7 @@ impl App {
     }
 
     fn boot_mock(&mut self) {
-        let ready = mock::ready();
+        let ready = mock::with_visual(mock::ready());
         self.chat.load_ready(&ready);
         // Game Night members (the mock user owns it): Alice plays.
         self.chat.member_roles.insert(
@@ -965,6 +965,30 @@ impl App {
                         mn.at = iced::Point::new(640.0, 300.0);
                     }
                 }
+            }
+            Some(s @ (ScreenshotScreen::Visual | ScreenshotScreen::VisualFew)) => {
+                let channel = if s == ScreenshotScreen::VisualFew {
+                    mock::CH_VISUAL_FEW
+                } else {
+                    mock::CH_VISUAL_MAIN
+                };
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Guild {
+                    guild: mock::GUILD_VISUAL,
+                    channel: Some(channel),
+                };
+                self.chat.mark_read(channel);
+                let _ = self.request_images();
+            }
+            Some(ScreenshotScreen::VisualDm) => {
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Home(Some(mock::DM_VISUAL));
+                self.chat.mark_read(mock::DM_VISUAL);
+                let _ = self.request_images();
             }
             Some(s) if s.is_voice() => {
                 self.auth = AuthState::LoggedIn {

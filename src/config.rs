@@ -136,6 +136,13 @@ pub enum ScreenshotScreen {
     MessageRequests,
     /// "Find or start a conversation" with a query.
     Switcher,
+    /// Visual-comparison server: GIF link, landscape image, invite card,
+    /// edit, thread, pin and member join (`VISUAL.md`).
+    Visual,
+    /// Visual-comparison server, almost empty channel (2 messages).
+    VisualFew,
+    /// Visual-comparison DM with the same cases.
+    VisualDm,
 }
 
 impl ScreenshotScreen {
@@ -244,6 +251,9 @@ impl ScreenshotScreen {
             "friends-add" => Some(Self::FriendsAdd),
             "message-requests" => Some(Self::MessageRequests),
             "switcher" => Some(Self::Switcher),
+            "visual" | "visual-guild" => Some(Self::Visual),
+            "visual-few" => Some(Self::VisualFew),
+            "visual-dm" => Some(Self::VisualDm),
             _ => None,
         }
     }
@@ -479,6 +489,22 @@ mod tests {
         assert!(c.mock);
         assert_eq!(c.screenshot.as_ref().unwrap().0, ScreenshotScreen::Dms);
         assert!(c.database_path().is_none());
+    }
+
+    #[test]
+    fn parses_visual_screens() {
+        assert_eq!(
+            ScreenshotScreen::parse("visual"),
+            Some(ScreenshotScreen::Visual)
+        );
+        assert_eq!(
+            ScreenshotScreen::parse("visual-few"),
+            Some(ScreenshotScreen::VisualFew)
+        );
+        assert_eq!(
+            ScreenshotScreen::parse("visual-dm"),
+            Some(ScreenshotScreen::VisualDm)
+        );
     }
 
     #[test]

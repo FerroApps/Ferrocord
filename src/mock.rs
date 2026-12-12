@@ -37,6 +37,17 @@ pub const DM_EVE: ChannelId = Snowflake(603);
 pub const DM_REQUEST: ChannelId = Snowflake(604);
 pub const DM_SPAM: ChannelId = Snowflake(605);
 
+/// "Visual Parity" server and DM: the cases of the visual comparison with
+/// the official client (see `VISUAL.md`). Only added by [`with_visual`], so
+/// the plain [`ready`] (and the tests built on it) stay as they were.
+pub const GUILD_VISUAL: GuildId = Snowflake(700);
+pub const CAT_VISUAL: ChannelId = Snowflake(710);
+pub const CH_VISUAL_MAIN: ChannelId = Snowflake(711);
+/// Almost empty channel (two messages).
+pub const CH_VISUAL_FEW: ChannelId = Snowflake(712);
+pub const CH_VISUAL_THREAD: ChannelId = Snowflake(713);
+pub const DM_VISUAL: ChannelId = Snowflake(606);
+
 pub const ROLE_MOD: RoleId = Snowflake(900);
 pub const ROLE_MEMBER: RoleId = Snowflake(901);
 pub const ROLE_CORE: RoleId = Snowflake(902);
@@ -654,6 +665,20 @@ pub fn history(channel: ChannelId) -> Vec<Message> {
         CH_EMBED_MEDIA => embed_media_demo(),
         CH_EMBED_RICH => embed_rich_demo(),
         CH_EMBED_GRID => embed_grid_demo(),
+        CH_VISUAL_MAIN => visual_cases(CH_VISUAL_MAIN, true),
+        DM_VISUAL => visual_cases(DM_VISUAL, false),
+        CH_VISUAL_FEW => vec![
+            gm(CH_VISUAL_FEW, 40, 0, 2, &[], "hello? anyone here?"),
+            gm(CH_VISUAL_FEW, 35, 0, 3, &[], "welcome, this channel is new"),
+        ],
+        CH_VISUAL_THREAD => vec![gm(
+            CH_VISUAL_THREAD,
+            80,
+            0,
+            3,
+            &[],
+            "how about a board game night?",
+        )],
         DM_ALICE => vec![
             gm(
                 DM_ALICE,
@@ -759,6 +784,139 @@ pub fn history(channel: ChannelId) -> Vec<Message> {
         DM_SPAM => vec![gm(DM_SPAM, 12, 0, 10, &[], "FREE NITRO click here!!!")],
         _ => general(channel),
     }
+}
+
+/// [`ready`] plus the "Visual Parity" server and DM of the visual comparison
+/// (`--mock`, `--screenshot visual*`). Appended last, so every existing id,
+/// order and count of [`ready`] is unchanged.
+pub fn with_visual(mut r: ReadyData) -> ReadyData {
+    use ChannelKind::*;
+    let g = Some(GUILD_VISUAL);
+    let mut main = ch(CH_VISUAL_MAIN, Text, g, "general", 0, Some(CAT_VISUAL));
+    main.topic = Some("Cases for the visual comparison".into());
+    let mut thread = ch(
+        CH_VISUAL_THREAD,
+        Thread,
+        g,
+        "ideas",
+        0,
+        Some(CH_VISUAL_MAIN),
+    );
+    thread.thread = Some(ThreadMeta {
+        joined: true,
+        owner_id: Some(Snowflake(2)),
+        ..Default::default()
+    });
+    let mut dm = ch(DM_VISUAL, Dm, None, "", 0, None);
+    dm.recipients = vec![Snowflake(7)];
+    let mut added = vec![
+        ch(CAT_VISUAL, Category, g, "Text Channels", 0, None),
+        main,
+        ch(CH_VISUAL_FEW, Text, g, "4", 1, Some(CAT_VISUAL)),
+        thread,
+        dm,
+    ];
+    for c in added.iter_mut().filter(|c| c.kind.is_textual()) {
+        let last = ago(2, 0);
+        c.last_message_id = Some(last);
+        r.read_states.push((
+            c.id,
+            ReadState {
+                last_read: Some(last),
+                mention_count: 0,
+            },
+        ));
+    }
+    r.channels.append(&mut added);
+    r.guilds.push(Guild {
+        owner_id: Some(Snowflake(2)),
+        ..guild(GUILD_VISUAL, "Visual Parity", vec![])
+    });
+    r.guild_order.push(GUILD_VISUAL);
+    r
+}
+
+/// The cases of the captures in `capturas-ui`, oldest first: GIF that is
+/// only a link, landscape picture, invitation card, edited message and, in a
+/// server, a member join, a message that opens a thread, the thread notice
+/// and a pin notice. `server` false gives the DM version (no join or thread).
+fn visual_cases(channel: ChannelId, server: bool) -> Vec<Message> {
+    let (a, b) = if server { (2, 3) } else { (7, 1) };
+    let mut v = vec![gm(channel, 300, 0, a, &[], "anyone up for game night?")];
+    if server {
+        let mut join = gm(channel, 290, 0, b, &[], "");
+        join.kind = 7;
+        v.push(join);
+    }
+    // A message that is only a GIF link: just the GIF should show.
+    let gif_url = "https://tenor.example/view/celebrate-456";
+    let mut gif = gm(channel, 200, 0, b, &[], gif_url);
+    gif.embeds = vec![Embed {
+        kind: Some("gifv".into()),
+        url: Some(gif_url.into()),
+        provider_name: Some("Tenor".into()),
+        video: Some(EmbedVideo {
+            url: MOCK_GIFV.into(),
+            proxy_url: None,
+            width: Some(MOCK_GIFV_SIZE.0),
+            height: Some(MOCK_GIFV_SIZE.1),
+        }),
+        thumbnail: Some(EmbedMedia {
+            url: "mock://gif/1".into(),
+            proxy_url: None,
+            width: Some(MOCK_GIFV_SIZE.0),
+            height: Some(MOCK_GIFV_SIZE.1),
+        }),
+        ..Default::default()
+    }];
+    v.push(gif);
+    // A landscape picture linked directly.
+    let img_url = "https://images.example/landscape.png";
+    let mut img = gm(channel, 180, 0, a, &[], img_url);
+    img.embeds = vec![Embed {
+        kind: Some("image".into()),
+        url: Some(img_url.into()),
+        image: Some(proxied("mock://embed/wide", 640, 270)),
+        ..Default::default()
+    }];
+    v.push(img);
+    // An invitation card (resolved by `invite_preview`).
+    v.push(gm(
+        channel,
+        150,
+        0,
+        b,
+        &[],
+        "join us: https://discord.gg/visualparity",
+    ));
+    let mut edited = gm(channel, 120, 0, a, &[], "test");
+    edited.edited = true;
+    v.push(edited);
+    if server {
+        // The message that opens a thread, then the thread notice.
+        let mut start = gm(channel, 90, 0, a, &[], "who has ideas for the next event?");
+        start.extra = Some(Box::new(MessageExtra {
+            thread: Some(crate::net::content::ThreadInfo {
+                id: CH_VISUAL_THREAD,
+                name: "ideas".into(),
+                message_count: 1,
+            }),
+            ..Default::default()
+        }));
+        v.push(start);
+        let mut notice = gm(channel, 89, 0, a, &[], "ideas");
+        notice.kind = 18;
+        v.push(notice);
+    }
+    // A pinned message and the system notice that points at it.
+    let pinned = gm(channel, 70, 0, b, &[], "remember: game night is on friday");
+    let mut pin = gm(channel, 60, 0, a, &[], "");
+    pin.kind = 6;
+    pin.reply_to = Some(pinned.id);
+    v.push(pinned);
+    v.push(pin);
+    v.push(gm(channel, 30, 0, b, &[], "see you all tonight"));
+    v
 }
 
 /// Avatar hash given to the users of the long mock DM, so their avatars are
@@ -1277,7 +1435,7 @@ pub fn mock_anim_frames() -> Vec<(u32, u32, Vec<u8>, std::time::Duration)> {
 }
 
 /// Images behind the embed demo channels: (key, width, height, hue shift).
-pub const MOCK_EMBED_IMAGES: [(&str, u32, u32, u8); 8] = [
+pub const MOCK_EMBED_IMAGES: [(&str, u32, u32, u8); 9] = [
     ("mock://embed/yt", 480, 270, 1),
     ("mock://embed/icon", 48, 48, 2),
     ("mock://embed/thumb", 128, 128, 0),
@@ -1286,6 +1444,8 @@ pub const MOCK_EMBED_IMAGES: [(&str, u32, u32, u8); 8] = [
     ("mock://embed/tw3", 400, 267, 2),
     ("mock://embed/tw4", 400, 267, 3),
     ("mock://embed/link", 96, 96, 2),
+    // Landscape picture of the visual-comparison cases.
+    ("mock://embed/wide", 640, 270, 3),
 ];
 
 /// Pixels for one of [`MOCK_EMBED_IMAGES`]: the mock landscape with its
@@ -1741,6 +1901,39 @@ pub fn discover_page(query: &str, category: Option<u32>) -> crate::net::extras::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_cases_cover_the_captures() {
+        let r = with_visual(ready());
+        assert!(r.guilds.iter().any(|g| g.id == GUILD_VISUAL));
+        assert_eq!(r.guild_order.last(), Some(&GUILD_VISUAL));
+        for c in &r.channels {
+            if let Some(g) = c.guild_id {
+                assert!(r.guilds.iter().any(|x| x.id == g), "{} orphan", c.id);
+            }
+        }
+        // The plain ready is untouched.
+        assert!(ready().guilds.iter().all(|g| g.id != GUILD_VISUAL));
+        for (ch, server) in [(CH_VISUAL_MAIN, true), (DM_VISUAL, false)] {
+            let h = history(ch);
+            assert!(h.iter().any(Message::content_is_gif_link));
+            assert!(h.iter().any(|m| m.edited));
+            assert!(h.iter().any(|m| m.kind == 6 && m.reply_to.is_some()));
+            assert!(
+                h.iter()
+                    .any(|m| !m.embeds.is_empty() && m.content.contains("landscape"))
+            );
+            assert!(h.iter().any(|m| m.content.contains("discord.gg/")));
+            assert_eq!(h.iter().any(|m| m.kind == 7), server);
+            assert_eq!(
+                h.iter()
+                    .any(|m| m.extra.as_ref().is_some_and(|e| e.thread.is_some())),
+                server
+            );
+            assert!(h.windows(2).all(|w| w[0].id < w[1].id));
+        }
+        assert_eq!(history(CH_VISUAL_FEW).len(), 2);
+    }
 
     #[test]
     fn mock_data_is_consistent() {
