@@ -297,6 +297,19 @@ pub fn fit_widths(sidebar: f32, members: f32, window_w: f32, rail: f32) -> (f32,
     (sidebar, members)
 }
 
+/// Layout of Ferrocord's own title bar (logical pixels), shared by the view
+/// (`ui::titlebar`) and by the Windows hit test (`app::hit_test`), so the
+/// native answers match what is drawn.
+/// Width of the back / forward arrows and of the inbox / help / window buttons.
+pub const TITLEBAR_NAV_W: f32 = 32.0;
+pub const TITLEBAR_BUTTON_W: f32 = 36.0;
+/// Gap left of the arrows.
+pub const TITLEBAR_NAV_PAD: f32 = 4.0;
+/// Gap between the help button and the window's own buttons.
+pub const TITLEBAR_BUTTONS_GAP: f32 = 18.0;
+/// Height of the bar.
+pub const TITLEBAR_HEIGHT: f32 = 32.0;
+
 /// Spacing scale, radii, widths and font sizes (logical pixels).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
@@ -331,7 +344,7 @@ impl Metrics {
         rail_width: 72.0,
         rail_icon: 48.0,
         header_height: 48.0,
-        titlebar_height: 32.0,
+        titlebar_height: TITLEBAR_HEIGHT,
         user_panel_height: 56.0,
         user_card_margin: 8.0,
         avatar: 40.0,

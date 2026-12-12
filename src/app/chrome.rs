@@ -3,9 +3,10 @@
 //! its buttons and the resize edges are drawn and handled here, on top of
 //! what iced offers (`window::drag`, `drag_resize`, `toggle_maximize`).
 //!
-//! Not done: Windows 11's snap layouts (the flyout on the maximize button)
-//! and dragging to a screen edge to dock need `WM_NCHITTEST` answers, which
-//! winit does not let an application give.
+//! On Windows the window is also subclassed (`app::snap`) so the system
+//! hit test (`app::hit_test`) drives the drag, the edges, docking against a
+//! screen edge and Windows 11's layouts flyout on the maximize button; then
+//! the drag, the double click and the resize strips below are not used.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 use iced::Task;
 use iced::window::Direction;
 
-use super::{App, Message, Ui};
+use super::{App, Message, Ui, snap};
 
 /// What the help button opens: the README on the fork's page.
 pub const HELP_URL: &str = "https://github.com/Kartudev/Ferrocord#readme";
@@ -38,6 +39,8 @@ pub enum ChromeUi {
     Resized,
     Maximized(bool),
     Help,
+    /// The system hit test changed the maximize button's hover or press.
+    Native,
 }
 
 /// Whether Ferrocord draws its own title bar: the user did not ask for the
@@ -93,13 +96,28 @@ impl App {
         self.sync_chrome_flag();
         match self.window_id {
             Some(id) if was_custom != self.custom_titlebar() => {
-                iced::window::toggle_decorations(id)
+                // The native hit test only belongs with our own bar.
+                let hit_test = if self.custom_titlebar() {
+                    snap::install_task(id)
+                } else {
+                    snap::remove_task(id)
+                };
+                Task::batch([iced::window::toggle_decorations(id), hit_test])
             }
             _ => Task::none(),
         }
     }
 
+    /// Tells the hit test which bar layout is drawn (login or main).
+    pub(super) fn sync_snap_layout(&self) {
+        snap::set_main(self.screen() == super::Screen::Main);
+    }
+
     pub(super) fn update_chrome(&mut self, u: ChromeUi) -> Task<Message> {
+        if matches!(u, ChromeUi::Native) {
+            self.max_button_lit = snap::max_lit();
+            return Task::none();
+        }
         let Some(id) = self.window_id else {
             return Task::none();
         };
@@ -130,6 +148,7 @@ impl App {
                 Task::none()
             }
             ChromeUi::Help => self.update_ui(Ui::OpenUrl(HELP_URL.into())),
+            ChromeUi::Native => Task::none(),
         }
     }
 }

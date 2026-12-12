@@ -28,6 +28,7 @@ pub mod gifs;
 pub mod guild_admin;
 pub mod guild_settings;
 pub mod highlight;
+pub mod hit_test;
 pub mod hotkeys;
 pub mod images;
 pub mod input;
@@ -58,6 +59,7 @@ pub mod role_admin;
 pub mod search;
 pub mod servers;
 pub mod settings;
+pub mod snap;
 pub mod sparkle;
 pub mod speech;
 pub mod state;
@@ -169,6 +171,9 @@ pub struct App {
     pub maximized: bool,
     /// When the title bar was last pressed (double click = maximize).
     title_press: Option<std::time::Instant>,
+    /// The maximize button is hovered or pressed in the system's non-client
+    /// area (Windows, `app::snap`): the view cannot see the pointer there.
+    pub max_button_lit: bool,
     /// Servers whose muted channels are hidden from the list.
     pub hide_muted: HashSet<GuildId>,
     pub revealed_spoilers: HashSet<MessageId>,
@@ -487,6 +492,7 @@ impl App {
             nav_forward: Vec::new(),
             maximized: false,
             title_press: None,
+            max_button_lit: false,
             nav_walking: false,
             hide_muted,
             revealed_spoilers: HashSet::new(),
@@ -1567,6 +1573,7 @@ impl App {
             None => task,
         };
         self.sync_tray();
+        self.sync_snap_layout();
         let task = match self.taskbar_badge_change() {
             Some((id, count)) => Task::batch([task, background::apply_taskbar_badge(id, count)]),
             None => task,
@@ -3371,6 +3378,13 @@ impl App {
         })];
         if self.voice.wants_keys() {
             subs.push(iced::event::listen_with(|e, _, _| voice_key_message(e)));
+        }
+        if cfg!(windows) && self.custom_titlebar() {
+            // The maximize button's hover and press, seen by the subclass.
+            subs.push(
+                Subscription::run(snap::changes)
+                    .map(|()| Message::Ui(Ui::Chrome(chrome::ChromeUi::Native))),
+            );
         }
         if self.cfg.tray {
             subs.push(Subscription::run(tray::events).map(Message::Tray));

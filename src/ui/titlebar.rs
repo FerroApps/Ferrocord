@@ -13,12 +13,12 @@ use super::{El, initials_circle, ui};
 use crate::app::chrome::{ChromeUi, RESIZE_EDGE};
 use crate::app::friends::HomePage;
 use crate::app::panels::Popover;
+use crate::app::snap;
 use crate::app::{App, Ui, View};
 use crate::i18n::tr;
 
-/// Width of the arrows and of the inbox / help / window buttons.
-const NAV_W: f32 = 32.0;
-const BUTTON_W: f32 = 36.0;
+const NAV_W: f32 = theme::TITLEBAR_NAV_W;
+const BUTTON_W: f32 = theme::TITLEBAR_BUTTON_W;
 /// Room kept free on each side of the title for the buttons.
 const SIDE_ROOM: f32 = 230.0;
 const TITLE_SIZE: f32 = 12.0;
@@ -56,7 +56,7 @@ pub fn bar(app: &App) -> El<'_> {
                     enabled(back),
                     NAV_W,
                     back.then(|| ui(Ui::NavBack)),
-                    false,
+                    Look::Plain,
                 ),
                 tr("Back"),
             ),
@@ -68,12 +68,12 @@ pub fn bar(app: &App) -> El<'_> {
                     enabled(forward),
                     NAV_W,
                     forward.then(|| ui(Ui::NavForward)),
-                    false,
+                    Look::Plain,
                 ),
                 tr("Go Forward"),
             ),
         ]
-        .padding(Padding::ZERO.left(4))
+        .padding(Padding::ZERO.left(theme::TITLEBAR_NAV_PAD))
         .into()
     } else {
         Space::new().into()
@@ -93,7 +93,7 @@ pub fn bar(app: &App) -> El<'_> {
             p.text_secondary,
             BUTTON_W,
             Some(ui(Ui::Chrome(ChromeUi::Minimize))),
-            false,
+            Look::Plain,
         ),
         control(
             p,
@@ -102,7 +102,11 @@ pub fn bar(app: &App) -> El<'_> {
             p.text_secondary,
             BUTTON_W,
             Some(ui(Ui::Chrome(ChromeUi::ToggleMaximize))),
-            false,
+            if app.max_button_lit {
+                Look::Lit
+            } else {
+                Look::Plain
+            },
         ),
         control(
             p,
@@ -113,7 +117,7 @@ pub fn bar(app: &App) -> El<'_> {
             // The same as the system's close button: hides to the tray when
             // that option is on.
             Some(ui(Ui::CloseRequested)),
-            true,
+            Look::Danger,
         ),
     ];
     let mut right = row![].align_y(Alignment::Center);
@@ -132,7 +136,7 @@ pub fn bar(app: &App) -> El<'_> {
                     },
                     BUTTON_W,
                     Some(ui(Ui::TogglePopover(Popover::Inbox))),
-                    false,
+                    Look::Plain,
                 ),
                 tr("Inbox"),
             ))
@@ -144,11 +148,11 @@ pub fn bar(app: &App) -> El<'_> {
                     p.text_secondary,
                     BUTTON_W,
                     Some(ui(Ui::Chrome(ChromeUi::Help))),
-                    false,
+                    Look::Plain,
                 ),
                 tr("Help"),
             ))
-            .push(Space::new().width(18));
+            .push(Space::new().width(theme::TITLEBAR_BUTTONS_GAP));
     }
     let right = right.push(window_buttons);
 
@@ -163,7 +167,13 @@ pub fn bar(app: &App) -> El<'_> {
         .center_y(Length::Fill)
         .clip(true);
     // Free parts of the bar drag the window; two quick presses maximize it.
-    let area = mouse_area(stack![centered, controls]).on_press(ui(Ui::Chrome(ChromeUi::Press)));
+    // With the native hit test (Windows) the system does all of that.
+    let area = mouse_area(stack![centered, controls]);
+    let area = if snap::active() {
+        area
+    } else {
+        area.on_press(ui(Ui::Chrome(ChromeUi::Press)))
+    };
     container(area)
         .width(Length::Fill)
         .height(app.theme.metrics.titlebar_height)
@@ -183,7 +193,18 @@ fn dim(p: Palette) -> Color {
     }
 }
 
-/// A flat button of the bar: `danger` lights it red when hovered (close).
+/// How a button of the bar lights up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Plain,
+    /// Red when hovered (close).
+    Danger,
+    /// Already lit: the pointer is on it but the system owns the mouse there
+    /// (the maximize button on Windows, see `app::snap`).
+    Lit,
+}
+
+/// A flat button of the bar.
 fn control<'a>(
     p: Palette,
     i: Icon,
@@ -191,7 +212,7 @@ fn control<'a>(
     color: Color,
     width: f32,
     on_press: Option<crate::app::Message>,
-    danger: bool,
+    look: Look,
 ) -> El<'a> {
     button(container(icon(i, size, color)).center(Length::Fill))
         .width(width)
@@ -199,9 +220,10 @@ fn control<'a>(
         .padding(0)
         .on_press_maybe(on_press)
         .style(move |_, status| {
-            let lit = matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let lit = look == Look::Lit
+                || matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {
-                background: lit.then_some(Background::Color(if danger {
+                background: lit.then_some(Background::Color(if look == Look::Danger {
                     p.danger
                 } else {
                     p.bg_hover
@@ -280,7 +302,8 @@ fn grip<'a>(w: Length, h: Length, d: Direction, cursor: mouse::Interaction) -> E
 /// The eight grips around the window (corners and edges), on top of
 /// everything. Absent when maximized.
 pub fn frame(app: &App) -> El<'_> {
-    if !app.custom_titlebar() || app.maximized {
+    // With the native hit test the system resizes by the edges.
+    if !app.custom_titlebar() || app.maximized || snap::active() {
         return super::empty();
     }
     use mouse::Interaction as I;

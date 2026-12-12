@@ -29,8 +29,18 @@ impl App {
                     // A re-opened window: the Focused event follows.
                     self.window_focused = false;
                 }
-                // Once it exists: file drops on native Wayland (no-op elsewhere).
-                open.then(super::dnd::attach_task)
+                // Once it exists: file drops on native Wayland and, with our
+                // own title bar, the native hit test on Windows (no-ops
+                // elsewhere).
+                let custom = self.custom_titlebar() && self.cfg.screenshot.is_none();
+                open.then(move |w| {
+                    let hit_test = if custom {
+                        super::snap::install_task(w)
+                    } else {
+                        Task::none()
+                    };
+                    Task::batch([super::dnd::attach_task(w), hit_test])
+                })
             }
             Action::Close => {
                 let Some(id) = self.window_id.take() else {
