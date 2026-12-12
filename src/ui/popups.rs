@@ -99,7 +99,7 @@ pub fn layers(app: &App) -> Vec<El<'_>> {
     let popover = match app.panels.open {
         Some(kind) => {
             let size = super::popovers::size_of(app, kind);
-            let at = super::popovers::position(app, size);
+            let at = super::popovers::position(app, kind, size);
             // The backdrop starts under the header so its buttons stay
             // clickable (switching from one popover to another).
             popup_layer_from(
@@ -107,7 +107,7 @@ pub fn layers(app: &App) -> Vec<El<'_>> {
                 super::popovers::view(app, kind),
                 at,
                 Ui::ClosePopover,
-                app.theme.metrics.header_height,
+                super::popovers::top_of(app, kind),
             )
         }
         None => super::empty(),

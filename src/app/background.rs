@@ -18,8 +18,11 @@ impl App {
                 if self.window_id.is_some() {
                     return Task::none();
                 }
-                let settings =
-                    window::window_settings(self.cfg.screenshot.is_none(), self.geometry);
+                let settings = window::window_settings(
+                    self.cfg.screenshot.is_none(),
+                    !self.custom_titlebar(),
+                    self.geometry,
+                );
                 let (id, open) = iced::window::open(settings);
                 self.window_id = Some(id);
                 if self.window_opened {

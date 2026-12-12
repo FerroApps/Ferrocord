@@ -183,6 +183,9 @@ pub struct LocalSettings {
     pub notify_reactions: bool,
     /// Read desktop notifications aloud.
     pub notify_read_aloud: bool,
+    /// Use the system's title bar instead of Ferrocord's own (on by
+    /// default in Linux, off in Windows).
+    pub system_titlebar: bool,
 }
 
 impl Default for LocalSettings {
@@ -205,6 +208,7 @@ impl Default for LocalSettings {
             markdown_preview: true,
             notify_reactions: false,
             notify_read_aloud: false,
+            system_titlebar: super::chrome::system_titlebar_default(),
         }
     }
 }
@@ -255,6 +259,7 @@ pub enum LocalChange {
     MarkdownPreview(bool),
     NotifyReactions(bool),
     NotifyReadAloud(bool),
+    SystemTitlebar(bool),
 }
 
 impl LocalSettings {
@@ -277,6 +282,7 @@ impl LocalSettings {
             LocalChange::MarkdownPreview(v) => self.markdown_preview = v,
             LocalChange::NotifyReactions(v) => self.notify_reactions = v,
             LocalChange::NotifyReadAloud(v) => self.notify_read_aloud = v,
+            LocalChange::SystemTitlebar(v) => self.system_titlebar = v,
         }
         *self = self.clone().clamped();
     }
@@ -926,6 +932,7 @@ impl App {
         ));
         crate::ui::clock::set_auto(!matches!(s.synced.u32(Synced::HourCycle), 1 | 2));
         self.prefs.autoplay_gifs = s.synced.bool(Synced::GifAutoPlay);
+        self.sync_chrome_flag();
     }
 
     // -- tasks ------------------------------------------------------------------
@@ -1201,12 +1208,15 @@ impl App {
                 self.edit_synced(Edit::Set(Synced::Status, Value::Str(p.wire().into())))
             }
             SettingsUi::Local(c) => {
+                let was_custom = self.custom_titlebar();
                 self.settings.local.apply(c);
                 if let LocalChange::Language(pref) = c {
                     crate::i18n::apply(pref);
                 }
                 self.apply_settings();
-                self.save_local_settings()
+                // The window gets or loses its system title bar at once.
+                let bar = self.apply_titlebar_change(was_custom);
+                Task::batch([bar, self.save_local_settings()])
             }
             SettingsUi::LocalPreview(c) => {
                 self.settings.local.apply(c);
@@ -1581,6 +1591,24 @@ mod tests {
         let mut l = LocalSettings::default();
         l.apply(LocalChange::Zoom(125));
         assert_eq!(l.zoom, 125);
+    }
+
+    #[test]
+    fn the_system_title_bar_choice_is_kept_in_the_local_preferences() {
+        // Older saves have no such key: the platform's default applies.
+        let old: LocalSettings = serde_json::from_str(r#"{"zoom": 110}"#).unwrap();
+        assert_eq!(
+            old.system_titlebar,
+            super::super::chrome::system_titlebar_default()
+        );
+        let store = crate::store::Store::open(None).unwrap();
+        let mut l = LocalSettings::default();
+        l.apply(LocalChange::SystemTitlebar(!l.system_titlebar));
+        let want = l.system_titlebar;
+        store
+            .set_meta(LOCAL_KEY, &serde_json::to_string(&l).unwrap())
+            .unwrap();
+        assert_eq!(LocalSettings::load(&store).system_titlebar, want);
     }
 
     #[test]

@@ -39,12 +39,23 @@ fn right_panel_width(app: &App) -> f32 {
     }
 }
 
-/// Top-left corner of the popover for `kind`: under the header, right
-/// aligned with the header buttons.
-pub fn position(app: &App, size: Size) -> Point {
+/// Where the popover for `kind` starts from the top of the window: the inbox
+/// hangs from the title bar's button, the others from the channel header.
+pub fn top_of(app: &App, kind: Popover) -> f32 {
+    let bar = app.titlebar_height();
+    if kind == Popover::Inbox && app.custom_titlebar() {
+        bar
+    } else {
+        bar + app.theme.metrics.header_height
+    }
+}
+
+/// Top-left corner of the popover for `kind`: under its anchor, right aligned
+/// with the header buttons.
+pub fn position(app: &App, kind: Popover, size: Size) -> Point {
     let window = input::window_size();
     let x = window.width - right_panel_width(app) - size.width - 12.0;
-    let y = app.theme.metrics.header_height + 4.0;
+    let y = top_of(app, kind) + 4.0;
     input::clamp_popup(Point::new(x, y), size, window)
 }
 

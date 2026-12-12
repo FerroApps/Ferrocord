@@ -588,6 +588,17 @@ pub static ES: &[(&str, &str)] = &[
         "QUIÉN PUEDE ENVIARTE UNA SOLICITUD DE AMISTAD",
     ),
     ("TIME FORMAT", "FORMATO DE HORA"),
+    ("WINDOW", "VENTANA"),
+    (
+        "Use the system title bar",
+        "Usar la barra de título del sistema",
+    ),
+    (
+        "Off: Ferrocord draws its own title bar, like Discord. On: the one your desktop provides.",
+        "Desactivado: Ferrocord dibuja su propia barra de título, como Discord. Activado: la que da tu escritorio.",
+    ),
+    ("Go Forward", "Adelante"),
+    ("Help", "Ayuda"),
     ("THEME", "TEMA"),
     ("SYSTEM TRAY AND STARTUP", "BANDEJA DEL SISTEMA E INICIO"),
     ("SHOW SPOILER CONTENT", "MOSTRAR CONTENIDO CON SPOILER"),

@@ -85,9 +85,13 @@ pub enum Icon {
     Video,
     Crown,
     TreeElbow,
+    CircleHelp,
+    WindowMinimize,
+    WindowMaximize,
+    WindowRestore,
 }
 
-const ALL: [(Icon, &[u8]); 77] = [
+const ALL: [(Icon, &[u8]); 81] = [
     (
         Icon::ChevronLeft,
         include_bytes!("../../assets/icons/chevron-left.svg"),
@@ -320,6 +324,22 @@ const ALL: [(Icon, &[u8]); 77] = [
     (
         Icon::TreeElbow,
         include_bytes!("../../assets/icons/tree-elbow.svg"),
+    ),
+    (
+        Icon::CircleHelp,
+        include_bytes!("../../assets/icons/circle-help.svg"),
+    ),
+    (
+        Icon::WindowMinimize,
+        include_bytes!("../../assets/icons/window-minimize.svg"),
+    ),
+    (
+        Icon::WindowMaximize,
+        include_bytes!("../../assets/icons/window-maximize.svg"),
+    ),
+    (
+        Icon::WindowRestore,
+        include_bytes!("../../assets/icons/window-restore.svg"),
     ),
 ];
 

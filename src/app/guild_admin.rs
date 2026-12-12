@@ -316,7 +316,10 @@ impl App {
                     let m = self.theme.metrics;
                     self.ctx_menu = Some(super::context::CtxMenu {
                         target: super::context::CtxTarget::Guild(g),
-                        at: iced::Point::new(m.rail_width + 8.0, m.header_height + 4.0),
+                        at: iced::Point::new(
+                            m.rail_width + 8.0,
+                            m.header_height + self.titlebar_height() + 4.0,
+                        ),
                     });
                 }
                 Task::none()

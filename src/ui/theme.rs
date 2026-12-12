@@ -259,6 +259,8 @@ pub struct Metrics {
     pub rail_icon: f32,
     pub sidebar_width: f32,
     pub header_height: f32,
+    /// Height of Ferrocord's own title bar (the system one is off).
+    pub titlebar_height: f32,
     pub user_panel_height: f32,
     /// Gap around the floating user card (it spans the rail and the sidebar).
     pub user_card_margin: f32,
@@ -286,6 +288,7 @@ impl Metrics {
         rail_icon: 48.0,
         sidebar_width: 240.0,
         header_height: 48.0,
+        titlebar_height: 32.0,
         user_panel_height: 56.0,
         user_card_margin: 8.0,
         avatar: 40.0,

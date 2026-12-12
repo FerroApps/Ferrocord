@@ -7,6 +7,7 @@ pub mod anim;
 mod background;
 pub mod channel_admin;
 pub mod channel_settings;
+pub mod chrome;
 pub mod clipboard;
 pub mod color;
 pub mod compose;
@@ -164,6 +165,10 @@ pub struct App {
     nav_back: Vec<View>,
     nav_forward: Vec<View>,
     nav_walking: bool,
+    /// Whether the window is maximized (the title bar's button shows it).
+    pub maximized: bool,
+    /// When the title bar was last pressed (double click = maximize).
+    title_press: Option<std::time::Instant>,
     /// Servers whose muted channels are hidden from the list.
     pub hide_muted: HashSet<GuildId>,
     pub revealed_spoilers: HashSet<MessageId>,
@@ -480,6 +485,8 @@ impl App {
             collapsed,
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
+            maximized: false,
+            title_press: None,
             nav_walking: false,
             hide_muted,
             revealed_spoilers: HashSet::new(),
@@ -1638,6 +1645,7 @@ impl App {
             }
             Ui::NavBack => self.navigate(true),
             Ui::NavForward => self.navigate(false),
+            Ui::Chrome(c) => self.update_chrome(c),
             Ui::Hotkey(h) => self.on_hotkey(h),
             Ui::ToggleCategory(c) => {
                 if !self.collapsed.remove(&c) {
@@ -1870,6 +1878,16 @@ impl App {
             self.nav_walking = false;
             return task;
         }
+    }
+
+    /// Whether Alt+Left would go somewhere (the title bar's back arrow).
+    pub fn can_go_back(&self) -> bool {
+        self.nav_back.iter().any(|v| self.view_exists(*v))
+    }
+
+    /// Whether Alt+Right would go somewhere.
+    pub fn can_go_forward(&self) -> bool {
+        self.nav_forward.iter().any(|v| self.view_exists(*v))
     }
 
     /// Whether the guild / channel of `v` is still known.
@@ -3401,6 +3419,12 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
         iced::Event::Window(iced::window::Event::Opened { .. }) => {
             Some(Message::Ui(Ui::WindowOpened))
         }
+        // The title bar's maximize button shows the window's state.
+        iced::Event::Window(iced::window::Event::Resized(_))
+            if chrome::custom_titlebar_active() =>
+        {
+            Some(Message::Ui(Ui::Chrome(chrome::ChromeUi::Resized)))
+        }
         iced::Event::Window(iced::window::Event::CloseRequested) => {
             Some(Message::Ui(Ui::CloseRequested))
         }
@@ -3758,6 +3782,53 @@ mod tests {
         assert!(input_message(press(Modifiers::empty()), iced::event::Status::Ignored).is_none());
     }
 
+    #[test]
+    fn the_title_bar_arrows_follow_the_visited_views() {
+        use crate::mock;
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let _ = a.update(Message::Ui(Ui::SelectGuild(mock::GUILD_RUST)));
+        let _ = a.update(Message::Ui(Ui::SelectChannel(mock::CH_GENERAL)));
+        let first = a.view;
+        let _ = a.update(Message::Ui(Ui::SelectChannel(mock::CH_HELP)));
+        let second = a.view;
+        assert_ne!(first, second);
+        assert!(a.can_go_back());
+        assert!(!a.can_go_forward(), "nothing to go forward to yet");
+        let _ = a.update(Message::Ui(Ui::NavBack));
+        assert_eq!(a.view, first);
+        assert!(a.can_go_forward());
+        let _ = a.update(Message::Ui(Ui::NavForward));
+        assert_eq!(a.view, second);
+        assert!(!a.can_go_forward());
+        // Picking a new place forgets what was ahead.
+        let _ = a.update(Message::Ui(Ui::NavBack));
+        let _ = a.update(Message::Ui(Ui::SelectHome));
+        assert!(!a.can_go_forward());
+        // A channel that no longer exists is not somewhere to go back to.
+        let gone = View::Guild {
+            guild: mock::GUILD_RUST,
+            channel: Some(crate::net::model::Snowflake(999_999)),
+        };
+        a.nav_back = vec![gone];
+        assert!(!a.can_go_back());
+    }
+
+    #[test]
+    fn the_bar_makes_room_for_itself_in_the_view() {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        a.settings
+            .local
+            .apply(crate::app::settings::LocalChange::SystemTitlebar(true));
+        assert_eq!(a.titlebar_height(), 0.0);
+        a.settings
+            .local
+            .apply(crate::app::settings::LocalChange::SystemTitlebar(false));
+        assert_eq!(a.titlebar_height(), 32.0);
+        // The bar and the window edges always take their two layer slots.
+        let el = crate::ui::view(&a);
+        let tree = iced::advanced::widget::Tree::new(&el);
+        assert_eq!(tree.children.len(), crate::ui::LAYER_SLOTS);
+    }
     #[test]
     fn notification_text_is_escaped() {
         assert_eq!(

@@ -249,7 +249,11 @@ fn shot_size() -> Size {
 }
 
 /// Settings for (re)opening the main window.
-pub fn window_settings(resizable: bool, last: Option<Geometry>) -> iced::window::Settings {
+pub fn window_settings(
+    resizable: bool,
+    decorations: bool,
+    last: Option<Geometry>,
+) -> iced::window::Settings {
     let size = last.map_or_else(shot_size, |g| {
         Size::new(
             g.size.width.max(MIN_SIZE.width),
@@ -266,6 +270,8 @@ pub fn window_settings(resizable: bool, last: Option<Geometry>) -> iced::window:
         position,
         min_size: Some(MIN_SIZE),
         resizable,
+        // Ferrocord draws its own title bar unless the system's is chosen.
+        decorations,
         // The app decides between "hide to tray" and "quit".
         exit_on_close_request: false,
         platform_specific: iced::window::settings::PlatformSpecific {
@@ -435,7 +441,9 @@ mod tests {
 
     #[test]
     fn reopening_restores_geometry_within_limits() {
-        let s = window_settings(true, None);
+        let s = window_settings(true, true, None);
+        assert!(s.decorations);
+        assert!(!window_settings(true, false, None).decorations);
         assert_eq!(s.size, DEFAULT_SIZE);
         assert!(matches!(s.position, iced::window::Position::Default));
         assert!(!s.exit_on_close_request);
@@ -444,7 +452,7 @@ mod tests {
             position: Some(Point::new(40.0, 60.0)),
             maximized: false,
         };
-        let s = window_settings(true, Some(g));
+        let s = window_settings(true, true, Some(g));
         assert_eq!(s.size, g.size);
         assert!(matches!(
             s.position,
@@ -455,7 +463,7 @@ mod tests {
             position: None,
             maximized: true,
         };
-        let s = window_settings(true, Some(tiny));
+        let s = window_settings(true, true, Some(tiny));
         assert_eq!(s.size, MIN_SIZE);
         assert!(s.maximized);
     }

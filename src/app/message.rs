@@ -51,6 +51,8 @@ pub enum Ui {
     /// Alt+Left / Alt+Right: back and forward through the visited channels.
     NavBack,
     NavForward,
+    /// Ferrocord's own title bar and window edges.
+    Chrome(super::chrome::ChromeUi),
     /// A navigation or panel keyboard shortcut.
     Hotkey(super::hotkeys::Hotkey),
     /// Test/automation hook: replace the composer text.

@@ -78,23 +78,28 @@ fn empty(app: &App) -> El<'_> {
     .into()
 }
 
-fn channel_title(app: &App, c: &Channel) -> String {
+pub(super) fn channel_title(app: &App, c: &Channel) -> String {
     match c.kind {
         ChannelKind::Dm | ChannelKind::GroupDm => c.label(|u| app.chat.user_name(u)),
         _ => c.name.clone().unwrap_or_default(),
     }
 }
 
-fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
-    let t = &app.theme;
-    let p = t.palette;
-    let lead = match c.kind {
+/// The icon before a channel's name (the header, the title bar).
+pub(super) fn lead_icon(kind: ChannelKind) -> Icon {
+    match kind {
         ChannelKind::Dm => Icon::AtSign,
         ChannelKind::GroupDm => Icon::Users,
         ChannelKind::Announcement => Icon::Megaphone,
         ChannelKind::Thread => Icon::MessageSquareText,
         _ => Icon::Hash,
-    };
+    }
+}
+
+fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let lead = lead_icon(c.kind);
     // A 1:1 DM shows the other person's avatar instead of the "@".
     let lead: El<'a> = match (
         c.kind,
@@ -298,8 +303,14 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         }
         tools = tools.push(bell).push(pins).push(members);
     }
-    // The inbox goes to the title bar in step 7; until then it stays here.
-    let tools: El<'a> = tools.push(search).push(inbox).into();
+    // Ferrocord's own title bar carries the inbox; with the system one it
+    // stays here.
+    let tools = tools.push(search);
+    let tools: El<'a> = if app.custom_titlebar() {
+        tools.into()
+    } else {
+        tools.push(inbox).into()
+    };
     container(
         row![container(r).width(Length::Fill).clip(true), tools]
             .spacing(16)

@@ -44,6 +44,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod smooth_scroll;
 pub mod theme;
+pub mod titlebar;
 pub mod video;
 pub mod voice;
 
@@ -126,9 +127,14 @@ pub fn view(app: &App) -> El<'_> {
     } else {
         empty()
     };
-    let content: El<'_> = column![column![banner, update_banner], body].into();
+    // The room for the title bar is the first thing in the first column, so
+    // the body keeps its place in the tree.
+    let bar_room: El<'_> = iced::widget::Space::new()
+        .height(app.titlebar_height())
+        .into();
+    let content: El<'_> = column![column![bar_room, banner, update_banner], body].into();
     if app.screen() != Screen::Main {
-        return container(content)
+        return container(stack![content, titlebar::bar(app), titlebar::frame(app)])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(theme::bg(t.palette.bg_app))
@@ -172,6 +178,10 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(lightbox::view(app).unwrap_or_else(empty));
     layers.push(lightbox::menu(app).unwrap_or_else(empty));
     layers.push(video::fullscreen(app).unwrap_or_else(empty));
+    // Always on top: the bar stays usable under dialogs, and the window edges
+    // keep their grips.
+    layers.push(titlebar::bar(app));
+    layers.push(titlebar::frame(app));
     container(stack(layers))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -184,8 +194,8 @@ pub fn view(app: &App) -> El<'_> {
 /// action dialog + message box dialog +
 /// conversation switcher + settings + server settings + admin dialog +
 /// channel dialog + role/member dialog + link dialog + image viewer +
-/// image menu + full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 12 + 1 + 1 + 1;
+/// image menu + full-screen video + title bar + window edges.
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 12 + 1 + 1 + 1 + 2;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {

@@ -841,6 +841,16 @@ fn appearance(app: &App) -> El<'_> {
             hour,
             |v| su(SettingsUi::Set(Synced::HourCycle, Value::U32(v))),
         ))
+        .push(heading(app, tr("WINDOW")))
+        .push(toggle(
+            app,
+            tr("Use the system title bar"),
+            tr("Off: Ferrocord draws its own title bar, like Discord. On: the one your desktop provides."),
+            local.system_titlebar,
+            su(SettingsUi::Local(LocalChange::SystemTitlebar(
+                !local.system_titlebar,
+            ))),
+        ))
         .into()
 }
 
