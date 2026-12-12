@@ -345,6 +345,18 @@ async fn fetch_picture(rest: &crate::net::rest::RestClient, url: &str) -> Option
     }
 }
 
+/// Theme named by `FERROCORD_SHOT_THEME` (screenshots of `--mock`).
+pub(crate) fn shot_theme(name: &str) -> Option<crate::net::user_settings::Theme> {
+    use crate::net::user_settings::Theme;
+    match name.to_ascii_lowercase().as_str() {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        "ash" | "darker" => Some(Theme::Darker),
+        "midnight" | "onyx" => Some(Theme::Midnight),
+        _ => None,
+    }
+}
+
 impl App {
     pub fn boot(cfg: Config) -> (Self, Task<Message>) {
         let boot_at = crate::config::PROCESS_START

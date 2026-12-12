@@ -77,7 +77,7 @@ pub fn render<'a>(app: &'a App, msg: MessageId, content: &str, base: Color, size
         italic: false,
         underline: false,
         strike: false,
-        size,
+        size: super::theme::text_px(size),
         color: base,
         spoiler_hidden: false,
     };
@@ -125,7 +125,7 @@ pub fn render_marked<'a>(
         italic: false,
         underline: false,
         strike: false,
-        size,
+        size: super::theme::text_px(size),
         color: base,
         spoiler_hidden: false,
     };

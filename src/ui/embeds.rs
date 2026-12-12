@@ -537,8 +537,8 @@ fn card<'a>(
         background: Some(Background::Color(p.embed_bg)),
         border: Border {
             radius: 4.0.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
+            width: if p.flat() { 1.0 } else { 0.0 },
+            color: p.border,
         },
         ..Default::default()
     });

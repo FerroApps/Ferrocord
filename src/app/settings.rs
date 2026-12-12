@@ -937,7 +937,17 @@ impl App {
         let raw = us::apply(
             &[],
             &[
-                Edit::Set(Synced::Theme, Value::U32(Theme::Dark.wire())),
+                // `FERROCORD_SHOT_THEME=light|dark|ash|midnight` themes the screenshots.
+                Edit::Set(
+                    Synced::Theme,
+                    Value::U32(
+                        std::env::var("FERROCORD_SHOT_THEME")
+                            .ok()
+                            .and_then(|v| super::shot_theme(&v))
+                            .unwrap_or(Theme::Dark)
+                            .wire(),
+                    ),
+                ),
                 Edit::Set(Synced::DmSpamFilter, Value::U32(2)),
                 Edit::Set(Synced::FriendSourceFlags, Value::U32(us::FRIENDS_ALL)),
                 Edit::CustomStatus(Some(CustomStatus {

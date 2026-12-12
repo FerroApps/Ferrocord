@@ -548,7 +548,7 @@ fn message<'a>(
                 app,
                 &m.author,
                 app.chat.author_name(m.guild_id.or(c.guild_id), m),
-                app.chat_font(),
+                theme::text_px(app.chat_font()),
                 INTER_MEDIUM,
                 name_color
             ),
@@ -1607,8 +1607,17 @@ fn composer_bar<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         .spacing(16)
         .align_y(Alignment::End),
     )
-    .padding(Padding::from([0, 16]))
-    .style(theme::rounded_bg(p.composer_bg, 8.0))
+    // The 1 px keeps the editor from painting over the border.
+    .padding(Padding::from([if p.flat() { 1 } else { 0 }, 16]))
+    .style(move |_| container::Style {
+        background: Some(Background::Color(p.composer_bg)),
+        border: Border {
+            radius: 8.0.into(),
+            width: if p.flat() { 1.0 } else { 0.0 },
+            color: p.border,
+        },
+        ..Default::default()
+    })
     .into()
 }
 
@@ -1665,7 +1674,7 @@ fn reply_bar<'a>(app: &'a App, c: &Channel) -> Option<El<'a>> {
             .padding(Padding::from([8, 12]))
             .width(Length::Fill)
             .style(move |_| container::Style {
-                background: Some(Background::Color(p.bg_sidebar)),
+                background: Some(Background::Color(p.surface)),
                 border: Border {
                     radius: iced::border::Radius::default().top(8.0),
                     ..Default::default()
@@ -1724,7 +1733,7 @@ fn draft_strip<'a>(app: &'a App) -> El<'a> {
             .width(128)
             .padding(8)
             .clip(true)
-            .style(theme::rounded_bg(p.bg_sidebar, 6.0)),
+            .style(theme::rounded_bg(p.surface, 6.0)),
         );
     }
     container(scrollable(r).direction(scrollable::Direction::Horizontal(
@@ -1733,7 +1742,7 @@ fn draft_strip<'a>(app: &'a App) -> El<'a> {
     .padding(Padding::from([8, 12]))
     .width(Length::Fill)
     .style(move |_| container::Style {
-        background: Some(Background::Color(p.bg_sidebar)),
+        background: Some(Background::Color(p.surface)),
         border: Border {
             radius: iced::border::Radius::default().top(8.0),
             ..Default::default()
@@ -1779,7 +1788,7 @@ fn upload_strip<'a>(app: &'a App, u: &'a crate::app::upload::ActiveUpload) -> El
     )
     .padding(Padding::from([8, 12]))
     .width(Length::Fill)
-    .style(theme::bg(p.bg_sidebar))
+    .style(theme::bg(p.surface))
     .into()
 }
 
@@ -1916,7 +1925,7 @@ fn thread_bar<'a>(app: &'a App, c: &'a Channel) -> Option<El<'a>> {
         container(bar.width(Length::Fill))
             .width(Length::Fill)
             .padding(Padding::from([4, 16]))
-            .style(theme::bg(p.bg_sidebar))
+            .style(theme::bg(p.surface))
             .into(),
     )
 }

@@ -65,23 +65,44 @@ pub fn view_window(app: &App, _window: iced::window::Id) -> El<'_> {
     view(app)
 }
 
+/// 1 px line between two panels. Only drawn where the panels share one
+/// colour (Midnight); otherwise a zero-width slot, so the tree keeps its shape.
+fn divider<'a>(app: &App) -> El<'a> {
+    let p = app.theme.palette;
+    let flat = p.flat();
+    container(text(""))
+        .width(if flat { 1.0 } else { 0.0 })
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: flat.then_some(iced::Background::Color(p.border)),
+            ..Default::default()
+        })
+        .into()
+}
+
 pub fn view(app: &App) -> El<'_> {
     let t = &app.theme;
     let body: El<'_> = match app.screen() {
         Screen::Splash => splash(t),
         Screen::Login => login::view(app),
         Screen::Main => {
-            let mut r = row![rail::view(app), sidebar::view(app), chat::view(app)];
+            let mut r = row![
+                rail::view(app),
+                divider(app),
+                sidebar::view(app),
+                divider(app),
+                chat::view(app)
+            ];
             if app.search.panel_visible() {
-                r = r.push(search::view(app));
+                r = r.push(divider(app)).push(search::view(app));
             } else if app.members_open {
                 match app.view {
                     crate::app::View::Guild {
                         channel: Some(_), ..
-                    } => r = r.push(members::view(app)),
+                    } => r = r.push(divider(app)).push(members::view(app)),
                     crate::app::View::Home(Some(c)) => {
                         if let Some(c) = app.chat.channels.get(&c) {
-                            r = r.push(members::dm_view(app, c));
+                            r = r.push(divider(app)).push(members::dm_view(app, c));
                         }
                     }
                     _ => {}

@@ -57,6 +57,11 @@ pub struct Palette {
     pub code_bg: Color,
     pub user_panel: Color,
     pub embed_bg: Color,
+    /// Raised surface inside a panel (reply bar, reaction pill, settings
+    /// card): the sidebar tone, or a lifted grey where the panels are flat.
+    pub surface: Color,
+    /// Idle fill of the rail tiles (Home, servers without an icon, "+").
+    pub rail_tile: Color,
     pub spoiler: Color,
     pub channel_icon: Color,
     pub rail_pill: Color,
@@ -95,6 +100,8 @@ impl Palette {
         code_bg: rgb(0x2b2d31),
         user_panel: rgb(0x232428),
         embed_bg: rgb(0x2b2d31),
+        surface: rgb(0x2b2d31),
+        rail_tile: rgb(0x313338),
         spoiler: rgb(0x1e1f22),
         channel_icon: rgb(0x80848e),
         rail_pill: rgb(0xf2f3f5),
@@ -131,6 +138,8 @@ impl Palette {
         code_bg: rgb(0xf2f3f5),
         user_panel: rgb(0xebedef),
         embed_bg: rgb(0xf2f3f5),
+        surface: rgb(0xf2f3f5),
+        rail_tile: rgb(0xffffff),
         spoiler: rgb(0xb9bbbe),
         channel_icon: rgb(0x6d6f78),
         rail_pill: rgb(0x060607),
@@ -152,25 +161,39 @@ impl Palette {
         code_bg: rgb(0x303136),
         user_panel: rgb(0x2a2b30),
         embed_bg: rgb(0x303136),
+        surface: rgb(0x303136),
+        rail_tile: rgb(0x37383e),
         spoiler: rgb(0x26272b),
         ..Palette::DARK
     };
 
-    /// "Onyx": near-black surfaces.
+    /// "Onyx" (Discord's Midnight): pure black. Rail, sidebar, chat and member
+    /// list share the colour and are told apart by 1 px borders; hover and
+    /// selection are small lifts of grey (measured from the official client).
     pub const ONYX: Palette = Palette {
-        bg_app: rgb(0x070709),
-        bg_sidebar: rgb(0x0f0f12),
-        bg_panel: rgb(0x141417),
-        bg_elevated: rgb(0x000000),
-        border: rgb(0x1f1f23),
-        bubble_out: rgb(0x1a1a1e),
-        composer_bg: rgb(0x1d1d21),
-        code_bg: rgb(0x1a1a1e),
-        user_panel: rgb(0x0b0b0d),
-        embed_bg: rgb(0x1a1a1e),
-        spoiler: rgb(0x070709),
+        bg_app: rgb(0x000000),
+        bg_sidebar: rgb(0x000000),
+        bg_panel: rgb(0x000000),
+        bg_elevated: rgb(0x0a0a0c),
+        bg_hover: rgba(0x4e5058, 0.26),
+        bg_selected: rgba(0x4e5058, 0.45),
+        border: rgb(0x1e1f21),
+        bubble_out: rgb(0x0a0a0b),
+        composer_bg: rgb(0x0f1012),
+        code_bg: rgb(0x0a0a0c),
+        user_panel: rgb(0x000000),
+        embed_bg: rgb(0x090a0c),
+        surface: rgb(0x0f1012),
+        rail_tile: rgb(0x101113),
+        spoiler: rgb(0x1e1f22),
         ..Palette::DARK
     };
+
+    /// Panels share one colour (Midnight): they get 1 px borders instead of
+    /// different tones.
+    pub fn flat(&self) -> bool {
+        self.bg_sidebar == self.bg_panel
+    }
 
     /// Every colour with its saturation scaled by `f` (0 = grey, 1 = as
     /// is): the Accessibility "Saturation" slider.
@@ -218,6 +241,8 @@ impl Palette {
             code_bg: s(self.code_bg),
             user_panel: s(self.user_panel),
             embed_bg: s(self.embed_bg),
+            surface: s(self.surface),
+            rail_tile: s(self.rail_tile),
             spoiler: s(self.spoiler),
             channel_icon: s(self.channel_icon),
             rail_pill: s(self.rail_pill),
@@ -277,6 +302,18 @@ impl Metrics {
         font_xxl: 32.0,
         embed_max_width: 520.0,
     };
+}
+
+/// Width of Inter relative to gg sans (Discord's font) at the same size: in
+/// side-by-side captures the same line is ~9 % wider in Inter. Scaling the
+/// size by this keeps text widths (and where lines wrap or get cut) close to
+/// the official client without the weight looking thin. Applied to message
+/// bodies, names and channel / DM rows; fixed row heights do not depend on it.
+pub const TEXT_SCALE: f32 = 0.94;
+
+/// `size` as drawn in Inter so it takes the width gg sans would at `size`.
+pub fn text_px(size: f32) -> f32 {
+    size * TEXT_SCALE
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -432,18 +469,23 @@ pub fn rounded_bg(color: Color, radius: f32) -> impl Fn(&Theme) -> container::St
 
 /// Background of a bar whose bottom edge darkens like the subtle drop shadow
 /// of the official client's headers.
-fn bar_with_bottom_edge(bg: Color) -> Background {
-    let edge = Color {
-        r: bg.r * 0.65,
-        g: bg.g * 0.65,
-        b: bg.b * 0.65,
-        a: bg.a,
+fn bar_with_bottom_edge(bg: Color, border: Color, flat: bool) -> Background {
+    // Flat (Midnight) panels have no shadow to show: the edge is the border.
+    let edge = if flat {
+        border
+    } else {
+        Color {
+            r: bg.r * 0.65,
+            g: bg.g * 0.65,
+            b: bg.b * 0.65,
+            a: bg.a,
+        }
     };
     Background::Gradient(Gradient::Linear(
         // Pointing down: offset 0 is the top edge, 1 the bottom edge.
         Linear::new(Radians(std::f32::consts::PI))
             .add_stop(0.0, bg)
-            .add_stop(0.97, bg)
+            .add_stop(if flat { 0.98 } else { 0.97 }, bg)
             .add_stop(1.0, edge),
     ))
 }
@@ -451,14 +493,14 @@ fn bar_with_bottom_edge(bg: Color) -> Background {
 /// Header bar with the subtle bottom shadow of the official client.
 pub fn header(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
-        background: Some(bar_with_bottom_edge(p.bg_panel)),
+        background: Some(bar_with_bottom_edge(p.bg_panel, p.border, p.flat())),
         ..Default::default()
     }
 }
 
 pub fn sidebar_header(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
-        background: Some(bar_with_bottom_edge(p.bg_sidebar)),
+        background: Some(bar_with_bottom_edge(p.bg_sidebar, p.border, p.flat())),
         ..Default::default()
     }
 }
@@ -486,8 +528,14 @@ pub fn list_row(p: Palette, selected: bool) -> impl Fn(&Theme, button::Status) -
     }
 }
 
-/// Server icon on the rail: a circle that morphs into a rounded square on
-/// hover / selection, and takes the accent colour.
+/// Corner radius of the rail tiles for a tile of `size`: a rounded square
+/// at every state, like the current official client.
+pub fn rail_radius(size: f32) -> f32 {
+    16.0 * size / Metrics::DEFAULT.rail_icon
+}
+
+/// Server icon on the rail: a rounded square that takes the accent colour on
+/// hover / selection.
 pub fn rail_icon(
     p: Palette,
     selected: bool,
@@ -496,20 +544,18 @@ pub fn rail_icon(
     move |_, status| {
         let active =
             selected || matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let size = Metrics::DEFAULT.rail_icon;
-        let radius = if active { 16.0 } else { size / 2.0 };
         let background = if has_image {
             None
         } else if active {
             Some(Background::Color(p.accent))
         } else {
-            Some(Background::Color(p.bg_panel))
+            Some(Background::Color(p.rail_tile))
         };
         button::Style {
             background,
             text_color: if active { p.accent_text } else { p.text_normal },
             border: Border {
-                radius: radius.into(),
+                radius: rail_radius(Metrics::DEFAULT.rail_icon).into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -517,18 +563,19 @@ pub fn rail_icon(
     }
 }
 
+/// "Add a Server" / "Discover" on the rail: grey tile, white icon.
 pub fn rail_add(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             background: Some(Background::Color(if hovered {
-                p.success
+                p.bg_selected
             } else {
-                p.bg_panel
+                p.rail_tile
             })),
-            text_color: if hovered { p.accent_text } else { p.success },
+            text_color: Color::WHITE,
             border: Border {
-                radius: (if hovered { 16.0 } else { 24.0 }).into(),
+                radius: rail_radius(Metrics::DEFAULT.rail_icon).into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -765,7 +812,7 @@ pub fn swatch(
 /// Bordered panel inside a settings page (account card, keybind table).
 pub fn settings_card(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
-        background: Some(Background::Color(p.bg_sidebar)),
+        background: Some(Background::Color(p.surface)),
         border: Border {
             radius: Metrics::DEFAULT.radius_large.into(),
             width: 1.0,
@@ -890,7 +937,7 @@ pub fn round_action(p: Palette) -> impl Fn(&Theme, button::Status) -> button::St
             background: Some(Background::Color(if hovered {
                 p.bg_selected
             } else {
-                p.bg_sidebar
+                p.surface
             })),
             text_color: p.text_secondary,
             border: Border {
@@ -917,7 +964,7 @@ pub fn reaction_pill(p: Palette, me: bool) -> impl Fn(&Theme, button::Status) ->
         } else if hovered {
             (p.bg_selected, p.text_muted)
         } else {
-            (p.bg_sidebar, Color::TRANSPARENT)
+            (p.surface, Color::TRANSPARENT)
         };
         button::Style {
             background: Some(Background::Color(bg)),
@@ -994,8 +1041,9 @@ pub fn input(p: Palette, bg: Color) -> impl Fn(&Theme, text_input::Status) -> te
         background: Background::Color(bg),
         border: Border {
             radius: Metrics::DEFAULT.radius.into(),
-            width: 0.0,
-            color: Color::TRANSPARENT,
+            // On Midnight a field on the app colour is told apart by its border.
+            width: if p.flat() && bg == p.bg_app { 1.0 } else { 0.0 },
+            color: p.border,
         },
         icon: p.text_muted,
         placeholder: p.text_muted,
@@ -1237,7 +1285,7 @@ pub fn plugin_badge(p: Palette, accent: bool) -> impl Fn(&Theme) -> container::S
 /// Bordered card of one plugin on the Plugins page.
 pub fn plugin_card(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
-        background: Some(Background::Color(p.bg_sidebar)),
+        background: Some(Background::Color(p.surface)),
         border: Border {
             radius: 8.0.into(),
             width: 1.0,

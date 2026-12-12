@@ -123,17 +123,13 @@ fn tip<'a>(app: &App, content: El<'a>, name: &str) -> El<'a> {
 }
 
 /// The icon of a server: its image or its acronym.
-fn guild_face<'a>(app: &'a App, g: &Guild, size: f32, active: bool) -> (El<'a>, bool) {
+fn guild_face<'a>(app: &'a App, g: &Guild, size: f32) -> (El<'a>, bool) {
     match app.guild_icon(g) {
         Some(h) => (
             iced::widget::image(h.clone())
                 .width(size)
                 .height(size)
-                .border_radius(if active {
-                    16.0 * size / 48.0
-                } else {
-                    size / 2.0
-                })
+                .border_radius(theme::rail_radius(size))
                 .into(),
             true,
         ),
@@ -257,8 +253,7 @@ fn draggable<'a>(
 
 fn guild_item<'a>(app: &'a App, g: &'a Guild, _in_folder: bool) -> El<'a> {
     let selected = app.guild_open(g.id);
-    let hot = app.rail.hover == Some(RailItem::Guild(g.id));
-    let (content, has_image) = guild_face(app, g, 48.0, selected || hot);
+    let (content, has_image) = guild_face(app, g, 48.0);
     draggable(
         app,
         content,
@@ -331,7 +326,7 @@ fn folder_view<'a>(app: &'a App, f: &'a GuildFolder, id: u64, members: &[&'a Gui
     }
     container(strip)
         .padding(Padding::from([4, 0]))
-        .style(theme::rounded_bg(iced::Color { a: 0.18, ..color }, 24.0))
+        .style(theme::rounded_bg(iced::Color { a: 0.18, ..color }, 16.0))
         .width(app.theme.metrics.rail_width - 8.0)
         .into()
 }
@@ -450,9 +445,9 @@ pub fn view(app: &App) -> El<'_> {
     }
 
     col = col.push(
-        container(rule::horizontal(2).style(move |_| rule::Style {
+        container(rule::horizontal(1).style(move |_| rule::Style {
             color: p.bg_selected,
-            radius: 1.0.into(),
+            radius: 0.5.into(),
             fill_mode: rule::FillMode::Full,
             snap: true,
         }))
@@ -478,13 +473,15 @@ pub fn view(app: &App) -> El<'_> {
         }
     }
 
-    let add = button(container(icon(Icon::Plus, 24.0, p.success)).center(48))
+    // White on the dark tiles; the light theme's tiles are white.
+    let add_fg = if t.dark { p.accent_text } else { p.text_normal };
+    let add = button(container(icon(Icon::Plus, 24.0, add_fg)).center(48))
         .width(48)
         .height(48)
         .padding(0)
         .on_press(ui(Ui::OpenAddServer))
         .style(theme::rail_add(p));
-    let explore = button(container(icon(Icon::Compass, 24.0, p.success)).center(48))
+    let explore = button(container(icon(Icon::Compass, 24.0, add_fg)).center(48))
         .width(48)
         .height(48)
         .padding(0)

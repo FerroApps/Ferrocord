@@ -178,9 +178,16 @@ pub(super) fn row_face<'a>(
     phase: Phase,
 ) -> El<'a> {
     let p = app.theme.palette;
-    let mut name_row = row![cosmetics::name(app, user, name, 16.0, INTER_MEDIUM, color)]
-        .spacing(6)
-        .align_y(Alignment::Center);
+    let mut name_row = row![cosmetics::name(
+        app,
+        user,
+        name,
+        theme::text_px(16.0),
+        INTER_MEDIUM,
+        color
+    )]
+    .spacing(6)
+    .align_y(Alignment::Center);
     if let Some(tag) = cosmetics::tag_chip(app, user) {
         name_row = name_row.push(tag);
     }
