@@ -1344,6 +1344,9 @@ impl App {
                 if self.cfg.mock && guild == crate::mock::GUILD_RUST {
                     list.apply(&crate::mock::member_list());
                 }
+                if self.cfg.mock && guild == crate::mock::GUILD_VISUAL {
+                    list.apply(&crate::mock::visual_member_list());
+                }
                 self.chat.member_list = Some(list);
                 self.members_viewport.0 = 0.0;
             }

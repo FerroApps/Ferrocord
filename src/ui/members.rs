@@ -67,7 +67,7 @@ pub fn view(app: &App) -> El<'_> {
     }
     let below = ROWS.total(&headers, list.len()) - ROWS.offset(&headers, window.end);
     col = col.push(Space::new().height(below.max(0.0) + BOTTOM_PAD));
-    if list.is_empty() {
+    if list.is_empty() && !list.is_synced() {
         col = col.push(
             container(
                 text(tr("Loading members\u{2026}"))

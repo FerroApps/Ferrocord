@@ -592,6 +592,40 @@ pub fn member_list() -> MemberListUpdate {
     }
 }
 
+/// Member list of the "Visual Parity" server: two online, one offline.
+pub fn visual_member_list() -> MemberListUpdate {
+    let member = |n: u64, presence: Presence| {
+        MemberItem::Member(Box::new(MemberEntry {
+            user: user(n),
+            nick: None,
+            roles: vec![],
+            presence,
+            activities: cosmetics::activities(n),
+        }))
+    };
+    let group = |id: &str, count: u32| MemberItem::Group {
+        id: id.into(),
+        count,
+    };
+    MemberListUpdate {
+        guild_id: GUILD_VISUAL,
+        list_id: "everyone".into(),
+        member_count: 3,
+        online_count: 2,
+        groups: vec![("online".to_string(), 2), ("offline".to_string(), 1)],
+        ops: vec![MemberOp::Sync {
+            start: 0,
+            items: vec![
+                group("online", 2),
+                member(2, Presence::Online),
+                member(3, Presence::Idle),
+                group("offline", 1),
+                member(7, Presence::Offline),
+            ],
+        }],
+    }
+}
+
 /// A plain text message.
 pub fn text_message(channel: ChannelId, id: MessageId, author: User, content: &str) -> Message {
     Message {

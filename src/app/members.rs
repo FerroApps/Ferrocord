@@ -79,6 +79,11 @@ impl MemberListState {
         self.len == 0
     }
 
+    /// Whether the server has answered with a list (even an empty one).
+    pub fn is_synced(&self) -> bool {
+        self.list_id.is_some()
+    }
+
     /// The row at `index`, if loaded.
     pub fn get(&self, index: usize) -> Option<&MemberItem> {
         self.items.get(&index)
@@ -167,7 +172,10 @@ impl MemberListState {
         // The groups give the exact length of the list (every update
         // carries them; an empty list has none).
         self.groups.clone_from(&u.groups);
-        if !u.groups.is_empty() || u.ops.iter().any(|o| matches!(o, MemberOp::Sync { .. })) {
+        // A SYNC without groups must not empty the list: its items still
+        // count (they would all be dropped below and the sidebar would sit
+        // on "Loading members" for good).
+        if !u.groups.is_empty() {
             self.len = u
                 .groups
                 .iter()
@@ -364,6 +372,21 @@ mod tests {
 
     fn new() -> MemberListState {
         MemberListState::new(Snowflake(1), Snowflake(100))
+    }
+
+    #[test]
+    fn sync_without_groups_keeps_its_items() {
+        let mut l = new();
+        l.apply(&upd(
+            vec![MemberOp::Sync {
+                start: 0,
+                items: vec![member(10, Presence::Online), member(11, Presence::Online)],
+            }],
+            vec![],
+        ));
+        assert!(l.is_synced());
+        assert_eq!(l.len(), 2);
+        assert_eq!(l.loaded_count(), 2);
     }
 
     #[test]
