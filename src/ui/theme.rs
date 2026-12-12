@@ -917,6 +917,13 @@ pub const SCRIM: Color = Color {
     ..Color::BLACK
 };
 
+/// The backdrop of the settings modal: much darker than other dialogs, as in
+/// the official client (the app behind it is barely visible).
+pub const SETTINGS_SCRIM: Color = Color {
+    a: 0.86,
+    ..Color::BLACK
+};
+
 pub fn popup(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(p.bg_elevated)),

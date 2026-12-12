@@ -108,7 +108,7 @@ pub fn view(app: &App) -> El<'_> {
             .align_x(Alignment::Center)
             .align_y(Alignment::Center)
             .padding(Padding::ZERO.top(bar))
-            .style(theme::bg(theme::SCRIM)),
+            .style(theme::bg(theme::SETTINGS_SCRIM)),
     )
 }
 
@@ -236,18 +236,21 @@ fn sidebar(app: &App) -> El<'_> {
                 p.text_secondary
             };
             list = list.push(
-                button(
-                    row![
-                        icon(category_icon(c), 18.0, tint),
-                        text(c.label()).size(t.metrics.font_m).color(tint),
-                    ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
+                container(
+                    button(
+                        row![
+                            icon(category_icon(c), 18.0, tint),
+                            text(c.label()).size(t.metrics.font_m).color(tint),
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding(Padding::from([5, 10]))
+                    .on_press(su(SettingsUi::Select(c)))
+                    .style(theme::list_row(p, selected)),
                 )
-                .width(Length::Fill)
-                .padding(Padding::from([5, 10]))
-                .on_press(su(SettingsUi::Select(c)))
-                .style(theme::list_row(p, selected)),
+                .id(st::nav_id(c)),
             );
             if selected {
                 for a in c.sections() {
@@ -287,7 +290,10 @@ fn sidebar(app: &App) -> El<'_> {
         );
     }
     col = col.push(list);
-    container(col).padding(Padding::from([16, 8])).into()
+    // A little more room on the right: the scrollbar's gutter would cut it.
+    container(col)
+        .padding(Padding::from([16, 8]).right(14))
+        .into()
 }
 
 /// Avatar, name and "Edit profiles": opens the Profiles page.
@@ -347,6 +353,7 @@ fn search_box(app: &App) -> El<'_> {
         .spacing(6)
         .align_y(Alignment::Center),
     )
+    .width(Length::Fill)
     .padding(Padding::ZERO.right(10))
     .style(theme::settings_search(p))
     .into()

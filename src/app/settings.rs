@@ -30,6 +30,11 @@ pub fn sidebar_id() -> iced::advanced::widget::Id {
     iced::advanced::widget::Id::new("settings-sidebar")
 }
 
+/// Scroll anchor of a page's entry in the navigation column.
+pub fn nav_id(c: Category) -> iced::advanced::widget::Id {
+    iced::advanced::widget::Id::from(format!("settings-nav:{c:?}"))
+}
+
 pub fn content_id() -> iced::advanced::widget::Id {
     iced::advanced::widget::Id::new("settings-content")
 }
@@ -1351,6 +1356,18 @@ impl App {
     }
 
     pub(super) fn update_settings(&mut self, u: SettingsUi) -> Task<Message> {
+        // The navigation column scrolls by itself to the page that opens
+        // (once the new page and its sections are in the view tree).
+        if let SettingsUi::Select(c) = &u {
+            let c = *c;
+            let nav = Task::perform(tokio::time::sleep(Duration::from_millis(80)), |()| ())
+                .then(move |()| super::jump::scroll_to_anchor(sidebar_id(), nav_id(c)));
+            return Task::batch([self.update_settings_inner(u), nav]);
+        }
+        self.update_settings_inner(u)
+    }
+
+    fn update_settings_inner(&mut self, u: SettingsUi) -> Task<Message> {
         let forms = &mut self.settings.forms;
         match u {
             SettingsUi::Search(q) => {
