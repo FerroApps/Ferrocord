@@ -555,16 +555,15 @@ fn home_entry<'a>(
     } else {
         p.text_secondary
     };
+    // Sidebar less gaps, padding, icon and the badge when there is one; a
+    // long label ("Message Requests" + badge) shrinks a little before it is
+    // cut.
+    let room = app.theme.metrics.sidebar_width - 52.0 - if badge > 0 { 28.0 } else { 0.0 };
+    let size = super::fit_text_size(label, room, theme::text_px(16.0), 13.0);
     let mut r = row![
         icon(i, 22.0, color),
-        text(super::ellipsize(
-            label,
-            // Sidebar less gaps, padding, icon and the badge when there is one.
-            app.theme.metrics.sidebar_width - 52.0 - if badge > 0 { 28.0 } else { 0.0 },
-            theme::text_px(16.0),
-            false,
-        ))
-        .size(theme::text_px(16.0))
+        text(super::ellipsize(label, room, size, false))
+        .size(size)
         .font(INTER_MEDIUM)
         .color(color)
         .wrapping(text::Wrapping::None)

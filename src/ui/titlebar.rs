@@ -6,16 +6,14 @@ use iced::widget::{Space, button, column, container, mouse_area, row, stack, tex
 use iced::window::Direction;
 use iced::{Alignment, Background, Border, Color, Length, Padding, mouse};
 
-use super::chat::{channel_title, lead_icon};
 use super::emoji_font::emoji_text;
 use super::icons::{Icon, icon};
 use super::theme::{self, INTER_SEMIBOLD, Palette};
-use super::{El, avatar, ui};
+use super::{El, initials_circle, ui};
 use crate::app::chrome::{ChromeUi, RESIZE_EDGE};
 use crate::app::panels::Popover;
 use crate::app::{App, Ui, View};
 use crate::i18n::tr;
-use crate::net::model::{Channel, ChannelKind};
 
 /// Width of the arrows and of the inbox / help / window buttons.
 const NAV_W: f32 = 32.0;
@@ -159,7 +157,11 @@ pub fn bar(app: &App) -> El<'_> {
     container(area)
         .width(Length::Fill)
         .height(app.theme.metrics.titlebar_height)
-        .style(theme::bg(p.bg_app))
+        .style(move |_| container::Style {
+            // Over the login page the bar shows its background through.
+            background: main.then_some(Background::Color(p.bg_app)),
+            ..Default::default()
+        })
         .into()
 }
 
@@ -202,50 +204,48 @@ fn control<'a>(
         .into()
 }
 
-/// The centred title: the open channel's icon (# or @, or the person's
-/// avatar in a DM) and its name, the server's name, or just Ferrocord.
+/// One label of the centred title.
 fn name<'a>(p: Palette, s: String) -> El<'a> {
     emoji_text(s, TITLE_SIZE, p.text_normal, INTER_SEMIBOLD, false)
 }
 
-fn channel_view<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
-    let p = app.theme.palette;
-    let lead: El<'a> = match (
-        c.kind,
-        c.recipients.first().and_then(|u| app.chat.users.get(u)),
-    ) {
-        (ChannelKind::Dm, Some(u)) => avatar(app, u, 16.0),
-        _ => icon(lead_icon(c.kind), 14.0, p.channel_icon),
-    };
-    row![lead, name(p, channel_title(app, c))]
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .into()
-}
-
-fn title(app: &App) -> El<'_> {
+fn title<'a>(app: &'a App) -> El<'a> {
     let p = app.theme.palette;
     if app.screen() != crate::app::Screen::Main {
         return name(p, "Ferrocord".into());
     }
-    let open = app.open_channel().and_then(|c| app.chat.channels.get(&c));
-    match (app.view, open) {
-        (_, Some(c)) => channel_view(app, c),
-        (View::Home(None), None) => row![
+    // Like Discord: the server's icon and name in a server, "Direct
+    // Messages" with the home icon in a DM, "Friends" on the friends page
+    // (never the channel).
+    let with_icon = |lead: El<'a>, label: String| -> El<'a> {
+        row![lead, name(p, label)]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
+    };
+    match app.view {
+        View::Home(None) => with_icon(
             icon(Icon::Users, 14.0, p.channel_icon),
-            name(p, tr("Friends").to_owned())
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .into(),
-        (View::Guild { guild, .. }, None) => name(
-            p,
-            app.chat
-                .guild(guild)
-                .map(|g| g.name.clone())
-                .unwrap_or_default(),
+            tr("Friends").to_owned(),
         ),
-        (View::Home(Some(_)), None) => name(p, "Ferrocord".into()),
+        View::Home(Some(_)) => with_icon(
+            icon(Icon::MessageCircle, 14.0, p.channel_icon),
+            tr("Direct Messages").to_owned(),
+        ),
+        View::Guild { guild, .. } => match app.chat.guild(guild) {
+            Some(g) => {
+                let lead: El<'a> = match app.guild_icon(g) {
+                    Some(h) => iced::widget::image(h.clone())
+                        .width(16)
+                        .height(16)
+                        .border_radius(theme::rail_radius(16.0))
+                        .into(),
+                    None => initials_circle(&p, &g.name, theme::default_avatar_color(g.id.0), 16.0),
+                };
+                with_icon(lead, g.name.clone())
+            }
+            None => name(p, String::new()),
+        },
     }
 }
 

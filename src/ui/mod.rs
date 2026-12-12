@@ -129,8 +129,14 @@ pub fn view(app: &App) -> El<'_> {
     };
     // The room for the title bar is the first thing in the first column, so
     // the body keeps its place in the tree.
+    // Outside the main screen (login) the bar floats over the page's own
+    // background, like Discord's, so it takes no room.
     let bar_room: El<'_> = iced::widget::Space::new()
-        .height(app.titlebar_height())
+        .height(if app.screen() == Screen::Main {
+            app.titlebar_height()
+        } else {
+            0.0
+        })
         .into();
     let content: El<'_> = column![column![bar_room, banner, update_banner], body].into();
     if app.screen() != Screen::Main {
@@ -214,6 +220,17 @@ fn glyph_em(c: char) -> f32 {
 /// `max_px` at `size` (semi-bold text is a little wider). iced has no text
 /// ellipsis, so views use this inside fixed-width areas (and clip as a
 /// safety net). The estimate errs on the short side.
+/// The largest size from `size` down to `min` (in 0.5 px steps) at which `s`
+/// fits in `max_px`; `min` if none does (then `ellipsize` cuts it).
+pub fn fit_text_size(s: &str, max_px: f32, size: f32, min: f32) -> f32 {
+    let em: f32 = s.chars().map(glyph_em).sum();
+    let mut px = size;
+    while px > min && em * px > max_px {
+        px -= 0.5;
+    }
+    px.max(min)
+}
+
 pub fn ellipsize(s: &str, max_px: f32, size: f32, semibold: bool) -> String {
     let scale = size * if semibold { 1.06 } else { 1.0 };
     let width = |s: &str| s.chars().map(glyph_em).sum::<f32>() * scale;
