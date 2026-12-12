@@ -1333,7 +1333,6 @@ pub static ES: &[(&str, &str)] = &[
         "{app} {version} está disponible",
     ),
     ("Message Requests", "Solicitudes de mensajes"),
-    ("DIRECT MESSAGES", "MENSAJES DIRECTOS"),
     ("Add Friend", "Añadir amigo"),
     ("All", "Todos"),
     ("All friends", "Todos los amigos"),

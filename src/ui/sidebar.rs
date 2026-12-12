@@ -66,8 +66,14 @@ fn guild_header(app: &App, g: GuildId) -> El<'_> {
     );
     button(
         row![
-            container(emoji_text(name, 16.0, p.header_text, INTER_SEMIBOLD, false))
-                .width(Length::Fill),
+            container(emoji_text(
+                name,
+                theme::text_px(16.0),
+                p.header_text,
+                INTER_SEMIBOLD,
+                false
+            ))
+            .width(Length::Fill),
             icon(
                 if open { Icon::X } else { Icon::ChevronDown },
                 18.0,
@@ -152,7 +158,7 @@ fn channel_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
         ),
         container(emoji_text(
             c.name.clone().unwrap_or_default(),
-            16.0,
+            theme::text_px(16.0),
             color,
             font,
             false
@@ -213,7 +219,7 @@ fn thread_row<'a>(app: &'a App, t: &'a Channel, selected: bool) -> El<'a> {
         icon(Icon::MessageSquareText, 16.0, p.channel_icon),
         container(emoji_text(
             t.name.clone().unwrap_or_default(),
-            15.0,
+            theme::text_px(15.0),
             color,
             font,
             false
@@ -271,6 +277,10 @@ fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
             let collapsed = app.collapsed.contains(&cat.id);
             let header = button(
                 row![
+                    text(cat.name.clone().unwrap_or_default())
+                        .size(12)
+                        .font(INTER_MEDIUM)
+                        .color(p.text_muted),
                     icon(
                         if collapsed {
                             Icon::ChevronRight
@@ -280,12 +290,8 @@ fn guild_channels(app: &App, g: GuildId, open: Option<ChannelId>) -> El<'_> {
                         12.0,
                         p.text_muted
                     ),
-                    text(cat.name.clone().unwrap_or_default().to_uppercase())
-                        .size(12)
-                        .font(INTER_SEMIBOLD)
-                        .color(p.text_muted),
                 ]
-                .spacing(2)
+                .spacing(4)
                 .align_y(Alignment::Center),
             )
             .padding(Padding::from([0, 0]).top(16).bottom(4).left(10))
@@ -406,7 +412,7 @@ fn home_entry<'a>(
     let mut r = row![
         icon(i, 22.0, color),
         text(label)
-            .size(16)
+            .size(theme::text_px(16.0))
             .font(INTER_MEDIUM)
             .color(color)
             .wrapping(text::Wrapping::None)
@@ -453,9 +459,9 @@ fn dm_list(app: &App, open: Option<ChannelId>) -> El<'_> {
             FriendsUi::OpenRequests,
         ),
         row![
-            text(tr("DIRECT MESSAGES"))
+            text(tr("Direct Messages"))
                 .size(12)
-                .font(INTER_SEMIBOLD)
+                .font(INTER_MEDIUM)
                 .color(p.text_muted)
                 .width(Length::Fill),
             tooltip(
@@ -506,7 +512,7 @@ fn dm_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
     };
     let mut names = column![
         text(label)
-            .size(16)
+            .size(theme::text_px(16.0))
             .font(if unread { INTER_SEMIBOLD } else { INTER_MEDIUM })
             .color(if selected || unread {
                 p.header_text
