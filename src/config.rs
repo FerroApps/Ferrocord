@@ -143,6 +143,10 @@ pub enum ScreenshotScreen {
     VisualFew,
     /// Visual-comparison DM with the same cases.
     VisualDm,
+    /// The visual server with the hover toolbar forced on a message.
+    VisualBar,
+    /// The visual server with a message's context menu open.
+    VisualMenu,
 }
 
 impl ScreenshotScreen {
@@ -254,6 +258,8 @@ impl ScreenshotScreen {
             "visual" | "visual-guild" => Some(Self::Visual),
             "visual-few" => Some(Self::VisualFew),
             "visual-dm" => Some(Self::VisualDm),
+            "visual-bar" => Some(Self::VisualBar),
+            "visual-menu" => Some(Self::VisualMenu),
             _ => None,
         }
     }

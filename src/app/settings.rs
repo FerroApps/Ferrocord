@@ -934,6 +934,10 @@ impl App {
     /// `--screenshot settings-<page>` asks for.
     pub(super) fn mock_settings(&mut self, screen: Option<crate::config::ScreenshotScreen>) {
         use crate::config::ScreenshotScreen as S;
+        // `FERROCORD_SHOT_LANG=es` draws the screenshots in Spanish.
+        if std::env::var("FERROCORD_SHOT_LANG").is_ok_and(|v| v == "es") {
+            crate::i18n::set_lang(crate::i18n::Lang::Es);
+        }
         let raw = us::apply(
             &[],
             &[

@@ -2,6 +2,7 @@
 //! attachments, composer and typing indicator.
 
 use crate::i18n::{tr, trf};
+use iced::widget::text::Span;
 use iced::widget::{
     Space, button, column, container, hover, mouse_area, progress_bar, rich_text, row, rule,
     scrollable, span, text, text_editor, text_input, tooltip,
@@ -21,8 +22,10 @@ use crate::app::composer;
 use crate::app::emoji::{self, PickerTarget};
 use crate::app::lightbox::Lightbox;
 use crate::app::media_menu::MediaUi;
+use crate::app::message_actions::MsgUi;
 use crate::app::panels::Popover;
 use crate::app::state::continues_group;
+use crate::app::system_message::Link;
 use crate::app::text_preview::{self, Preview};
 use crate::app::{App, Message, Ui, View, emoji_url, input, jump, now_ms, preview_key};
 use crate::app::{new_messages, system_message};
@@ -489,13 +492,6 @@ fn message<'a>(
             body = body.push(card);
         }
     }
-    if let Some(t) = m.thread() {
-        body = body.push(super::link_cards::thread_card(
-            app,
-            m.guild_id.or(c.guild_id),
-            t,
-        ));
-    }
     if !m.components().is_empty() {
         body = body.push(super::components::view(app, m));
     }
@@ -512,6 +508,15 @@ fn message<'a>(
                 .size(12)
                 .color(p.danger),
         );
+    }
+    // The thread this message opened, last in the body: the L line of the
+    // gutter ends at the middle of it.
+    if let Some(t) = m.thread() {
+        body = body.push(super::link_cards::thread_preview(
+            app,
+            m.guild_id.or(c.guild_id),
+            t,
+        ));
     }
 
     let gutter = 72.0;
@@ -577,19 +582,51 @@ fn message<'a>(
                 .size(12)
                 .color(p.text_muted),
         );
-        let main = row![
-            container(cosmetics::clickable(
-                super::hover_avatar(
-                    app,
-                    &m.author,
-                    40.0,
-                    crate::app::anim::Hover::message(m.author.id, m.id)
-                ),
+        let avatar_cell = container(cosmetics::clickable(
+            super::hover_avatar(
+                app,
                 &m.author,
-                profile_guild
-            ))
+                40.0,
+                crate::app::anim::Hover::message(m.author.id, m.id),
+            ),
+            &m.author,
+            profile_guild,
+        ))
+        .width(gutter)
+        .padding(Padding::ZERO.left(16).top(2));
+        // With a thread: an L line runs from under the avatar down to the
+        // middle of the preview at the foot of the message.
+        let gutter_cell: El<'a> = if m.thread().is_some() {
+            let line = theme::thread_line(p);
+            let from_centre = Padding::ZERO.left(35);
+            column![
+                avatar_cell,
+                Space::new().height(4),
+                container(
+                    container(Space::new())
+                        .width(2)
+                        .height(Length::Fill)
+                        .style(theme::bg(line))
+                )
+                .padding(from_centre)
+                .height(Length::Fill),
+                container(super::icons::icon_sized(
+                    Icon::ThreadSpine,
+                    36.0,
+                    18.0,
+                    line
+                ))
+                .padding(from_centre),
+                Space::new().height(super::link_cards::THREAD_PREVIEW_H / 2.0 - 1.0),
+            ]
             .width(gutter)
-            .padding(Padding::ZERO.left(16).top(2)),
+            .height(Length::Fill)
+            .into()
+        } else {
+            avatar_cell.into()
+        };
+        let main = row![
+            gutter_cell,
             column![name_row, body].spacing(2).width(Length::Fill)
         ]
         .padding(Padding::from([2, 0]).right(48));
@@ -651,7 +688,7 @@ fn message<'a>(
                 ..p.text_primary
             }));
         let h = crate::app::anim::Hover::message(m.author.id, m.id);
-        mouse_area(hover(base_el, overlay))
+        mouse_area(forced_hover(app.shot_bar == Some(m.id), base_el, overlay))
             .on_right_press(ui(Ui::ContextMenu(m.id)))
             .on_enter(Message::Ui(Ui::HoverEnter(h)))
             .on_exit(Message::Ui(Ui::HoverLeave(h)))
@@ -663,6 +700,16 @@ fn message<'a>(
         container(el).id(jump::row_id(m.id)).into()
     } else {
         el
+    }
+}
+
+/// The hover overlay: shown while the pointer is over `base`, or always when
+/// `forced` (a screenshot has no pointer).
+fn forced_hover<'a>(forced: bool, base: El<'a>, overlay: impl Into<El<'a>>) -> El<'a> {
+    if forced {
+        iced::widget::stack![base, overlay.into()].into()
+    } else {
+        hover(base, overlay)
     }
 }
 
@@ -821,7 +868,39 @@ fn system_line(app: &App, c: &Channel, m: &model::Message) -> Option<system_mess
     )
 }
 
-/// A service message: glyph, one line and the time, no avatar.
+/// What a pressable part of a service line does here, when it can.
+fn system_link(app: &App, m: &model::Message, line: &system_message::Line, l: Link) -> Option<Ui> {
+    match l {
+        Link::PinnedMessage => m
+            .reply_to
+            .filter(|_| m.kind == 6)
+            .map(|message| Ui::JumpTo {
+                channel: m.channel_id,
+                message,
+            }),
+        Link::Pins => Some(Ui::TogglePopover(Popover::Pins)),
+        Link::Threads => Some(Ui::TogglePopover(Popover::Threads)),
+        Link::Thread => {
+            // The notice carries the thread's name; the thread is the one of
+            // this channel that has it.
+            let name = line
+                .parts
+                .iter()
+                .find(|p| p.link == Some(Link::Thread))
+                .map(|p| p.text.as_str())?;
+            app.chat
+                .channels
+                .values()
+                .filter(|ch| ch.thread.is_some() && ch.parent_id == Some(m.channel_id))
+                .filter(|ch| ch.name.as_deref() == Some(name))
+                .max_by_key(|ch| ch.id)
+                .map(|ch| Ui::Thread(crate::app::threads::ThreadUi::Open(ch.id)))
+        }
+    }
+}
+
+/// A service message: glyph, one line (the name and the parts that lead
+/// somewhere in bold, those pressable) and the time, no avatar.
 fn system_row<'a>(
     app: &'a App,
     c: &'a Channel,
@@ -832,7 +911,7 @@ fn system_row<'a>(
     use system_message::Glyph as G;
     let p = app.theme.palette;
     let (glyph, color) = match line.glyph {
-        G::Join => (Icon::UserPlus, p.success),
+        G::Join => (Icon::ArrowRight, p.success),
         G::Leave => (Icon::LogOut, p.danger),
         G::Edit => (Icon::Pencil, p.text_muted),
         G::Pin => (Icon::Pin, p.text_muted),
@@ -841,19 +920,29 @@ fn system_row<'a>(
         G::Announce => (Icon::Megaphone, p.text_muted),
         G::Warning => (Icon::TriangleAlert, p.danger),
     };
-    let label = emoji_text(line.text, 15.0, p.text_secondary, INTER, true);
-    // "X pinned a message": a click goes to that message.
-    let label: El<'a> = match m.reply_to.filter(|_| m.kind == 6) {
-        Some(target) => button(label)
-            .padding(0)
-            .on_press(ui(Ui::JumpTo {
-                channel: m.channel_id,
-                message: target,
-            }))
-            .style(theme::link_button(p))
-            .into(),
-        None => label,
-    };
+    let spans: Vec<Span<'a, Ui, Font>> = line
+        .parts
+        .iter()
+        .flat_map(|part| {
+            let target = part.link.and_then(|l| system_link(app, m, &line, l));
+            let bold = part.bold;
+            super::emoji_font::emoji_spans(&part.text, move |sp| {
+                let sp = if bold {
+                    sp.color(p.header_text).font(INTER_SEMIBOLD)
+                } else {
+                    sp.color(p.text_secondary).font(INTER)
+                };
+                match &target {
+                    Some(t) => sp.link(t.clone()),
+                    None => sp,
+                }
+            })
+        })
+        .collect();
+    let label: El<'a> = rich_text(spans)
+        .size(15.0)
+        .on_link_click(Message::Ui)
+        .into();
     let head = row![
         container(icon(glyph, 16.0, color))
             .width(56)
@@ -866,6 +955,29 @@ fn system_row<'a>(
     .spacing(8)
     .align_y(Alignment::Center);
     let mut body = column![head].spacing(4);
+    // "Wave to say hi!": a join can be answered with a wave, only when the
+    // user presses it.
+    if m.kind == 7 && Some(m.author.id) != app.chat.me_id() && !app.msg.waved.contains(&m.id) {
+        body = body.push(
+            container(
+                button(
+                    row![
+                        emoji_text("👋", 16.0, p.text_normal, INTER, false),
+                        text(tr("Wave to say hi!"))
+                            .size(14)
+                            .font(INTER_MEDIUM)
+                            .color(p.text_normal),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding(Padding::from([4, 10]))
+                .on_press(ui(MsgUi::Wave(m.id).into()))
+                .style(theme::quick_tile(p)),
+            )
+            .padding(Padding::ZERO.left(64)),
+        );
+    }
     if app.show_reactions() && !m.reactions.is_empty() {
         body = body.push(container(reactions_row(app, c, m)).padding(Padding::ZERO.left(64)));
     }
@@ -1000,12 +1112,19 @@ fn reactions_row<'a>(app: &'a App, c: &'a Channel, m: &'a model::Message) -> El<
         .into()
 }
 
-/// A button per quick reaction (the emoji used most recently), shared by the
-/// hover toolbar and the message menu.
-pub(super) fn quick_buttons<'a>(app: &'a App, action: impl Fn(model::Emoji) -> Ui) -> Vec<El<'a>> {
+/// A button per quick reaction (the emoji used most lately, or the defaults
+/// before there is any), `n` of them, shared by the hover toolbar and the
+/// message menu. `side` is the width of a button; `None` makes each one fill
+/// an equal share of its row.
+pub(super) fn quick_buttons<'a>(
+    app: &'a App,
+    n: usize,
+    side: Option<f32>,
+    action: impl Fn(model::Emoji) -> Ui,
+) -> Vec<El<'a>> {
     let p = app.theme.palette;
     let access = app.nitro_access();
-    emoji::quick_reactions(&app.recent_emoji, &app.chat.guilds, &access)
+    emoji::quick_reactions(&app.recent_emoji, &app.chat.guilds, &access, n)
         .into_iter()
         .map(|item| {
             let (face, e): (El<'a>, model::Emoji) = match item {
@@ -1021,40 +1140,43 @@ pub(super) fn quick_buttons<'a>(app: &'a App, action: impl Fn(model::Emoji) -> U
                     model::Emoji::custom(ce),
                 ),
             };
-            button(container(face).center(28))
-                .padding(0)
-                .on_press(ui(action(e)))
-                .style(theme::icon_button(p))
-                .into()
+            let face = match side {
+                Some(w) => container(face).center(w),
+                None => container(face).center_x(Length::Fill).center_y(36),
+            };
+            let b = button(face).padding(0).on_press(ui(action(e)));
+            match side {
+                Some(_) => b.style(theme::icon_button(p)).into(),
+                None => b.width(Length::Fill).style(theme::quick_tile(p)).into(),
+            }
         })
         .collect()
 }
 
-/// Floating toolbar shown while hovering a message.
+/// Floating toolbar shown while hovering a message: three frequent
+/// reactions, then add reaction, reply, forward, create thread and "...".
 fn action_bar<'a>(app: &'a App, c: &'a Channel, m: &'a model::Message) -> El<'a> {
     let p = app.theme.palette;
     let mine = Some(m.author.id) == app.chat.me_id();
     let tool = |i: Icon, msg: Ui| -> El<'a> {
-        button(container(icon(i, 18.0, p.text_secondary)).center(28))
+        button(container(icon(i, 20.0, p.text_secondary)).center(30))
             .padding(0)
             .on_press(ui(msg))
             .style(theme::icon_button(p))
             .into()
     };
-    // One-click reactions with the most recently used emoji, like the
-    // official client's hover bar.
-    let quick = quick_buttons(app, |e| Ui::ToggleReaction(m.id, e));
-    let has_quick = !quick.is_empty();
+    // One-click reactions with the most used emoji, like the official
+    // client's hover bar.
     let mut r = row![].spacing(0).align_y(Alignment::Center);
-    for b in quick {
+    for b in quick_buttons(app, emoji::QUICK_REACTIONS, Some(30.0), |e| {
+        Ui::ToggleReaction(m.id, e)
+    }) {
         r = r.push(b);
     }
-    if has_quick {
-        r = r.push(
-            container(container(Space::new().width(1).height(20)).style(theme::bg(p.border)))
-                .padding(Padding::from([0, 4])),
-        );
-    }
+    r = r.push(
+        container(container(Space::new().width(1).height(20)).style(theme::bg(p.border)))
+            .padding(Padding::from([0, 4])),
+    );
     r = r.push(tool(
         Icon::SmilePlus,
         Ui::OpenEmojiPicker(PickerTarget::Reaction {
@@ -1070,9 +1192,14 @@ fn action_bar<'a>(app: &'a App, c: &'a Channel, m: &'a model::Message) -> El<'a>
     if mine && matches!(m.kind, 0 | 19) {
         r = r.push(tool(Icon::Pencil, Ui::StartEdit(m.id)));
     }
-    r = r
-        .push(tool(Icon::Reply, Ui::StartReply(m.id)))
-        .push(tool(Icon::Ellipsis, Ui::ContextMenu(m.id)));
+    r = r.push(tool(Icon::Reply, Ui::StartReply(m.id)));
+    if crate::app::message_actions::can_forward(m) {
+        r = r.push(tool(Icon::Forward, MsgUi::OpenForward(m.id).into()));
+    }
+    if app.can_start_thread(c.id, m) {
+        r = r.push(tool(Icon::MessagesSquare, MsgUi::OpenThread(m.id).into()));
+    }
+    r = r.push(tool(Icon::Ellipsis, Ui::ContextMenu(m.id)));
     container(r)
         .padding(2)
         .style(move |_| container::Style {

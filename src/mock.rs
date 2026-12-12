@@ -967,7 +967,9 @@ fn visual_cases(channel: ChannelId, server: bool) -> Vec<Message> {
     pin.reply_to = Some(pinned.id);
     v.push(pinned);
     v.push(pin);
-    v.push(gm(channel, 30, 0, b, &[], "see you all tonight"));
+    // In the server the last one is the user's own (it has "Delete" in its menu).
+    let last = if server { 1 } else { b };
+    v.push(gm(channel, 30, 0, last, &[], "see you all tonight"));
     v
 }
 

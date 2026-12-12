@@ -874,6 +874,56 @@ pub fn menu_item(p: Palette, danger: bool) -> impl Fn(&Theme, button::Status) ->
     }
 }
 
+/// A quick-reaction tile in the message menu: a lifted square that lights
+/// up on hover.
+pub fn quick_tile(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if hovered {
+                p.bg_selected
+            } else {
+                p.rail_tile
+            })),
+            text_color: p.text_normal,
+            border: Border {
+                radius: Metrics::DEFAULT.radius.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+}
+
+/// The L line that joins a message to its thread preview.
+pub fn thread_line(p: Palette) -> Color {
+    Color {
+        a: 0.55,
+        ..p.text_muted
+    }
+}
+
+/// The thread preview under a message: a bordered box that lights up on hover.
+pub fn thread_preview(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if hovered {
+                p.bg_hover
+            } else {
+                p.embed_bg
+            })),
+            text_color: p.text_normal,
+            border: Border {
+                radius: Metrics::DEFAULT.radius.into(),
+                width: 1.0,
+                color: p.border,
+            },
+            ..Default::default()
+        }
+    }
+}
+
 /// Header tab of the Friends page: grey pill when selected or hovered.
 pub fn tab_button(p: Palette, selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {

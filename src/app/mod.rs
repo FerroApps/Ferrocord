@@ -253,6 +253,9 @@ pub struct App {
     session_id: String,
     /// Message flashed after a jump.
     pub highlight: Option<MessageId>,
+    /// A message whose hover toolbar is drawn without the pointer (only the
+    /// `visual-bar` screenshot sets it).
+    pub shot_bar: Option<MessageId>,
     pub toast: Option<String>,
     /// Bumped whenever `toast` changes, so that only the latest toast's
     /// timer clears it.
@@ -539,6 +542,7 @@ impl App {
             pending_select: None,
             session_id: String::new(),
             highlight: None,
+            shot_bar: None,
             toast: None,
             toast_generation: 0,
             pending_link: None,
@@ -978,7 +982,12 @@ impl App {
                     }
                 }
             }
-            Some(s @ (ScreenshotScreen::Visual | ScreenshotScreen::VisualFew)) => {
+            Some(
+                s @ (ScreenshotScreen::Visual
+                | ScreenshotScreen::VisualFew
+                | ScreenshotScreen::VisualBar
+                | ScreenshotScreen::VisualMenu),
+            ) => {
                 let channel = if s == ScreenshotScreen::VisualFew {
                     mock::CH_VISUAL_FEW
                 } else {
@@ -993,6 +1002,30 @@ impl App {
                 };
                 self.chat.mark_read(channel);
                 let _ = self.request_images();
+                if matches!(
+                    s,
+                    ScreenshotScreen::VisualBar | ScreenshotScreen::VisualMenu
+                ) {
+                    // The bar goes on the message that opens a thread, like the
+                    // captures; the menu on the user's own last message, so it
+                    // has every group (including Delete).
+                    let me = self.chat.me_id();
+                    let msgs = self.chat.messages.get(&channel).map(|w| &w.messages);
+                    let starter = msgs
+                        .and_then(|v| v.iter().find(|m| m.thread().is_some()))
+                        .map(|m| m.id);
+                    let own = msgs
+                        .and_then(|v| v.iter().rev().find(|m| Some(m.author.id) == me))
+                        .map(|m| m.id);
+                    if s == ScreenshotScreen::VisualBar {
+                        self.shot_bar = starter;
+                    } else if let Some(id) = own {
+                        let _ = self.update_ui(Ui::ContextMenu(id));
+                        if let Some(mn) = self.menu.as_mut() {
+                            mn.at = iced::Point::new(640.0, 400.0);
+                        }
+                    }
+                }
             }
             Some(ScreenshotScreen::VisualDm) => {
                 self.auth = AuthState::LoggedIn {
@@ -3049,7 +3082,7 @@ impl App {
             let recent = emoji::recent_shown(&self.recent_emoji, &self.chat.guilds, &access);
             let n = match &self.emoji_picker {
                 Some(o) if o.picker.section == emoji::Section::Recent => recent.len(),
-                _ => emoji::QUICK_REACTIONS,
+                _ => emoji::MENU_REACTIONS,
             };
             for item in recent.into_iter().take(n) {
                 if let emoji::RecentItem::Custom(_, e, _) = item {

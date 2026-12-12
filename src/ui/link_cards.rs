@@ -5,7 +5,7 @@ use iced::widget::{Space, button, column, container, row, stack, text};
 use iced::{Alignment, Background, Border, Color, ContentFit, Length, Padding};
 
 use super::emoji_font::emoji_text;
-use super::icons::{Icon, icon};
+
 use super::theme::{self, INTER, INTER_BOLD, INTER_SEMIBOLD};
 use super::ui;
 use super::{El, format_timestamp};
@@ -316,40 +316,77 @@ fn event_card<'a>(app: &'a App, guild: GuildId, event: Snowflake) -> Option<El<'
     Some(frame(app, tr("SERVER EVENT"), body.into()))
 }
 
-/// The thread started from a message. Opens in the app when the thread is
-/// known, else in the browser.
-pub fn thread_card<'a>(app: &'a App, guild: Option<GuildId>, thread: &'a ThreadInfo) -> El<'a> {
+/// Height of the thread preview, so the L line of the message can end at the
+/// middle of it.
+pub const THREAD_PREVIEW_H: f32 = 52.0;
+/// The most the last message of a thread takes in the preview.
+const THREAD_SNIPPET_W: f32 = 300.0;
+
+/// The thread started from a message, as Discord shows it: the thread's name
+/// and "N messages ›", then who wrote last, what, and when. Pressing it opens
+/// the thread in the app when it is known, else in the browser.
+pub fn thread_preview<'a>(app: &'a App, guild: Option<GuildId>, thread: &'a ThreadInfo) -> El<'a> {
     let p = app.theme.palette;
-    let about = column![
-        emoji_text(
-            thread.name.clone(),
-            15.0,
-            p.header_text,
-            INTER_SEMIBOLD,
-            true
-        ),
-        text(trf(
-            tr("Messages: {count}"),
-            &[("count", &thread.message_count)]
-        ))
-        .size(12)
-        .color(p.text_secondary),
+    let channel = app.chat.channels.get(&thread.id);
+    // The last message when the thread's messages are loaded; otherwise the
+    // thread's starter, and the time of its last message.
+    let last = app
+        .chat
+        .messages
+        .get(&thread.id)
+        .and_then(|w| w.messages.iter().rev().find(|m| !m.pending && !m.failed));
+    let author = last.map(|m| m.author.clone()).or_else(|| {
+        let owner = channel?.thread.as_ref()?.owner_id?;
+        app.chat.users.get(&owner).cloned()
+    });
+    let when = last
+        .map(|m| m.timestamp_ms())
+        .or_else(|| Some(channel?.last_message_id?.timestamp_ms()));
+    let count = if thread.message_count == 1 {
+        tr("1 message").to_owned()
+    } else {
+        trf(tr("{count} messages"), &[("count", &thread.message_count)])
+    };
+    let head = row![
+        emoji_text(thread.name.clone(), 13.0, p.header_text, INTER_BOLD, false),
+        text(format!("{count} \u{203A}"))
+            .size(13)
+            .font(INTER_SEMIBOLD)
+            .color(p.link),
     ]
-    .spacing(2)
-    .width(Length::Fill);
-    let mut line = row![icon(Icon::MessageSquareText, 20.0, p.text_muted), about]
-        .spacing(12)
-        .align_y(Alignment::Center);
-    if app.chat.channels.contains_key(&thread.id) {
-        // Known thread: it opens in the app.
-        line = line.push(action(
-            app,
-            tr("Open"),
-            Ui::Thread(crate::app::threads::ThreadUi::Open(thread.id)),
-        ));
-    } else if let Some(guild) = guild {
-        let url = format!("https://discord.com/channels/{guild}/{}", thread.id);
-        line = line.push(action(app, tr("Open"), Ui::OpenUrl(url)));
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let mut tail = row![].spacing(6).align_y(Alignment::Center);
+    if let Some(a) = &author {
+        let name = app.chat.display_name(guild, a);
+        tail = tail.push(super::avatar(app, a, 16.0));
+        let mut said =
+            row![emoji_text(name, 13.0, p.header_text, INTER_SEMIBOLD, false),].spacing(4);
+        if let Some(m) = last {
+            let snippet = m.content.replace('\n', " ");
+            let snippet = if snippet.is_empty() && !m.attachments.is_empty() {
+                tr("Click to see attachment").to_owned()
+            } else {
+                snippet
+            };
+            said = said.push(emoji_text(snippet, 13.0, p.text_secondary, INTER, false));
+        }
+        tail = tail.push(container(said).max_width(THREAD_SNIPPET_W).clip(true));
     }
-    frame(app, tr("THREAD"), line.into())
+    if let Some(ms) = when {
+        let ago = super::relative(ms as i64 - now_ms() as i64);
+        tail = tail.push(text(ago).size(12).color(p.text_muted));
+    }
+    let open = if app.chat.channels.contains_key(&thread.id) {
+        // Known thread: it opens in the app.
+        Some(Ui::Thread(crate::app::threads::ThreadUi::Open(thread.id)))
+    } else {
+        guild.map(|g| Ui::OpenUrl(format!("https://discord.com/channels/{g}/{}", thread.id)))
+    };
+    button(column![head, tail].spacing(4).align_x(Alignment::Start))
+        .padding(Padding::from([6, 10]))
+        .height(THREAD_PREVIEW_H)
+        .on_press_maybe(open.map(ui))
+        .style(theme::thread_preview(p))
+        .into()
 }

@@ -77,9 +77,13 @@ pub enum Icon {
     Clock,
     Mail,
     UserPlus,
+    Forward,
+    ArrowRight,
+    MessagesSquare,
+    ThreadSpine,
 }
 
-const ALL: [(Icon, &[u8]); 69] = [
+const ALL: [(Icon, &[u8]); 73] = [
     (
         Icon::ChevronLeft,
         include_bytes!("../../assets/icons/chevron-left.svg"),
@@ -287,6 +291,22 @@ const ALL: [(Icon, &[u8]); 69] = [
         Icon::UserPlus,
         include_bytes!("../../assets/icons/user-plus.svg"),
     ),
+    (
+        Icon::Forward,
+        include_bytes!("../../assets/icons/forward.svg"),
+    ),
+    (
+        Icon::ArrowRight,
+        include_bytes!("../../assets/icons/arrow-right.svg"),
+    ),
+    (
+        Icon::MessagesSquare,
+        include_bytes!("../../assets/icons/messages-square.svg"),
+    ),
+    (
+        Icon::ThreadSpine,
+        include_bytes!("../../assets/icons/thread-spine.svg"),
+    ),
 ];
 
 /// Handles are created once so iced can cache the rasterised icons.
@@ -309,6 +329,15 @@ pub fn icon<'a, M: 'a>(icon: Icon, size: f32, color: Color) -> Element<'a, M> {
     iced::widget::svg(handle(icon))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
+        .style(move |_, _| svg::Style { color: Some(color) })
+        .into()
+}
+
+/// An icon of its own `width` x `height` (not a square one) tinted with `color`.
+pub fn icon_sized<'a, M: 'a>(icon: Icon, width: f32, height: f32, color: Color) -> Element<'a, M> {
+    iced::widget::svg(handle(icon))
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(height))
         .style(move |_, _| svg::Style { color: Some(color) })
         .into()
 }

@@ -2003,8 +2003,8 @@ pub static ES: &[(&str, &str)] = &[
         "{name} ha cambiado el icono del canal.",
     ),
     (
-        "{name} pinned a message to this channel.",
-        "{name} ha fijado un mensaje en este canal.",
+        "{name} pinned **a message** to this channel. See all **pinned messages**.",
+        "{name} ha fijado **un mensaje** en este canal. Ver todos los **mensajes fijados**.",
     ),
     (
         "{name} just boosted the server {value} times!",
@@ -2039,12 +2039,12 @@ pub static ES: &[(&str, &str)] = &[
         "Este servidor lleva varias semanas sin cumplir los requisitos de actividad del descubrimiento de servidores.",
     ),
     (
-        "{name} started a thread: {value}",
-        "{name} ha iniciado un hilo: {value}",
+        "{name} started a thread: **{value}**. See all **threads**.",
+        "{name} ha empezado un hilo: **{value}**. Ver todos los **hilos**.",
     ),
     (
         "{name} started a thread from a message.",
-        "{name} ha iniciado un hilo a partir de un mensaje.",
+        "{name} ha empezado un hilo a partir de un mensaje.",
     ),
     (
         "Invite your friends to this server.",
@@ -2194,8 +2194,9 @@ pub static ES: &[(&str, &str)] = &[
     ("Starts: {time}", "Empieza: {time}"),
     ("Interested: {count}", "Interesados: {count}"),
     ("SERVER EVENT", "EVENTO DEL SERVIDOR"),
-    ("Messages: {count}", "Mensajes: {count}"),
-    ("THREAD", "HILO"),
+    ("1 message", "1 mensaje"),
+    ("{count} messages", "{count} mensajes"),
+    ("Wave to say hi!", "¡Saluda!"),
     ("Pin Message", "Fijar mensaje"),
     ("Message pinned.", "Mensaje fijado."),
     (
