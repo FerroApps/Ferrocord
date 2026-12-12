@@ -355,14 +355,38 @@ fn welcome<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
             .style(theme::rounded_bg(p.bg_selected, 34.0))
             .into(),
     };
-    column![
+    let mut col = column![
         badge,
         text(title).size(32).font(INTER_BOLD).color(p.header_text),
         text(sub).size(16).color(p.text_secondary),
     ]
     .spacing(8)
-    .padding(Padding::from([16, 16]).bottom(8))
-    .into()
+    .padding(Padding::from([16, 16]).bottom(8));
+    // "Edit Channel" under the intro of a server channel, with permission.
+    if c.guild_id.is_some()
+        && !matches!(c.kind, ChannelKind::Dm | ChannelKind::GroupDm)
+        && app.chat.channel_permissions(c.id) & crate::app::permissions::MANAGE_CHANNELS != 0
+    {
+        col = col.push(
+            button(
+                row![
+                    icon(Icon::Pencil, 14.0, p.header_text),
+                    text(tr("Edit Channel"))
+                        .size(14)
+                        .font(INTER_MEDIUM)
+                        .color(p.header_text),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([6, 12]))
+            .on_press(ui(Ui::Channel(
+                crate::app::channel_admin::ChannelUi::OpenEdit(c.id),
+            )))
+            .style(theme::secondary_button(p)),
+        );
+    }
+    col.into()
 }
 
 fn day_divider<'a>(app: &App, ms: u64) -> El<'a> {
@@ -966,7 +990,7 @@ fn system_row<'a>(
         G::Announce => (Icon::Megaphone, p.text_muted),
         G::Warning => (Icon::TriangleAlert, p.danger),
     };
-    let spans: Vec<Span<'a, Ui, Font>> = line
+    let mut spans: Vec<Span<'a, Ui, Font>> = line
         .parts
         .iter()
         .flat_map(|part| {
@@ -985,18 +1009,25 @@ fn system_row<'a>(
             })
         })
         .collect();
+    // The time follows the sentence inside the same text, with no break
+    // inside it ("Today at 04:42" must not split in two lines).
+    spans.push(span(" ").size(15.0).font(INTER));
+    spans.push(
+        span(format_timestamp(m.timestamp_ms(), now).replace(' ', "\u{a0}"))
+            .size(12.0)
+            .color(p.text_muted)
+            .font(INTER),
+    );
     let label: El<'a> = rich_text(spans)
         .size(15.0)
         .on_link_click(Message::Ui)
+        .width(Length::Fill)
         .into();
     let head = row![
         container(icon(glyph, 16.0, color))
             .width(56)
             .align_x(Alignment::Center),
         label,
-        text(format_timestamp(m.timestamp_ms(), now))
-            .size(12)
-            .color(p.text_muted),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
