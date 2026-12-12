@@ -121,6 +121,11 @@ CI (`.github/workflows/ci.yml`) runs fmt, clippy and tests on ubuntu-latest.
   pass a `Timeline`. Size `anim::Class::limits` to the drawn size so typical assets keep every frame (frame
   caps decimate = lower fps). `FERROCORD_FRAME_STATS=1` logs redraws/views/lateness; under Xvfb run
   `xdotool windowfocus` first (unfocused windows pause animations).
+- Scrolling: `--mock` + `FERROCORD_BENCH_SCROLL=1` (`FERROCORD_BENCH_SECS`) scrolls a 200-message chat and quits;
+  pair it with `FERROCORD_FRAME_STATS=1`. Scrollables publish through `on_scroll_maybe` and pure deciders in
+  `app/scroll_notify.rs` (chat near an edge with something to load, member row window, GIF tile set): never send a
+  message per scroll step. ferroiced moves the pixels of scrolled layers (`with_scroll_layer`), so keep what is under
+  a scrollable one opaque colour, or that layer falls back to a full repaint.
 - GIF picker media go through `gif_anim::picker_bytes` (100 MB disk LRU in the cache dir, 4 downloads at a
   time); tile animations live in `App::gif_anims` (near-view tiles only, freed when the picker closes).
 - Quit (`App::quit`, `src/shutdown.rs`) must leave in < 1 s: iced drops its tokio runtime at exit and that
