@@ -54,7 +54,13 @@ pub fn notches(elapsed: Duration, sent: u64) -> impl Iterator<Item = f32> {
         .filter(|t| *t < duration())
         .map_or(0, |t| (t.as_millis() / NOTCH_EVERY.as_millis()) as u64 + 1);
     let per_leg = (LEG.as_millis() / NOTCH_EVERY.as_millis()) as u64;
-    (sent.min(due)..due).map(move |k| if (k / per_leg) % 2 == 0 { 1.0 } else { -1.0 })
+    (sent.min(due)..due).map(move |k| {
+        if (k / per_leg).is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        }
+    })
 }
 
 /// Whether the driver still needs frames.
