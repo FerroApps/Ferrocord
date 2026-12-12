@@ -18,7 +18,11 @@ use crate::app::nitro::Usable;
 use crate::app::{App, Message, Ui, emoji_url, input};
 use crate::net::model::*;
 
-const MENU_W: f32 = 220.0;
+/// Wide enough for the longest Spanish label ("Copiar enlace del mensaje")
+/// on one line, so the height estimate below stays exact.
+const MENU_W: f32 = 260.0;
+/// Space kept free around the message menu.
+const MENU_MARGIN: f32 = 16.0;
 const PICKER_W: f32 = 408.0;
 const PICKER_SIDEBAR_W: f32 = 44.0;
 const PICKER_H: f32 = 400.0;
@@ -44,7 +48,7 @@ pub fn layers(app: &App) -> Vec<El<'_>> {
     };
     let menu = match &app.menu {
         Some(mn) => {
-            let h = menu_height(app, mn.message);
+            let h = menu_height(app, mn.message).min(window.height - MENU_MARGIN);
             let at = input::clamp_popup(mn.at, Size::new(MENU_W, h), window);
             popup_layer(app, context_menu(app, mn.message), at, Ui::CloseMenu)
         }
@@ -874,7 +878,8 @@ fn context_menu(app: &App, m: MessageId) -> El<'_> {
                     text(it.label)
                         .size(14)
                         .font(INTER_MEDIUM)
-                        .width(Length::Fill),
+                        .width(Length::Fill)
+                        .wrapping(text::Wrapping::None),
                     icon(it.icon, 18.0, fg),
                 ]
                 .align_y(Alignment::Center),
@@ -914,7 +919,22 @@ fn context_menu(app: &App, m: MessageId) -> El<'_> {
                 .style(theme::menu_item(p, false)),
         );
     }
-    container(col).width(MENU_W).style(theme::popup(p)).into()
+    // Taller than the window (many links or plugin entries): scroll instead
+    // of running off the screen, so the last rows (Delete) stay reachable.
+    let max_h = input::window_size().height - MENU_MARGIN;
+    let body: El<'_> = if menu_height(app, m) > max_h {
+        container(
+            scrollable(col.width(Length::Fill))
+                .width(Length::Fill)
+                .style(theme::thin_scrollbar(p, false))
+                .height(Length::Fill),
+        )
+        .height(max_h)
+        .into()
+    } else {
+        col.into()
+    };
+    container(body).width(MENU_W).style(theme::popup(p)).into()
 }
 
 fn status_menu(app: &App) -> El<'_> {
