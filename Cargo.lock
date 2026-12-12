@@ -3167,7 +3167,7 @@ dependencies = [
 [[package]]
 name = "iced"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "iced_core",
  "iced_debug",
@@ -3183,7 +3183,7 @@ dependencies = [
 [[package]]
 name = "iced_core"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
@@ -3200,7 +3200,7 @@ dependencies = [
 [[package]]
 name = "iced_debug"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "iced_core",
  "iced_futures",
@@ -3210,7 +3210,7 @@ dependencies = [
 [[package]]
 name = "iced_futures"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "futures",
  "iced_core",
@@ -3224,7 +3224,7 @@ dependencies = [
 [[package]]
 name = "iced_graphics"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -3244,7 +3244,7 @@ dependencies = [
 [[package]]
 name = "iced_program"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "iced_graphics",
  "iced_runtime",
@@ -3253,7 +3253,7 @@ dependencies = [
 [[package]]
 name = "iced_renderer"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "iced_graphics",
  "iced_tiny_skia",
@@ -3265,7 +3265,7 @@ dependencies = [
 [[package]]
 name = "iced_runtime"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "bytes",
  "iced_core",
@@ -3277,7 +3277,7 @@ dependencies = [
 [[package]]
 name = "iced_tiny_skia"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -3294,7 +3294,7 @@ dependencies = [
 [[package]]
 name = "iced_wgpu"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -3314,7 +3314,7 @@ dependencies = [
 [[package]]
 name = "iced_widget"
 version = "0.14.2"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "iced_renderer",
  "log",
@@ -3327,7 +3327,7 @@ dependencies = [
 [[package]]
 name = "iced_winit"
 version = "0.14.1"
-source = "git+https://github.com/ferroapps/ferroiced?branch=feat%2Fscroll-blit#4b0105e767b111540d0cfc385ede259d4a8b13a3"
+source = "git+https://github.com/ferroapps/ferroiced?branch=main#60946392e535d40c8ad8adf98e5c6afe11d3311c"
 dependencies = [
  "iced_debug",
  "iced_program",
