@@ -89,9 +89,18 @@ pub enum Icon {
     WindowMinimize,
     WindowMaximize,
     WindowRestore,
+    Palette,
+    PersonStanding,
+    Keyboard,
+    Globe,
+    Puzzle,
+    Activity,
+    MonitorSmartphone,
+    LayoutGrid,
+    IdCard,
 }
 
-const ALL: [(Icon, &[u8]); 81] = [
+const ALL: [(Icon, &[u8]); 90] = [
     (
         Icon::ChevronLeft,
         include_bytes!("../../assets/icons/chevron-left.svg"),
@@ -340,6 +349,39 @@ const ALL: [(Icon, &[u8]); 81] = [
     (
         Icon::WindowRestore,
         include_bytes!("../../assets/icons/window-restore.svg"),
+    ),
+    (
+        Icon::Palette,
+        include_bytes!("../../assets/icons/palette.svg"),
+    ),
+    (
+        Icon::PersonStanding,
+        include_bytes!("../../assets/icons/person-standing.svg"),
+    ),
+    (
+        Icon::Keyboard,
+        include_bytes!("../../assets/icons/keyboard.svg"),
+    ),
+    (Icon::Globe, include_bytes!("../../assets/icons/globe.svg")),
+    (
+        Icon::Puzzle,
+        include_bytes!("../../assets/icons/puzzle.svg"),
+    ),
+    (
+        Icon::Activity,
+        include_bytes!("../../assets/icons/activity.svg"),
+    ),
+    (
+        Icon::MonitorSmartphone,
+        include_bytes!("../../assets/icons/monitor-smartphone.svg"),
+    ),
+    (
+        Icon::LayoutGrid,
+        include_bytes!("../../assets/icons/layout-grid.svg"),
+    ),
+    (
+        Icon::IdCard,
+        include_bytes!("../../assets/icons/id-card.svg"),
     ),
 ];
 

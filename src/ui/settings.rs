@@ -1,5 +1,7 @@
-//! User Settings: the official full-window layout, a sidebar of categories
-//! on the left and the page on the right, Esc (or the round X) to close.
+//! User Settings: a floating modal over the dimmed app, like the official
+//! client. A navigation column on the left (profile card, search box, icons,
+//! groups, the open page's sections), the page on the right under a header
+//! with its name and a round X; Esc closes it.
 //!
 //! Flicker rules (see `LESSONS.md`): both scrollables have fixed ids, text
 //! fields are bound to `SettingsState::forms` (filled once when the screen
@@ -18,7 +20,7 @@ use super::theme::{self, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::settings::{
     self as st, CHAT_FONT_SIZES, Category, Expiry, LOCALES, LocalChange, Redaction, SettingsUi,
-    Spoilers, StickerAnim, ZOOM_LEVELS,
+    Spoilers, StickerAnim, ZOOM_LEVELS, anchor_id, sentence_case,
 };
 use crate::app::voice::VoiceUi;
 use crate::app::window::TrayHost;
@@ -34,155 +36,339 @@ fn su(s: SettingsUi) -> Message {
 
 pub fn view(app: &App) -> El<'_> {
     let p = app.theme.palette;
-    let sidebar = container(
-        scrollable(
-            container(sidebar(app))
-                .width(Length::Fill)
-                .align_right(Length::Fill)
-                .padding(Padding::from([60, 6]).left(20)),
-        )
-        .id(st::sidebar_id())
-        .style(theme::thin_scrollbar(p, false))
-        .height(Length::Fill),
-    )
-    .width(Length::FillPortion(1))
-    .height(Length::Fill)
-    .style(theme::bg(p.bg_sidebar));
-    let page = container(
-        row![
-            container(page(app))
-                .max_width(theme::SETTINGS_CONTENT_MAX_W)
-                .width(Length::Fill),
-            close_button(app),
-        ]
-        .spacing(20),
-    )
-    .padding(Padding::from([60, 40]).bottom(80));
-    let content = container(
-        scrollable(page)
-            .id(st::content_id())
+    let bar = app.titlebar_height();
+    let size = theme::settings_modal_size(crate::app::input::window_size(), bar);
+    let nav = container(
+        scrollable(sidebar(app))
+            .id(st::sidebar_id())
             .style(theme::thin_scrollbar(p, false))
             .height(Length::Fill),
     )
-    .width(Length::FillPortion(2))
+    .width(theme::SETTINGS_NAV_W)
     .height(Length::Fill)
-    .style(theme::bg(p.bg_panel));
-    let mut columns = row![sidebar, content];
+    .style(theme::settings_nav(p));
+    let header = container(
+        row![
+            text(app.settings.category().label())
+                .size(app.theme.metrics.font_m)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text)
+                .width(Length::Fill),
+            close_button(app),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .center_y(theme::SETTINGS_HEADER_H)
+    .padding(Padding::from([0, 10]).left(24));
+    let page = container(
+        container(page(app))
+            .max_width(theme::SETTINGS_CONTENT_MAX_W)
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .align_x(Alignment::Center)
+    .padding(Padding::from([20, 32]).bottom(48));
+    let content = column![
+        header,
+        rule(app),
+        scrollable(page)
+            .id(st::content_id())
+            .style(theme::thin_scrollbar(p, false))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let mut columns = row![nav, vertical_rule(app), content];
     // A column of its own: it stays in sight while the fields scroll.
-    if preview_beside()
+    if preview_beside(size.width)
         && let Some(card) = super::own_profile::preview(app)
     {
         columns = columns.push(
             container(
-                scrollable(container(card).padding(Padding::from([60, 16]).bottom(80)))
+                scrollable(container(card).padding(Padding::from([24, 16]).bottom(48)))
                     .style(theme::thin_scrollbar(p, false))
                     .height(Length::Fill),
             )
-            .height(Length::Fill)
-            .style(theme::bg(p.bg_panel)),
+            .height(Length::Fill),
         );
     }
+    let modal = container(columns)
+        .padding(1)
+        .width(size.width)
+        .height(size.height)
+        .clip(true)
+        .style(theme::settings_modal(p));
+    // The scrim covers the whole window; the title bar (a later layer) stays
+    // on top, and the modal sits in the room below it.
     opaque(
-        container(columns)
+        container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::bg(p.bg_panel)),
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .padding(Padding::ZERO.top(bar))
+            .style(theme::bg(theme::SCRIM)),
     )
 }
 
-/// Whether the window has room for the profile preview next to the page.
-fn preview_beside() -> bool {
-    crate::app::input::window_size().width >= theme::SETTINGS_PREVIEW_MIN_WINDOW_W
+fn modal_width(app: &App) -> f32 {
+    theme::settings_modal_size(crate::app::input::window_size(), app.titlebar_height()).width
+}
+
+/// Whether a modal `modal_w` wide has room for the profile preview next to
+/// the page.
+fn preview_beside(modal_w: f32) -> bool {
+    modal_w >= theme::SETTINGS_PREVIEW_MIN_MODAL_W
 }
 
 fn close_button(app: &App) -> El<'_> {
     let p = app.theme.palette;
-    column![
-        button(
-            container(icon(Icon::X, 18.0, p.text_secondary))
-                .center_x(36)
-                .center_y(36)
-        )
-        .padding(0)
-        .width(36)
-        .height(36)
-        .on_press(ui(Ui::CloseSettings))
-        .style(theme::swatch(Color::TRANSPARENT, p.text_secondary, false)),
-        text("ESC")
-            .size(app.theme.metrics.font_xs)
-            .font(INTER_SEMIBOLD)
-            .color(p.text_muted),
-    ]
-    .spacing(6)
-    .align_x(Alignment::Center)
+    button(
+        container(icon(Icon::X, 18.0, p.text_secondary))
+            .center_x(32)
+            .center_y(32),
+    )
+    .padding(0)
+    .width(32)
+    .height(32)
+    .on_press(ui(Ui::CloseSettings))
+    .style(theme::swatch(Color::TRANSPARENT, p.text_secondary, false))
     .into()
+}
+
+/// The icon of a category in the navigation column.
+fn category_icon(c: Category) -> Icon {
+    match c {
+        Category::MyAccount => Icon::UserRound,
+        Category::Profiles => Icon::IdCard,
+        Category::Privacy => Icon::ShieldCheck,
+        Category::AuthorizedApps => Icon::LayoutGrid,
+        Category::Devices => Icon::MonitorSmartphone,
+        Category::Notifications => Icon::Bell,
+        Category::Status => Icon::Activity,
+        Category::Appearance => Icon::Palette,
+        Category::Accessibility => Icon::PersonStanding,
+        Category::VoiceVideo => Icon::Mic,
+        Category::Chat => Icon::MessageSquareText,
+        Category::Keybinds => Icon::Keyboard,
+        Category::Language => Icon::Globe,
+        Category::Advanced => Icon::Settings,
+        Category::Updates => Icon::Download,
+        Category::Plugins => Icon::Puzzle,
+    }
 }
 
 fn sidebar(app: &App) -> El<'_> {
     let t = &app.theme;
     let p = t.palette;
     let current = app.settings.category();
-    let mut col = column![].spacing(2).width(theme::SETTINGS_SIDEBAR_W);
-    for c in Category::ALL {
-        if let Some(h) = c.heading() {
-            if c != Category::MyAccount {
-                col = col.push(divider(app));
-            }
-            col = col.push(
+    let mut col = column![profile_card(app), search_box(app)]
+        .spacing(8)
+        .width(Length::Fill);
+    let query = app.settings.search.trim();
+    let mut list = column![].spacing(2).width(Length::Fill);
+    if !query.is_empty() {
+        let hits = st::search(query);
+        if hits.is_empty() {
+            list = list.push(
                 container(
-                    text(h)
-                        .size(t.metrics.font_xs)
-                        .font(INTER_SEMIBOLD)
+                    text(tr("No results"))
+                        .size(t.metrics.font_s)
                         .color(p.text_muted),
                 )
-                .padding(Padding::from([6, 10])),
+                .padding(Padding::from([8, 10])),
             );
         }
-        let selected = c == current;
-        col = col.push(
-            button(text(c.label()).size(t.metrics.font_m).color(if selected {
+        for hit in hits {
+            let msg = match hit.anchor {
+                Some(a) => su(SettingsUi::Jump(hit.category, a)),
+                None => su(SettingsUi::Select(hit.category)),
+            };
+            let mut label = column![text(hit.label).size(t.metrics.font_m).color(p.text_normal)];
+            if hit.anchor.is_some() {
+                label = label.push(
+                    text(hit.category.label())
+                        .size(t.metrics.font_xs)
+                        .color(p.text_muted),
+                );
+            }
+            list = list.push(
+                button(
+                    row![
+                        icon(category_icon(hit.category), 18.0, p.text_secondary),
+                        label.spacing(1)
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([6, 10]))
+                .on_press(msg)
+                .style(theme::list_row(p, false)),
+            );
+        }
+    } else {
+        let mut last = None;
+        for c in Category::ALL {
+            let group = c.group();
+            if last != Some(group) {
+                if last.is_some() {
+                    list = list.push(divider(app));
+                }
+                if let Some(h) = group.heading() {
+                    list = list.push(
+                        container(
+                            text(h)
+                                .size(t.metrics.font_xs)
+                                .font(INTER_SEMIBOLD)
+                                .color(p.text_muted),
+                        )
+                        .padding(Padding::from([2, 10])),
+                    );
+                }
+                last = Some(group);
+            }
+            let selected = c == current;
+            let tint = if selected {
                 p.header_text
             } else {
                 p.text_secondary
-            }))
+            };
+            list = list.push(
+                button(
+                    row![
+                        icon(category_icon(c), 18.0, tint),
+                        text(c.label()).size(t.metrics.font_m).color(tint),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([5, 10]))
+                .on_press(su(SettingsUi::Select(c)))
+                .style(theme::list_row(p, selected)),
+            );
+            if selected {
+                for a in c.sections() {
+                    list = list.push(
+                        button(
+                            text(super::ellipsize(
+                                &sentence_case(a),
+                                theme::SETTINGS_NAV_W - 56.0,
+                                t.metrics.font_s,
+                                false,
+                            ))
+                            .size(t.metrics.font_s)
+                            .color(p.text_secondary),
+                        )
+                        .width(Length::Fill)
+                        .padding(Padding::from([3, 10]).left(38))
+                        .on_press(su(SettingsUi::Jump(c, a)))
+                        .style(theme::list_row(p, false)),
+                    );
+                }
+            }
+        }
+        list = list.push(divider(app));
+        list = list.push(
+            button(
+                row![
+                    icon(Icon::LogOut, 18.0, p.danger),
+                    text(tr("Log Out")).size(t.metrics.font_m).color(p.danger),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
             .width(Length::Fill)
-            .padding(Padding::from([6, 10]))
-            .on_press(su(SettingsUi::Select(c)))
-            .style(theme::list_row(p, selected)),
+            .padding(Padding::from([5, 10]))
+            .on_press(ui(Ui::Logout))
+            .style(theme::list_row(p, false)),
         );
     }
-    col = col.push(divider(app));
-    col = col.push(
-        button(
-            row![
-                text(tr("Log Out"))
+    col = col.push(list);
+    container(col).padding(Padding::from([16, 8])).into()
+}
+
+/// Avatar, name and "Edit profiles": opens the Profiles page.
+fn profile_card(app: &App) -> El<'_> {
+    let t = &app.theme;
+    let p = t.palette;
+    let Some(me) = app.chat.me.as_ref() else {
+        return Space::new().height(0).into();
+    };
+    let name = me
+        .global_name
+        .clone()
+        .unwrap_or_else(|| me.username.clone());
+    button(
+        row![
+            super::avatar(app, me, 36.0),
+            column![
+                text(name)
                     .size(t.metrics.font_m)
-                    .color(p.danger)
-                    .width(Length::Fill),
-                icon(Icon::LogOut, 16.0, p.danger),
+                    .font(INTER_SEMIBOLD)
+                    .color(p.header_text),
+                row![
+                    text(tr("Edit profiles"))
+                        .size(t.metrics.font_xs)
+                        .color(p.text_secondary),
+                    icon(Icon::Pencil, 11.0, p.text_secondary),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
             ]
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .padding(Padding::from([6, 10]))
-        .on_press(ui(Ui::Logout))
-        .style(theme::list_row(p, false)),
-    );
-    col.into()
+            .spacing(2),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding(Padding::from([6, 8]))
+    .on_press(su(SettingsUi::Select(Category::Profiles)))
+    .style(theme::list_row(p, false))
+    .into()
+}
+
+/// The search box that filters pages, sections and options.
+fn search_box(app: &App) -> El<'_> {
+    let t = &app.theme;
+    let p = t.palette;
+    container(
+        row![
+            text_input(tr("Search"), &app.settings.search)
+                .on_input(|s| su(SettingsUi::Search(s)))
+                .padding(Padding::from([6, 0]).left(8))
+                .size(t.metrics.font_s)
+                .style(theme::input(p, Color::TRANSPARENT))
+                .width(Length::Fill),
+            icon(Icon::Search, 14.0, p.text_muted),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding::ZERO.right(10))
+    .style(theme::settings_search(p))
+    .into()
 }
 
 fn divider(app: &App) -> El<'_> {
-    container(Space::new().height(1).width(Length::Fill))
-        .padding(Padding::from([8, 10]))
-        .style(theme::bg(Color {
-            a: 0.0,
-            ..app.theme.palette.border
-        }))
-        .into()
+    container(
+        container(Space::new().height(1).width(Length::Fill))
+            .style(theme::bg(app.theme.palette.border)),
+    )
+    .padding(Padding::from([6, 10]))
+    .into()
 }
 
 pub(crate) fn rule(app: &App) -> El<'_> {
     container(Space::new().height(1).width(Length::Fill))
+        .style(theme::bg(app.theme.palette.border))
+        .into()
+}
+
+fn vertical_rule(app: &App) -> El<'_> {
+    container(Space::new().width(1).height(Length::Fill))
         .style(theme::bg(app.theme.palette.border))
         .into()
 }
@@ -210,14 +396,26 @@ fn page(app: &App) -> El<'_> {
 
 // -- building blocks -----------------------------------------------------------
 
-pub(crate) fn title<'a>(app: &'a App, s: &'a str) -> El<'a> {
-    text(s)
-        .size(app.theme.metrics.font_l)
-        .font(INTER_SEMIBOLD)
-        .color(app.theme.palette.header_text)
-        .into()
+/// The page's name sits in the modal header, so a page's own title takes no
+/// room.
+pub(crate) fn title<'a>(_app: &'a App, _s: &'a str) -> El<'a> {
+    Space::new().height(0).into()
 }
 
+/// A large title of a block of a page, a scroll anchor (Discord's
+/// "Account Information").
+pub(crate) fn block_title<'a>(app: &'a App, s: &'a str) -> El<'a> {
+    container(
+        text(s)
+            .size(app.theme.metrics.font_l)
+            .font(INTER_SEMIBOLD)
+            .color(app.theme.palette.header_text),
+    )
+    .id(anchor_id(s))
+    .into()
+}
+
+/// A small caption over a group of options, a scroll anchor.
 pub(crate) fn heading<'a>(app: &'a App, s: &'a str) -> El<'a> {
     container(
         text(s)
@@ -225,6 +423,7 @@ pub(crate) fn heading<'a>(app: &'a App, s: &'a str) -> El<'a> {
             .font(INTER_SEMIBOLD)
             .color(app.theme.palette.text_secondary),
     )
+    .id(anchor_id(s))
     .padding(Padding::ZERO.top(8))
     .into()
 }
@@ -249,19 +448,22 @@ pub(crate) fn toggle<'a>(
     if !hint.is_empty() {
         text_col = text_col.push(text(hint).size(t.metrics.font_s).color(p.text_muted));
     }
-    column![
-        row![
-            text_col.width(Length::Fill),
-            toggler(on)
-                .on_toggle(move |_| msg.clone())
-                .size(24.0)
-                .style(theme::switch(p)),
+    container(
+        column![
+            row![
+                text_col.width(Length::Fill),
+                toggler(on)
+                    .on_toggle(move |_| msg.clone())
+                    .size(24.0)
+                    .style(theme::switch(p)),
+            ]
+            .spacing(16)
+            .align_y(Alignment::Center),
+            rule(app),
         ]
-        .spacing(16)
-        .align_y(Alignment::Center),
-        rule(app),
-    ]
-    .spacing(16)
+        .spacing(16),
+    )
+    .id(anchor_id(title))
     .into()
 }
 
@@ -342,20 +544,18 @@ pub(crate) fn page_col<'a>() -> iced::widget::Column<'a, Message> {
 fn my_account(app: &App) -> El<'_> {
     let t = &app.theme;
     let p = t.palette;
-    let mut col = page_col().push(title(app, tr("My Account")));
+    let mut col = page_col().push(block_title(app, tr("Account Information")));
     if let Some(me) = app.chat.me.as_ref() {
-        let field = |label: &'static str, value: String, edit: bool| -> El<'_> {
+        // "label ... value [Edit]", like the official page.
+        let line = |label: &'static str, value: String, edit: bool| -> El<'_> {
             let mut r = row![
-                column![
-                    text(label)
-                        .size(t.metrics.font_xs)
-                        .font(INTER_SEMIBOLD)
-                        .color(p.text_secondary),
-                    text(value).size(t.metrics.font_m).color(p.text_normal),
-                ]
-                .spacing(4)
-                .width(Length::Fill),
+                text(sentence_case(label))
+                    .size(t.metrics.font_m)
+                    .color(p.header_text)
+                    .width(Length::Fill),
+                text(value).size(t.metrics.font_m).color(p.text_secondary),
             ]
+            .spacing(16)
             .align_y(Alignment::Center);
             if edit {
                 r = r.push(
@@ -365,59 +565,25 @@ fn my_account(app: &App) -> El<'_> {
                         .style(theme::secondary_button(p)),
                 );
             }
-            r.into()
+            container(r).height(36).center_y(36).into()
         };
         let display = me
             .global_name
             .clone()
             .unwrap_or_else(|| me.username.clone());
-        let card = container(
-            column![
-                container(Space::new().height(100).width(Length::Fill))
-                    .style(theme::rounded_bg(p.accent, t.metrics.radius_large)),
-                row![
-                    super::avatar(app, me, 80.0),
-                    column![
-                        text(display.clone())
-                            .size(t.metrics.font_l)
-                            .font(INTER_SEMIBOLD)
-                            .color(p.header_text),
-                        text(me.username.clone())
-                            .size(t.metrics.font_s)
-                            .color(p.text_secondary),
-                    ]
-                    .spacing(2),
-                ]
-                .spacing(16)
-                .align_y(Alignment::Center)
-                .padding(Padding::from([0, 16])),
-                container(
-                    container(
-                        column![
-                            field(tr("DISPLAY NAME"), display, true),
-                            field(tr("USERNAME"), me.username.clone(), false),
-                        ]
-                        .spacing(20)
-                    )
-                    .padding(16)
-                    .width(Length::Fill)
-                    .style(theme::rounded_bg(p.bg_app, t.metrics.radius_large))
-                )
-                .padding(Padding::from([0, 16])),
-            ]
-            .spacing(12),
-        )
-        .padding(Padding::ZERO.bottom(16))
-        .style(theme::settings_card(p));
-        col = col.push(card);
+        col = col.push(line(tr("DISPLAY NAME"), display, true)).push(line(
+            tr("USERNAME"),
+            me.username.clone(),
+            false,
+        ));
     }
-    col = col
-        .push(heading(app, tr("PASSWORD AND AUTHENTICATION")))
+    col.push(rule(app))
+        .push(block_title(app, tr("Password & Security")))
         .push(note(
             app,
             tr("Email, phone number, password, two-factor authentication, username changes and disabling or deleting the account are managed on discord.com or in the official app: Ferrocord does not change them."),
-        ));
-    col.into()
+        ))
+        .into()
 }
 
 fn profiles(app: &App) -> El<'_> {
@@ -435,7 +601,7 @@ fn profiles(app: &App) -> El<'_> {
     let bio_len = f.bio.text().trim_end_matches('\n').chars().count();
     let mut col = page_col().push(title(app, tr("Profiles")));
     // A narrow window has no room beside the page.
-    if !preview_beside()
+    if !preview_beside(modal_width(app))
         && let Some(card) = super::own_profile::preview(app)
     {
         col = col.push(card);
@@ -543,7 +709,7 @@ fn privacy(app: &App) -> El<'_> {
     };
     page_col()
         .push(title(app, tr("Privacy & Safety")))
-        .push(heading(app, "DIRECT MESSAGE SPAM"))
+        .push(heading(app, tr("DIRECT MESSAGE SPAM")))
         .push(note(
             app,
             tr("Discord moves messages it thinks are spam into a separate Spam inbox."),
@@ -687,7 +853,7 @@ fn status(app: &App) -> El<'_> {
             app,
             tr("Saved to your account, so every client and the tray show the same status."),
         ))
-        .push(heading(app, "CUSTOM STATUS"))
+        .push(heading(app, tr("CUSTOM STATUS")))
         .push(current_custom)
         .push(
             row![

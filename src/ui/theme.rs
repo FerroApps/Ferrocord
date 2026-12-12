@@ -739,9 +739,77 @@ pub fn switch(p: Palette) -> impl Fn(&Theme, toggler::Status) -> toggler::Style 
 /// Settings screen layout (logical px), as in the official client.
 pub const SETTINGS_SIDEBAR_W: f32 = 218.0;
 pub const SETTINGS_CONTENT_MAX_W: f32 = 740.0;
-/// Narrower windows put the profile preview inside the settings page.
-pub const SETTINGS_PREVIEW_MIN_WINDOW_W: f32 = 1180.0;
+/// Narrower modals put the profile preview inside the settings page.
+pub const SETTINGS_PREVIEW_MIN_MODAL_W: f32 = 1300.0;
 pub const SETTINGS_SWATCH: f32 = 60.0;
+
+/// The User Settings modal (logical px): its share of the window below the
+/// title bar (measured in the official client: about 75 % by 87 %), its
+/// limits, the navigation column, the header and the corner radius.
+pub const SETTINGS_MODAL_W_FRAC: f32 = 0.75;
+pub const SETTINGS_MODAL_H_FRAC: f32 = 0.87;
+pub const SETTINGS_MODAL_MIN_W: f32 = 600.0;
+pub const SETTINGS_MODAL_MAX_W: f32 = 1500.0;
+pub const SETTINGS_MODAL_MIN_H: f32 = 360.0;
+pub const SETTINGS_NAV_W: f32 = 250.0;
+pub const SETTINGS_HEADER_H: f32 = 46.0;
+pub const SETTINGS_MODAL_RADIUS: f32 = 8.0;
+
+/// Size of the settings modal in a window of `window` below a title bar of
+/// `bar` px.
+pub fn settings_modal_size(window: iced::Size, bar: f32) -> iced::Size {
+    let room_h = (window.height - bar).max(0.0);
+    let w = (window.width * SETTINGS_MODAL_W_FRAC)
+        .clamp(SETTINGS_MODAL_MIN_W, SETTINGS_MODAL_MAX_W)
+        .min((window.width - 16.0).max(0.0));
+    let h = (room_h * SETTINGS_MODAL_H_FRAC)
+        .max(SETTINGS_MODAL_MIN_H)
+        .min((room_h - 16.0).max(0.0));
+    iced::Size::new(w, h)
+}
+
+/// The settings modal: panel colour, thin border, rounded corners.
+pub fn settings_modal(p: Palette) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(p.bg_panel)),
+        border: Border {
+            radius: SETTINGS_MODAL_RADIUS.into(),
+            width: 1.0,
+            color: p.border,
+        },
+        ..Default::default()
+    }
+}
+
+/// The search box of the settings navigation column.
+pub fn settings_search(p: Palette) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(p.bg_app)),
+        border: Border {
+            radius: Metrics::DEFAULT.radius.into(),
+            width: if p.flat() { 1.0 } else { 0.0 },
+            color: p.border,
+        },
+        ..Default::default()
+    }
+}
+
+/// The modal's navigation column: rounded on its left corners only (the
+/// modal is one pixel inside its border).
+pub fn settings_nav(p: Palette) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(p.bg_sidebar)),
+        border: Border {
+            radius: iced::border::Radius {
+                top_left: SETTINGS_MODAL_RADIUS - 1.0,
+                bottom_left: SETTINGS_MODAL_RADIUS - 1.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
 
 /// Colour picker (logical px): the sample that opens it, the
 /// saturation/value square, the hue bar and the presets.
