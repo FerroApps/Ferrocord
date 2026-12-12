@@ -18,10 +18,93 @@ pub enum Glyph {
     Warning,
 }
 
+/// What a pressable part of a service line leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// The message that was pinned.
+    PinnedMessage,
+    /// The list of pinned messages.
+    Pins,
+    /// The thread that was started.
+    Thread,
+    /// The list of threads.
+    Threads,
+}
+
+/// A run of a service line: plain, bold, or bold and pressable.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Part {
+    pub text: String,
+    pub bold: bool,
+    pub link: Option<Link>,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Line {
     pub glyph: Glyph,
+    /// The whole line as plain text.
     pub text: String,
+    /// The same line in runs: the name of whoever did it is bold, and so are
+    /// the parts that lead somewhere.
+    pub parts: Vec<Part>,
+}
+
+impl Line {
+    fn from_parts(glyph: Glyph, parts: Vec<Part>) -> Self {
+        Self {
+            glyph,
+            text: parts.iter().map(|p| p.text.as_str()).collect(),
+            parts,
+        }
+    }
+}
+
+/// Splits a template at its `**marked**` runs, in order. The marked ones are
+/// bold and take the links in `links` one by one; `{name}` and `{value}` are
+/// filled in, and the first `name` in the plain runs is made bold.
+fn rich(glyph: Glyph, template: &str, name: &str, value: &str, links: &[Link]) -> Line {
+    let mut parts = Vec::new();
+    let mut marked = 0;
+    let mut bolded = false;
+    for (i, run) in template.split("**").enumerate() {
+        let text = trf(run, &[("name", &name), ("value", &value)]);
+        if text.is_empty() {
+            continue;
+        }
+        if i % 2 == 1 {
+            parts.push(Part {
+                text,
+                bold: true,
+                link: links.get(marked).copied(),
+            });
+            marked += 1;
+            continue;
+        }
+        // Whoever did it, in bold (only the first time).
+        let at = text.find(name).filter(|_| !name.is_empty() && !bolded);
+        match at {
+            Some(at) => {
+                bolded = true;
+                let (before, rest) = text.split_at(at);
+                let (who, after) = rest.split_at(name.len());
+                for (t, bold) in [(before, false), (who, true), (after, false)] {
+                    if !t.is_empty() {
+                        parts.push(Part {
+                            text: t.to_owned(),
+                            bold,
+                            link: None,
+                        });
+                    }
+                }
+            }
+            None => parts.push(Part {
+                text,
+                bold: false,
+                link: None,
+            }),
+        }
+    }
+    Line::from_parts(glyph, parts)
 }
 
 /// Names the caller resolved (nickname-aware).
@@ -39,18 +122,8 @@ pub fn describe(m: &Message, names: &Names<'_>) -> Option<Line> {
     let content = m.content.as_str();
     let someone = tr("Someone");
     let target = names.target.unwrap_or(someone);
-    let one = |glyph, template: &str| {
-        Some(Line {
-            glyph,
-            text: trf(template, &[("name", &name)]),
-        })
-    };
-    let with = |glyph, template: &str, value: &str| {
-        Some(Line {
-            glyph,
-            text: trf(template, &[("name", &name), ("value", &value)]),
-        })
-    };
+    let one = |glyph, template: &str| Some(rich(glyph, template, name, "", &[]));
+    let with = |glyph, template: &str, value: &str| Some(rich(glyph, template, name, value, &[]));
     match m.kind {
         1 => with(G::Join, tr("{name} added {value} to the group."), target),
         2 if m.mentioned().first().is_none_or(|u| u.id == m.author.id) => {
@@ -67,7 +140,13 @@ pub fn describe(m: &Message, names: &Names<'_>) -> Option<Line> {
             content,
         ),
         5 => one(G::Edit, tr("{name} changed the channel icon.")),
-        6 => one(G::Pin, tr("{name} pinned a message to this channel.")),
+        6 => Some(rich(
+            G::Pin,
+            tr("{name} pinned **a message** to this channel. See all **pinned messages**."),
+            name,
+            "",
+            &[Link::PinnedMessage, Link::Pins],
+        )),
         7 => one(G::Join, welcome(m.timestamp_ms())),
         8 if content.parse::<u32>().is_ok_and(|n| n > 1) => with(
             G::Boost,
@@ -77,13 +156,17 @@ pub fn describe(m: &Message, names: &Names<'_>) -> Option<Line> {
         8 => one(G::Boost, tr("{name} just boosted the server!")),
         9..=11 => {
             let level = (m.kind - 8).to_string();
-            Some(Line {
-                glyph: G::Boost,
-                text: trf(
-                    tr("{name} just boosted the server! It has reached level {level}."),
-                    &[("name", &name), ("level", &level)],
-                ),
-            })
+            Some(Line::from_parts(
+                G::Boost,
+                vec![Part {
+                    text: trf(
+                        tr("{name} just boosted the server! It has reached level {level}."),
+                        &[("name", &name), ("level", &level)],
+                    ),
+                    bold: false,
+                    link: None,
+                }],
+            ))
         }
         12 => with(
             G::Announce,
@@ -106,7 +189,13 @@ pub fn describe(m: &Message, names: &Names<'_>) -> Option<Line> {
             G::Warning,
             tr("This server has failed Server Discovery activity requirements for several weeks."),
         ),
-        18 => with(G::Thread, tr("{name} started a thread: {value}"), content),
+        18 => Some(rich(
+            G::Thread,
+            tr("{name} started a thread: **{value}**. See all **threads**."),
+            name,
+            content,
+            &[Link::Thread, Link::Threads],
+        )),
         21 => one(G::Thread, tr("{name} started a thread from a message.")),
         22 => one(G::Join, tr("Invite your friends to this server.")),
         24 => one(G::Warning, tr("AutoMod flagged a message.")),
@@ -213,7 +302,7 @@ mod tests {
     fn the_line_names_who_and_what() {
         assert_eq!(
             text(&msg(6, ""), None).as_deref(),
-            Some("Ana pinned a message to this channel.")
+            Some("Ana pinned a message to this channel. See all pinned messages.")
         );
         assert_eq!(
             text(&msg(4, "new name"), None).as_deref(),
@@ -230,6 +319,48 @@ mod tests {
         assert_eq!(
             text(&msg(10, ""), None).as_deref(),
             Some("Ana just boosted the server! It has reached level 2.")
+        );
+    }
+
+    fn parts(m: &Message) -> Vec<(String, bool, Option<Link>)> {
+        let names = Names {
+            author: "Ana",
+            target: None,
+        };
+        describe(m, &names)
+            .map(|l| {
+                l.parts
+                    .into_iter()
+                    .map(|p| (p.text, p.bold, p.link))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn pins_and_threads_have_bold_pressable_parts() {
+        let s = |t: &str, b, l| (t.to_owned(), b, l);
+        assert_eq!(
+            parts(&msg(6, "")),
+            vec![
+                s("Ana", true, None),
+                s(" pinned ", false, None),
+                s("a message", true, Some(Link::PinnedMessage)),
+                s(" to this channel. See all ", false, None),
+                s("pinned messages", true, Some(Link::Pins)),
+                s(".", false, None),
+            ]
+        );
+        assert_eq!(
+            parts(&msg(18, "sex")),
+            vec![
+                s("Ana", true, None),
+                s(" started a thread: ", false, None),
+                s("sex", true, Some(Link::Thread)),
+                s(". See all ", false, None),
+                s("threads", true, Some(Link::Threads)),
+                s(".", false, None),
+            ]
         );
     }
 

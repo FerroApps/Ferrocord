@@ -7,6 +7,7 @@ pub mod anim;
 mod background;
 pub mod channel_admin;
 pub mod channel_settings;
+pub mod chrome;
 pub mod clipboard;
 pub mod color;
 pub mod compose;
@@ -27,6 +28,7 @@ pub mod gifs;
 pub mod guild_admin;
 pub mod guild_settings;
 pub mod highlight;
+pub mod hit_test;
 pub mod hotkeys;
 pub mod images;
 pub mod input;
@@ -57,6 +59,7 @@ pub mod role_admin;
 pub mod search;
 pub mod servers;
 pub mod settings;
+pub mod snap;
 pub mod sparkle;
 pub mod speech;
 pub mod state;
@@ -164,6 +167,13 @@ pub struct App {
     nav_back: Vec<View>,
     nav_forward: Vec<View>,
     nav_walking: bool,
+    /// Whether the window is maximized (the title bar's button shows it).
+    pub maximized: bool,
+    /// When the title bar was last pressed (double click = maximize).
+    title_press: Option<std::time::Instant>,
+    /// The maximize button is hovered or pressed in the system's non-client
+    /// area (Windows, `app::snap`): the view cannot see the pointer there.
+    pub max_button_lit: bool,
     /// Servers whose muted channels are hidden from the list.
     pub hide_muted: HashSet<GuildId>,
     pub revealed_spoilers: HashSet<MessageId>,
@@ -219,6 +229,8 @@ pub struct App {
     upload_handles: HashMap<u64, iced::task::Handle>,
     next_upload_id: u64,
     pub members_open: bool,
+    /// Channel row under the pointer (its invite / settings icons show).
+    pub hover_channel: Option<ChannelId>,
     /// Member sidebar scroll position and height (y, height): picks the
     /// rows drawn and the ranges subscribed.
     pub members_viewport: (f32, f32),
@@ -253,6 +265,9 @@ pub struct App {
     session_id: String,
     /// Message flashed after a jump.
     pub highlight: Option<MessageId>,
+    /// A message whose hover toolbar is drawn without the pointer (only the
+    /// `visual-bar` screenshot sets it).
+    pub shot_bar: Option<MessageId>,
     pub toast: Option<String>,
     /// Bumped whenever `toast` changes, so that only the latest toast's
     /// timer clears it.
@@ -342,6 +357,18 @@ async fn fetch_picture(rest: &crate::net::rest::RestClient, url: &str) -> Option
             tracing::debug!(error = %e, "picture not decodable");
             None
         }
+    }
+}
+
+/// Theme named by `FERROCORD_SHOT_THEME` (screenshots of `--mock`).
+pub(crate) fn shot_theme(name: &str) -> Option<crate::net::user_settings::Theme> {
+    use crate::net::user_settings::Theme;
+    match name.to_ascii_lowercase().as_str() {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        "ash" | "darker" => Some(Theme::Darker),
+        "midnight" | "onyx" => Some(Theme::Midnight),
+        _ => None,
     }
 }
 
@@ -463,6 +490,9 @@ impl App {
             collapsed,
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
+            maximized: false,
+            title_press: None,
+            max_button_lit: false,
             nav_walking: false,
             hide_muted,
             revealed_spoilers: HashSet::new(),
@@ -503,6 +533,7 @@ impl App {
             upload_handles: HashMap::new(),
             next_upload_id: 0,
             members_open: true,
+            hover_channel: None,
             members_viewport: (0.0, 800.0),
             reactions: reactions::ReactionsUi::default(),
             status_menu: false,
@@ -527,6 +558,7 @@ impl App {
             pending_select: None,
             session_id: String::new(),
             highlight: None,
+            shot_bar: None,
             toast: None,
             toast_generation: 0,
             pending_link: None,
@@ -688,7 +720,7 @@ impl App {
     }
 
     fn boot_mock(&mut self) {
-        let ready = mock::ready();
+        let ready = mock::with_visual(mock::ready());
         self.chat.load_ready(&ready);
         // Game Night members (the mock user owns it): Alice plays.
         self.chat.member_roles.insert(
@@ -966,6 +998,101 @@ impl App {
                     }
                 }
             }
+            Some(
+                s @ (ScreenshotScreen::Visual
+                | ScreenshotScreen::VisualFew
+                | ScreenshotScreen::VisualBar
+                | ScreenshotScreen::VisualMenu
+                | ScreenshotScreen::VisualHover),
+            ) => {
+                let channel = if s == ScreenshotScreen::VisualFew {
+                    mock::CH_VISUAL_FEW
+                } else {
+                    mock::CH_VISUAL_MAIN
+                };
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Guild {
+                    guild: mock::GUILD_VISUAL,
+                    channel: Some(channel),
+                };
+                self.chat.mark_read(channel);
+                let _ = self.request_images();
+                if s == ScreenshotScreen::VisualHover {
+                    // One pointer cannot be everywhere, but the colours are
+                    // what is compared: the channel row (invite and settings
+                    // icons), a member row and a message, all drawn hovered.
+                    self.hover_channel = Some(mock::CH_VISUAL_FEW);
+                    // Bob's row of the member list (the mock's second member).
+                    self.anim.enter(
+                        anim::Hover::row(Snowflake(3), anim::Zone::Members),
+                        Instant::now(),
+                    );
+                    self.shot_bar = self
+                        .chat
+                        .messages
+                        .get(&channel)
+                        .and_then(|w| w.messages.iter().find(|m| m.thread().is_some()))
+                        .map(|m| m.id);
+                }
+                if matches!(
+                    s,
+                    ScreenshotScreen::VisualBar | ScreenshotScreen::VisualMenu
+                ) {
+                    // The bar goes on the message that opens a thread, like the
+                    // captures; the menu on the user's own last message, so it
+                    // has every group (including Delete).
+                    let me = self.chat.me_id();
+                    let msgs = self.chat.messages.get(&channel).map(|w| &w.messages);
+                    let starter = msgs
+                        .and_then(|v| v.iter().find(|m| m.thread().is_some()))
+                        .map(|m| m.id);
+                    let own = msgs
+                        .and_then(|v| v.iter().rev().find(|m| Some(m.author.id) == me))
+                        .map(|m| m.id);
+                    if s == ScreenshotScreen::VisualBar {
+                        self.shot_bar = starter;
+                    } else if let Some(id) = own {
+                        let _ = self.update_ui(Ui::ContextMenu(id));
+                        if let Some(mn) = self.menu.as_mut() {
+                            mn.at = iced::Point::new(640.0, 400.0);
+                        }
+                    }
+                }
+            }
+            Some(ScreenshotScreen::VisualDmHover) => {
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Home(Some(mock::DM_VISUAL));
+                self.chat.mark_read(mock::DM_VISUAL);
+                let _ = self.request_images();
+                // Another DM row and a message under the pointer.
+                if let Some(u) = self
+                    .chat
+                    .channels
+                    .get(&mock::DM_BOB)
+                    .and_then(|c| c.recipients.first().copied())
+                {
+                    self.anim
+                        .enter(anim::Hover::row(u, anim::Zone::DmList), Instant::now());
+                }
+                self.shot_bar = self
+                    .chat
+                    .messages
+                    .get(&mock::DM_VISUAL)
+                    .and_then(|w| w.messages.back())
+                    .map(|m| m.id);
+            }
+            Some(ScreenshotScreen::VisualDm) => {
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Home(Some(mock::DM_VISUAL));
+                self.chat.mark_read(mock::DM_VISUAL);
+                let _ = self.request_images();
+            }
             Some(s) if s.is_voice() => {
                 self.auth = AuthState::LoggedIn {
                     user: mock::user(1),
@@ -1114,6 +1241,21 @@ impl App {
         }
     }
 
+    /// `FERROCORD_SHOT_SUB=<n>` opens the n-th submenu (1 is the first) of the
+    /// context menu a screenshot shows.
+    fn shot_open_sub(&mut self) {
+        let nth = std::env::var("FERROCORD_SHOT_SUB")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n > 0);
+        if let Some(n) = nth {
+            let sub = crate::ui::context_menu::nth_sub(self, n - 1);
+            if let Some(m) = self.ctx_menu.as_mut() {
+                m.sub = sub;
+            }
+        }
+    }
+
     /// Sets up the Friends / Message Requests / switcher screenshots.
     fn mock_friends_screen(&mut self, s: ScreenshotScreen) {
         use friends::{AddStatus, FriendsTab, HomePage, Switcher};
@@ -1235,6 +1377,7 @@ impl App {
             S::FolderMenu => {
                 folders(self);
                 self.rail.menu = Some(rail::RailMenu {
+                    sub: None,
                     item: rail::RailItem::Guild(mock::GUILD_LINUX),
                     at: iced::Point::new(76.0, 330.0),
                 });
@@ -1258,6 +1401,7 @@ impl App {
                 match s {
                     S::ServerMenu => {
                         let _ = self.update_admin(AdminUi::ToggleMenu(g));
+                        self.shot_open_sub();
                     }
                     S::ServerInvite => {
                         let _ = self.update_admin(AdminUi::OpenInvite(g));
@@ -1289,9 +1433,11 @@ impl App {
                 match s {
                     S::ChannelMenu => {
                         self.ctx_menu = Some(context::CtxMenu {
+                            sub: None,
                             target: context::CtxTarget::Channel(help),
                             at: iced::Point::new(200.0, 150.0),
                         });
+                        self.shot_open_sub();
                     }
                     S::CreateChannel => {
                         let _ = self.update_channel_admin(ChannelUi::OpenCreate {
@@ -1328,6 +1474,7 @@ impl App {
                     }
                     S::MemberMenu => {
                         self.ctx_menu = Some(context::CtxMenu {
+                            sub: None,
                             target: context::CtxTarget::User {
                                 user: alice,
                                 guild: Some(g),
@@ -1426,6 +1573,7 @@ impl App {
             None => task,
         };
         self.sync_tray();
+        self.sync_snap_layout();
         let task = match self.taskbar_badge_change() {
             Some((id, count)) => Task::batch([task, background::apply_taskbar_badge(id, count)]),
             None => task,
@@ -1562,6 +1710,7 @@ impl App {
             }
             Ui::NavBack => self.navigate(true),
             Ui::NavForward => self.navigate(false),
+            Ui::Chrome(c) => self.update_chrome(c),
             Ui::Hotkey(h) => self.on_hotkey(h),
             Ui::ToggleCategory(c) => {
                 if !self.collapsed.remove(&c) {
@@ -1685,6 +1834,7 @@ impl App {
             | Ui::HideWindow
             | Ui::Quit
             | Ui::OpenSettings
+            | Ui::OpenVoiceSettings
             | Ui::CloseSettings
             | Ui::ToggleCloseToTray
             | Ui::ToggleStartMinimized
@@ -1693,6 +1843,14 @@ impl App {
             | Ui::ToggleLinkHandler
             | Ui::ToggleStartMenu
             | Ui::RememberWindow(_) => self.update_background(u),
+            Ui::HoverChannel(c, on) => {
+                if on {
+                    self.hover_channel = Some(c);
+                } else if self.hover_channel == Some(c) {
+                    self.hover_channel = None;
+                }
+                Task::none()
+            }
             Ui::Tick => {
                 self.chat.prune_typing(now_ms());
                 Task::none()
@@ -1785,6 +1943,16 @@ impl App {
             self.nav_walking = false;
             return task;
         }
+    }
+
+    /// Whether Alt+Left would go somewhere (the title bar's back arrow).
+    pub fn can_go_back(&self) -> bool {
+        self.nav_back.iter().any(|v| self.view_exists(*v))
+    }
+
+    /// Whether Alt+Right would go somewhere.
+    pub fn can_go_forward(&self) -> bool {
+        self.nav_forward.iter().any(|v| self.view_exists(*v))
     }
 
     /// Whether the guild / channel of `v` is still known.
@@ -2939,10 +3107,9 @@ impl App {
             urls.push(u);
         }
         for found in self.cards.invites.values() {
-            if let link_cards::Lookup::Ready(p) = found
-                && let Some(u) = p.icon_url(&self.cfg.cdn_url)
-            {
-                urls.push(u);
+            if let link_cards::Lookup::Ready(p) = found {
+                urls.extend(p.icon_url(&self.cfg.cdn_url));
+                urls.extend(p.banner_url(&self.cfg.cdn_url));
             }
         }
         // Authors in the pins / inbox popovers.
@@ -3014,7 +3181,7 @@ impl App {
             let recent = emoji::recent_shown(&self.recent_emoji, &self.chat.guilds, &access);
             let n = match &self.emoji_picker {
                 Some(o) if o.picker.section == emoji::Section::Recent => recent.len(),
-                _ => emoji::QUICK_REACTIONS,
+                _ => emoji::MENU_REACTIONS,
             };
             for item in recent.into_iter().take(n) {
                 if let emoji::RecentItem::Custom(_, e, _) = item {
@@ -3212,6 +3379,13 @@ impl App {
         if self.voice.wants_keys() {
             subs.push(iced::event::listen_with(|e, _, _| voice_key_message(e)));
         }
+        if cfg!(windows) && self.custom_titlebar() {
+            // The maximize button's hover and press, seen by the subclass.
+            subs.push(
+                Subscription::run(snap::changes)
+                    .map(|()| Message::Ui(Ui::Chrome(chrome::ChromeUi::Native))),
+            );
+        }
         if self.cfg.tray {
             subs.push(Subscription::run(tray::events).map(Message::Tray));
             subs.push(
@@ -3316,6 +3490,12 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
         }
         iced::Event::Window(iced::window::Event::Opened { .. }) => {
             Some(Message::Ui(Ui::WindowOpened))
+        }
+        // The title bar's maximize button shows the window's state.
+        iced::Event::Window(iced::window::Event::Resized(_))
+            if chrome::custom_titlebar_active() =>
+        {
+            Some(Message::Ui(Ui::Chrome(chrome::ChromeUi::Resized)))
         }
         iced::Event::Window(iced::window::Event::CloseRequested) => {
             Some(Message::Ui(Ui::CloseRequested))
@@ -3506,7 +3686,7 @@ fn attachment_preview_url(a: &Attachment) -> String {
     if base.starts_with("mock://") {
         return base;
     }
-    let (w, h) = crate::ui::fit_size(a.width.unwrap_or(400), a.height.unwrap_or(300), 400, 300);
+    let (w, h) = crate::ui::fit_media(a.width.unwrap_or(400), a.height.unwrap_or(300));
     let sep = if base.contains('?') { '&' } else { '?' };
     format!("{base}{sep}width={w}&height={h}")
 }
@@ -3674,6 +3854,53 @@ mod tests {
         assert!(input_message(press(Modifiers::empty()), iced::event::Status::Ignored).is_none());
     }
 
+    #[test]
+    fn the_title_bar_arrows_follow_the_visited_views() {
+        use crate::mock;
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let _ = a.update(Message::Ui(Ui::SelectGuild(mock::GUILD_RUST)));
+        let _ = a.update(Message::Ui(Ui::SelectChannel(mock::CH_GENERAL)));
+        let first = a.view;
+        let _ = a.update(Message::Ui(Ui::SelectChannel(mock::CH_HELP)));
+        let second = a.view;
+        assert_ne!(first, second);
+        assert!(a.can_go_back());
+        assert!(!a.can_go_forward(), "nothing to go forward to yet");
+        let _ = a.update(Message::Ui(Ui::NavBack));
+        assert_eq!(a.view, first);
+        assert!(a.can_go_forward());
+        let _ = a.update(Message::Ui(Ui::NavForward));
+        assert_eq!(a.view, second);
+        assert!(!a.can_go_forward());
+        // Picking a new place forgets what was ahead.
+        let _ = a.update(Message::Ui(Ui::NavBack));
+        let _ = a.update(Message::Ui(Ui::SelectHome));
+        assert!(!a.can_go_forward());
+        // A channel that no longer exists is not somewhere to go back to.
+        let gone = View::Guild {
+            guild: mock::GUILD_RUST,
+            channel: Some(crate::net::model::Snowflake(999_999)),
+        };
+        a.nav_back = vec![gone];
+        assert!(!a.can_go_back());
+    }
+
+    #[test]
+    fn the_bar_makes_room_for_itself_in_the_view() {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        a.settings
+            .local
+            .apply(crate::app::settings::LocalChange::SystemTitlebar(true));
+        assert_eq!(a.titlebar_height(), 0.0);
+        a.settings
+            .local
+            .apply(crate::app::settings::LocalChange::SystemTitlebar(false));
+        assert_eq!(a.titlebar_height(), 32.0);
+        // The bar and the window edges always take their two layer slots.
+        let el = crate::ui::view(&a);
+        let tree = iced::advanced::widget::Tree::new(&el);
+        assert_eq!(tree.children.len(), crate::ui::LAYER_SLOTS);
+    }
     #[test]
     fn notification_text_is_escaped() {
         assert_eq!(

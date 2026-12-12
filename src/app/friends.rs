@@ -235,6 +235,45 @@ pub fn rows(chat: &super::state::ChatState, tab: FriendsTab, query: &str) -> Vec
     v
 }
 
+/// A friend shown in the "Active Now" panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActiveNow {
+    pub user: UserId,
+    pub name: String,
+    /// The lead activity (game, music, stream...), custom statuses excluded.
+    pub activity: Option<crate::net::cosmetics::Activity>,
+    /// The voice channel they are in.
+    pub voice: Option<ChannelId>,
+}
+
+/// Friends who are doing something right now: an activity from their
+/// presence or a voice channel, sorted by name.
+pub fn active_now(
+    chat: &super::state::ChatState,
+    voice: &std::collections::HashMap<UserId, VoiceState>,
+) -> Vec<ActiveNow> {
+    let mut v: Vec<ActiveNow> = chat
+        .relationships
+        .values()
+        .filter(|r| r.kind == RelationshipKind::Friend)
+        .filter_map(|r| {
+            let activity = crate::net::cosmetics::headline(chat.activities_of(r.user_id)).cloned();
+            let voice = voice.get(&r.user_id).and_then(|s| s.channel_id);
+            if activity.is_none() && voice.is_none() {
+                return None;
+            }
+            Some(ActiveNow {
+                user: r.user_id,
+                name: row_name(chat, r).0,
+                activity,
+                voice,
+            })
+        })
+        .collect();
+    v.sort_by_cached_key(|a| (a.name.to_lowercase(), a.user));
+    v
+}
+
 /// Incoming friend requests (the red badge on Friends and Pending).
 pub fn incoming_count(chat: &super::state::ChatState) -> usize {
     chat.relationships
@@ -822,6 +861,45 @@ mod tests {
         assert_eq!(names(rows(&c, FriendsTab::All, "")), ["bob", "Zed"]);
         // The username still matches the search.
         assert_eq!(names(rows(&c, FriendsTab::All, "alice")), ["Zed"]);
+    }
+
+    #[test]
+    fn active_now_lists_friends_with_activity_or_voice() {
+        use crate::net::cosmetics::{Activity, ActivityKind};
+        let act = |kind, name: &str| Activity {
+            kind,
+            name: name.into(),
+            details: None,
+            state: None,
+            emoji: None,
+            application_id: None,
+            start_ms: None,
+            end_ms: None,
+            large_image: None,
+            small_image: None,
+        };
+        let mut c = chat();
+        c.activities
+            .insert(Snowflake(2), vec![act(ActivityKind::Playing, "Factorio")]);
+        // A custom status is not an activity; non-friends never show.
+        c.activities
+            .insert(Snowflake(3), vec![act(ActivityKind::Custom, "status")]);
+        c.activities
+            .insert(Snowflake(5), vec![act(ActivityKind::Playing, "Chess")]);
+        let mut voice = std::collections::HashMap::new();
+        assert_eq!(active_now(&c, &voice).len(), 1);
+        voice.insert(
+            Snowflake(3),
+            VoiceState {
+                user_id: Snowflake(3),
+                channel_id: Some(Snowflake(99)),
+                ..Default::default()
+            },
+        );
+        let list = active_now(&c, &voice);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "alice");
+        assert_eq!(list[1].voice, Some(Snowflake(99)));
     }
 
     #[test]

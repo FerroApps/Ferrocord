@@ -148,9 +148,11 @@ libloading = { version = "0.8", optional = true }
 # attaches `--version` / `--help` output to the parent console, opens links
 # with ShellExecuteW (`app/opener.rs`), reads the voice shortcut keys
 # (`net/voice/keys.rs`), the tray icon and the single-instance lock
-# (`tray/win.rs`, `tray/instance.rs`);
+# (`tray/win.rs`, `tray/instance.rs`), the subclass of the window with our own
+# title bar (`app/snap.rs`; `Win32_UI_HiDpi` is for `GetDpiForWindow`, the
+# DPI of the hit test);
 # same version already in the tree via the notification backend.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Com", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Com", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # COM interfaces: the taskbar badge (`tray/taskbar.rs`) and, in the video
 # helper, Media Foundation decoder transforms (H.264, H.265, AV1, AAC); same
 # version already in the tree (iced_winit, wry, tao).

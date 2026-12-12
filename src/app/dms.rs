@@ -93,6 +93,9 @@ pub enum DmUi {
     Cancel,
     /// Opens the file dialog for the group icon.
     PickIcon(ChannelId),
+    /// "Add Friends to DM" in a 1:1 conversation: the new-group picker with
+    /// the other person already picked.
+    NewGroupWith(UserId),
     /// Asks Discord for an invite link of the group.
     CreateInvite(ChannelId),
     /// Takes one person out of the group.
@@ -263,6 +266,13 @@ impl App {
                     DmDialogKind::Leave(_) => Task::none(),
                     _ => iced::widget::operation::focus(input_id()),
                 }
+            }
+            DmUi::NewGroupWith(user) => {
+                self.ctx_menu = None;
+                let mut d = DmDialog::new(DmDialogKind::NewGroup, String::new());
+                d.picked.push(user);
+                self.dms.dialog = Some(d);
+                iced::widget::operation::focus(input_id())
             }
             DmUi::Input(s) => {
                 if let Some(d) = self.dms.dialog.as_mut() {
@@ -788,6 +798,15 @@ mod tests {
 
     fn app() -> App {
         App::boot(crate::config::Config::for_tests()).0
+    }
+
+    #[test]
+    fn adding_friends_to_a_one_to_one_dm_opens_the_group_picker_with_them_picked() {
+        let mut a = app();
+        let _ = a.update_dms(DmUi::NewGroupWith(Snowflake(42)));
+        let d = a.dms.dialog.as_ref().expect("dialog");
+        assert_eq!(d.kind, DmDialogKind::NewGroup);
+        assert_eq!(d.picked, vec![Snowflake(42)]);
     }
 
     #[test]

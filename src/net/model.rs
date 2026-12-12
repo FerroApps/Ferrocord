@@ -890,15 +890,16 @@ impl Message {
         self.id.timestamp_ms()
     }
 
-    /// True when the text is nothing but the link of its GIF embed: the
-    /// official client then shows only the GIF, not the URL.
-    pub fn content_is_gif_link(&self) -> bool {
+    /// True when the text is nothing but the link of a GIF or image embed
+    /// that is drawn bare: the official client then shows only the media,
+    /// not the URL.
+    pub fn content_is_media_link(&self) -> bool {
         let c = self.content.trim();
         !c.is_empty()
             && self
                 .embeds
                 .iter()
-                .any(|e| e.kind.as_deref() == Some("gifv") && e.url.as_deref() == Some(c))
+                .any(|e| e.bare_media().is_some() && e.url.as_deref().map(str::trim) == Some(c))
     }
 
     /// This message and, when it forwards one, the copy inside it: what to
@@ -1286,7 +1287,7 @@ mod tests {
     }
 
     #[test]
-    fn gif_link_content_is_hidden_only_when_alone() {
+    fn media_link_content_is_hidden_only_when_alone() {
         let url = "https://tenor.com/view/cat-123";
         let mut m = crate::mock::text_message(
             Snowflake(1),
@@ -1295,11 +1296,28 @@ mod tests {
             &format!(" {url} "),
         );
         m.embeds = vec![gif_embed(url)];
-        assert!(m.content_is_gif_link());
+        assert!(m.content_is_media_link());
         m.content = format!("look {url}");
-        assert!(!m.content_is_gif_link());
+        assert!(!m.content_is_media_link());
         m.content = String::new();
-        assert!(!m.content_is_gif_link());
+        assert!(!m.content_is_media_link());
+        // A direct image link behaves the same; a link card does not.
+        let img = "https://images.example/a.png";
+        m.content = img.into();
+        m.embeds = vec![Embed {
+            kind: Some("image".into()),
+            url: Some(img.into()),
+            image: Some(EmbedMedia {
+                url: img.into(),
+                proxy_url: None,
+                width: Some(10),
+                height: Some(10),
+            }),
+            ..Default::default()
+        }];
+        assert!(m.content_is_media_link());
+        m.embeds[0].kind = Some("article".into());
+        assert!(!m.content_is_media_link());
     }
 
     #[test]

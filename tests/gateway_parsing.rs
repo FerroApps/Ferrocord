@@ -947,7 +947,8 @@ fn message_authors_and_member_lists_carry_cosmetics() {
 fn guild_subscription_asks_for_activities() {
     let p = ferrocord::net::types::member_subscribe_payload(sf("1"), sf("2"), &[(0, 99)]);
     let s = serde_json::to_value(&p).unwrap();
-    assert_eq!(s["d"]["activities"], json!(true));
+    assert_eq!(s["op"], 37);
+    assert_eq!(s["d"]["subscriptions"]["1"]["activities"], json!(true));
 }
 
 #[test]

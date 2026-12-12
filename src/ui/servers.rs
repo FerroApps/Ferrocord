@@ -597,7 +597,7 @@ pub fn discover(app: &App) -> Option<El<'_>> {
     let side = container(super::smooth_scroll::smooth(
         scrollable(cats).height(Length::Fill),
     ))
-    .width(t.metrics.sidebar_width)
+    .width(app.sidebar_width())
     .height(Length::Fill)
     .style(theme::bg(p.bg_sidebar));
 

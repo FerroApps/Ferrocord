@@ -655,13 +655,17 @@ impl Aac {
                 let data = std::slice::from_raw_parts(ptr.cast_const(), len as usize);
                 if self.float {
                     out.extend(
-                        data.chunks_exact(4)
-                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])),
+                        data.as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|c| f32::from_le_bytes(*c)),
                     );
                 } else {
                     out.extend(
-                        data.chunks_exact(2)
-                            .map(|c| f32::from(i16::from_le_bytes([c[0], c[1]])) / 32768.0),
+                        data.as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|c| f32::from(i16::from_le_bytes(*c)) / 32768.0),
                     );
                 }
             }

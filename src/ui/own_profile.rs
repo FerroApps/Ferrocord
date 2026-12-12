@@ -324,6 +324,7 @@ pub(super) fn preview(app: &App) -> Option<El<'_>> {
             p.text_secondary,
             app.chat.presence_of(card.user.id),
             Phase::Still,
+            false,
         );
         col = col.push(
             container(face)

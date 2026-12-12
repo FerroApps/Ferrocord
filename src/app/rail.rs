@@ -23,6 +23,8 @@ pub enum RailItem {
 pub struct RailMenu {
     pub item: RailItem,
     pub at: Point,
+    /// Index of the row whose submenu is open.
+    pub sub: Option<usize>,
 }
 
 /// The folder settings dialog ("Folder Name" and colour).
@@ -126,6 +128,7 @@ impl App {
             }
             Ui::RailMenu(item) => {
                 self.rail.menu = Some(RailMenu {
+                    sub: None,
                     item,
                     at: input::cursor(),
                 });

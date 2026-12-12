@@ -8,14 +8,21 @@ use std::cell::Cell;
 
 thread_local! {
     static H24: Cell<bool> = const { Cell::new(false) };
+    static AUTO: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn set_24h(on: bool) {
     H24.with(|h| h.set(on));
 }
 
+/// Marks the clock as "automatic" (Appearance "Time format" left on its
+/// default): the Spanish interface then always uses 24 hours, like Discord.
+pub fn set_auto(on: bool) {
+    AUTO.with(|h| h.set(on));
+}
+
 pub fn is_24h() -> bool {
-    H24.with(Cell::get)
+    H24.with(Cell::get) || (AUTO.with(Cell::get) && crate::i18n::lang() == crate::i18n::Lang::Es)
 }
 
 /// `chrono` format of a time of day.
