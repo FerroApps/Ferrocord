@@ -1,6 +1,6 @@
 //! Right-hand member list: role groups, presence dots.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Alignment, Color, Length, Padding};
 
@@ -224,7 +224,10 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
         _ => {
             let mut col = column![
                 container(
-                    text(format!("MEMBERS \u{2014} {}", people.len()))
+                    text(
+                        trf(tr("Members \u{2014} {count}"), &[("count", &people.len())])
+                            .to_uppercase(),
+                    )
                         .size(12)
                         .font(INTER_SEMIBOLD)
                         .color(p.text_muted)

@@ -189,10 +189,10 @@ pub static ES: &[(&str, &str)] = &[
         "This is the beginning of your direct message history with {user}.",
         "Este es el inicio de tu historial de mensajes directos con {user}.",
     ),
-    ("Welcome to #{channel}!", "¡Bienvenido a #{channel}!"),
+    ("Welcome to #{channel}!", "¡Te damos la bienvenida a #{channel}!"),
     (
         "This is the start of the #{channel} channel.",
-        "Este es el inicio del canal #{channel}.",
+        "Aquí empieza el canal #{channel}.",
     ),
     ("Loading messages…", "Cargando mensajes…"),
     (
@@ -209,8 +209,8 @@ pub static ES: &[(&str, &str)] = &[
         "Estás viendo mensajes antiguos",
     ),
     ("Jump To Present", "Ir al presente"),
-    ("Message @{name}", "Escribe un mensaje a @{name}"),
-    ("Message #{name}", "Escribe un mensaje en #{name}"),
+    ("Message @{name}", "Enviar mensaje a @{name}"),
+    ("Message #{name}", "Enviar mensaje a #{name}"),
     ("Replying to ", "Respondiendo a "),
     ("Uploading {name}", "Subiendo {name}"),
     (
@@ -1151,6 +1151,9 @@ pub static ES: &[(&str, &str)] = &[
     ),
     ("Friends", "Amigos"),
     ("Loading members…", "Cargando miembros…"),
+    ("Mutual servers — {count}", "Servidores en común — {count}"),
+    ("Mutual friends — {count}", "Amigos en común — {count}"),
+    ("Members — {count}", "Miembros — {count}"),
     ("Plugins", "Plugins"),
     ("Open plugins folder", "Abrir la carpeta de plugins"),
     ("Reload plugins", "Recargar plugins"),
@@ -1999,7 +2002,7 @@ pub static ES: &[(&str, &str)] = &[
     ),
     (
         "{name} pinned a message to this channel.",
-        "{name} ha anclado un mensaje en este canal.",
+        "{name} ha fijado un mensaje en este canal.",
     ),
     (
         "{name} just boosted the server {value} times!",
@@ -2191,11 +2194,11 @@ pub static ES: &[(&str, &str)] = &[
     ("SERVER EVENT", "EVENTO DEL SERVIDOR"),
     ("Messages: {count}", "Mensajes: {count}"),
     ("THREAD", "HILO"),
-    ("Pin Message", "Anclar mensaje"),
-    ("Message pinned.", "Mensaje anclado."),
+    ("Pin Message", "Fijar mensaje"),
+    ("Message pinned.", "Mensaje fijado."),
     (
         "Could not pin the message: {e}",
-        "No se pudo anclar el mensaje: {e}",
+        "No se pudo fijar el mensaje: {e}",
     ),
     ("Mark Unread", "Marcar como no leído"),
     (

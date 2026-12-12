@@ -4,7 +4,7 @@
 //! activity / custom status, bio, member-since dates, roles and mutual
 //! servers / friends, plus the profile-effect overlay on the popout.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use chrono::{DateTime, Local};
 use iced::widget::image::Handle;
 use iced::widget::{Space, column, container, image, row, scrollable, text};
@@ -548,7 +548,11 @@ fn mutual<'a>(app: &'a App, pr: &Profile) -> El<'a> {
         }
         col = col.push(section(
             app,
-            &format!("MUTUAL SERVERS \u{2014} {}", pr.mutual_guilds.len()),
+            &trf(
+                tr("Mutual servers \u{2014} {count}"),
+                &[("count", &pr.mutual_guilds.len())],
+            )
+            .to_uppercase(),
             names.into(),
         ));
     }
@@ -559,7 +563,11 @@ fn mutual<'a>(app: &'a App, pr: &Profile) -> El<'a> {
         }
         col = col.push(section(
             app,
-            &format!("MUTUAL FRIENDS \u{2014} {}", pr.mutual_friends_count),
+            &trf(
+                tr("Mutual friends \u{2014} {count}"),
+                &[("count", &pr.mutual_friends_count)],
+            )
+            .to_uppercase(),
             faces.into(),
         ));
     }
