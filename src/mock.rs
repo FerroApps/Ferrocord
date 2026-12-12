@@ -2172,7 +2172,7 @@ pub mod cosmetics {
     /// The popout profile of mock user `n`.
     pub fn profile(user: UserId, guild: Option<GuildId>) -> Option<Profile> {
         let u = super::user(user.0);
-        if user.0 == 0 || user.0 > 6 {
+        if user.0 == 0 || user.0 as usize >= NAMES.len() {
             return None;
         }
         let rich = user.0 == 2;

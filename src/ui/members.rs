@@ -256,7 +256,7 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
                 .padding(Padding::from([0, 8]).top(4).bottom(4))
             ]
             .padding(Padding::from([8, 8]).top(16));
-            for u in people {
+            for u in &people {
                 let presence = app.chat.presence_of(u.id);
                 let color = if presence == Presence::Offline {
                     Color {
@@ -287,8 +287,13 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
             .into()
         }
     };
+    let width = if matches!(c.kind, ChannelKind::Dm) && people.len() == 1 {
+        super::profile::PANEL_W
+    } else {
+        WIDTH
+    };
     container(body)
-        .width(WIDTH)
+        .width(width)
         .height(Length::Fill)
         .style(theme::bg(p.bg_sidebar))
         .into()

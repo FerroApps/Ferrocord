@@ -37,20 +37,287 @@ pub fn popout(app: &App) -> Option<(El<'_>, Point)> {
     Some((card, po.at))
 }
 
-/// The DM panel's profile (no effect, fills the panel).
+/// Width of the 1:1 DM profile panel.
+pub const PANEL_W: f32 = 280.0;
+
+/// The DM panel's profile: full height, banner with the friend and "..."
+/// buttons, "View Full Profile" pinned at the bottom.
 pub fn panel<'a>(app: &'a App, u: &User) -> El<'a> {
+    let p = app.theme.palette;
     let profile = app.profiles.get((u.id, None));
     let user = known_user(app, u.id, profile);
-    let w = super::members::WIDTH;
     let data = Card::of(app, user, profile, None);
-    super::smooth_scroll::smooth(
-        scrollable(card(app, &data, w, false))
+    let scroll = super::smooth_scroll::smooth(
+        scrollable(panel_body(app, &data, PANEL_W))
             .direction(scrollable::Direction::Vertical(
                 scrollable::Scrollbar::new().width(4).scroller_width(4),
             ))
-            .style(theme::thin_scrollbar(app.theme.palette, false))
+            .style(theme::thin_scrollbar(p, false))
             .height(Length::Fill),
+    );
+    let full = iced::widget::button(
+        text(tr("View Full Profile"))
+            .size(14)
+            .font(INTER_SEMIBOLD)
+            .color(p.header_text)
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
     )
+    .padding(Padding::from([8, 12]))
+    .width(Length::Fill)
+    .on_press(crate::app::Message::Ui(crate::app::Ui::OpenProfile {
+        user: u.id,
+        guild: None,
+    }))
+    .style(theme::secondary_button(p));
+    let colors = data.theme;
+    container(column![scroll, container(full).padding(16)])
+        .width(PANEL_W)
+        .height(Length::Fill)
+        .style(move |_: &iced::Theme| container::Style {
+            background: Some(match colors {
+                Some((a, b)) => Background::Gradient(Gradient::Linear(
+                    iced::gradient::Linear::new(Radians(std::f32::consts::PI))
+                        .add_stop(0.0, darken(theme::from_int(a), 0.55))
+                        .add_stop(1.0, darken(theme::from_int(b), 0.45)),
+                )),
+                None => Background::Color(p.bg_sidebar),
+            }),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A round 32 px button over the banner.
+fn banner_button<'a>(app: &App, i: super::icons::Icon, msg: Option<crate::app::Message>) -> El<'a> {
+    let p = app.theme.palette;
+    let mut b = iced::widget::button(
+        container(super::icons::icon(i, 16.0, p.header_text)).center(Length::Fill),
+    )
+    .width(32)
+    .height(32)
+    .padding(0)
+    .style(theme::round_action(p));
+    if let Some(m) = msg {
+        b = b.on_press(m);
+    }
+    b.into()
+}
+
+/// Friend-state and "..." buttons for the banner corner.
+fn banner_buttons<'a>(app: &App, user: &User) -> El<'a> {
+    use super::icons::Icon;
+    use crate::app::Ui;
+    use crate::app::context::CtxTarget;
+    use crate::app::friends::FriendsUi;
+    let msg = crate::app::Message::Ui;
+    let mut r = row![].spacing(8).align_y(Alignment::Center);
+    if app.chat.me_id() != Some(user.id) {
+        let rel = app.chat.relationship(user.id);
+        let busy = app.friends.busy.contains(&user.id);
+        let friend = match rel {
+            Some(RelationshipKind::Friend) => Some(banner_button(app, Icon::Check, None)),
+            Some(RelationshipKind::Outgoing) => Some(banner_button(app, Icon::Clock, None)),
+            Some(RelationshipKind::Blocked) => None,
+            Some(RelationshipKind::Incoming | RelationshipKind::Implicit) | None if !user.bot => {
+                Some(banner_button(
+                    app,
+                    Icon::UserPlus,
+                    (!busy).then(|| msg(Ui::Friends(FriendsUi::Add(user.id)))),
+                ))
+            }
+            _ => None,
+        };
+        if let Some(b) = friend {
+            r = r.push(b);
+        }
+    }
+    r = r.push(banner_button(
+        app,
+        Icon::Ellipsis,
+        Some(msg(Ui::ContextOpen(CtxTarget::User {
+            user: user.id,
+            guild: None,
+        }))),
+    ));
+    r.into()
+}
+
+/// "1 friend in common - 2 servers in common", with small pictures.
+fn mutual_line<'a>(app: &'a App, pr: &Profile) -> Option<El<'a>> {
+    let p = app.theme.palette;
+    let mut r = row![].spacing(6).align_y(Alignment::Center);
+    let mut any = false;
+    let n = pr.mutual_friends_count;
+    if n > 0 {
+        let mut faces = row![].spacing(2);
+        for f in pr.mutual_friends.iter().take(3) {
+            faces = faces.push(super::avatar_circle(app, f, 16.0, Phase::Still));
+        }
+        let label = if n == 1 {
+            tr("1 mutual friend").to_owned()
+        } else {
+            trf(tr("{count} mutual friends"), &[("count", &n)])
+        };
+        r = r.push(faces).push(small_text(app, label));
+        any = true;
+    }
+    let servers: Vec<_> = pr
+        .mutual_guilds
+        .iter()
+        .filter_map(|(id, _)| app.chat.guild(*id))
+        .collect();
+    let m = pr.mutual_guilds.len();
+    if m > 0 {
+        if any {
+            r = r.push(small_text(app, "\u{2022}".to_owned()));
+        }
+        let mut icons = row![].spacing(2);
+        for g in servers.iter().take(3) {
+            icons = icons.push(match app.guild_icon(g) {
+                Some(h) => image(h.clone())
+                    .width(16)
+                    .height(16)
+                    .border_radius(8.0)
+                    .into(),
+                None => {
+                    super::initials_circle(&p, &g.name, theme::default_avatar_color(g.id.0), 16.0)
+                }
+            } as El<'a>);
+        }
+        let label = if m == 1 {
+            tr("1 mutual server").to_owned()
+        } else {
+            trf(tr("{count} mutual servers"), &[("count", &m)])
+        };
+        r = r.push(icons).push(small_text(app, label));
+        any = true;
+    }
+    any.then(|| r.wrap().vertical_spacing(4).into())
+}
+
+fn small_text<'a>(app: &App, s: String) -> El<'a> {
+    text(s)
+        .size(12)
+        .color(app.theme.palette.text_secondary)
+        .wrapping(text::Wrapping::None)
+        .into()
+}
+
+/// Layout of the DM panel (see `panel`).
+fn panel_body<'a>(app: &'a App, c: &Card<'_>, width: f32) -> El<'a> {
+    let p = app.theme.palette;
+    let (user, profile) = (&c.user, c.profile);
+    let banner_h = banner_height(width);
+    let banner = banner_el(app, c, width, banner_h);
+    let avatar = avatar_el(app, c, p.bg_sidebar);
+    let head = iced::widget::stack![
+        column![banner, Space::new().height(OVERLAP)].width(Length::Fill),
+        container(avatar).padding(Padding::ZERO.top(banner_h - OVERLAP).left(16)),
+        container(banner_buttons(app, user))
+            .width(Length::Fill)
+            .align_x(Alignment::End)
+            .padding(8),
+    ];
+
+    let mut name_row = row![cosmetics::name(
+        app,
+        user,
+        &c.name,
+        20.0,
+        INTER_BOLD,
+        p.header_text
+    )]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if let Some(tag) = cosmetics::tag_chip(app, user) {
+        name_row = name_row.push(tag);
+    }
+    if user.bot {
+        name_row = name_row.push(
+            container(
+                text(tr("BOT"))
+                    .size(10)
+                    .font(INTER_SEMIBOLD)
+                    .color(p.accent_text),
+            )
+            .padding(Padding::from([1, 4]))
+            .style(theme::rounded_bg(p.accent, 3.0)),
+        );
+    }
+    let mut sub = user.username.clone();
+    if !c.pronouns.is_empty() {
+        sub = format!("{sub} \u{2022} {}", c.pronouns);
+    }
+    let mut ident = column![
+        name_row,
+        text(sub)
+            .size(14)
+            .color(p.text_secondary)
+            .wrapping(text::Wrapping::None)
+    ]
+    .spacing(2);
+    if let Some(pr) = profile
+        && !pr.badges.is_empty()
+    {
+        let mut badges = row![].spacing(6).align_y(Alignment::Center);
+        for b in pr.badges.iter().take(12) {
+            let icon: El<'a> = match app.badge_icon_handle(&b.icon) {
+                Some(h) => image(h.clone()).width(BADGE).height(BADGE).into(),
+                None => container(Space::new())
+                    .width(BADGE)
+                    .height(BADGE)
+                    .style(theme::rounded_bg(p.bg_hover, BADGE / 2.0))
+                    .into(),
+            };
+            badges = badges.push(icon);
+        }
+        ident = ident.push(container(badges).padding(Padding::ZERO.top(6)));
+    }
+
+    let mut sections = column![ident].spacing(14);
+    if let Some(pr) = profile
+        && let Some(line) = mutual_line(app, pr)
+    {
+        sections = sections.push(line);
+    }
+    let acts = app.chat.activities_of(user.id);
+    if let Some(a) = cos::custom_status(acts) {
+        sections = sections.push(custom_status(app, a));
+    }
+    if let Some(a) = cos::headline(acts) {
+        sections = sections.push(activity(app, a));
+    }
+    if !c.bio.is_empty() {
+        sections = sections.push(super::markdown::render(
+            app,
+            Snowflake(user.id.0 ^ (1 << 62)),
+            &c.bio,
+            p.text_normal,
+            14.0,
+        ));
+    }
+    if let Some(pr) = profile {
+        sections = sections.push(section(
+            app,
+            tr("Member since"),
+            member_since(app, user, pr, None),
+        ));
+        if !pr.connections.is_empty() {
+            sections = sections.push(section(app, tr("CONNECTIONS"), connections(app, pr)));
+        }
+    } else {
+        sections = sections.push(
+            text(tr("Loading profile\u{2026}"))
+                .size(13)
+                .color(p.text_muted),
+        );
+    }
+    column![
+        head,
+        container(sections).padding(Padding::from([0, 16]).top(4).bottom(16))
+    ]
+    .width(width)
     .into()
 }
 
@@ -161,59 +428,9 @@ fn body<'a>(app: &'a App, c: &Card<'_>, width: f32, ring: Color) -> El<'a> {
     let p = app.theme.palette;
     let (user, profile, guild) = (&c.user, c.profile, c.guild);
 
-    // Banner or accent colour.
     let banner_h = banner_height(width);
-    let banner_anim = profile.and_then(|pr| app.banner_anim(pr));
-    let banner: El<'a> = if let Some(h) = &c.new_banner {
-        image(h.clone())
-            .width(Length::Fill)
-            .height(banner_h)
-            .content_fit(iced::ContentFit::Fill)
-            .into()
-    } else if let Some(a) = banner_anim {
-        let (epoch, playing) = app.anim_clock(Phase::Popout);
-        super::anim_image::anim_image(a.clone(), epoch, playing, width, banner_h).into()
-    } else {
-        match profile.and_then(|pr| app.banner_frame(pr)) {
-            // Same aspect as the card: no cropping is needed (tiny-skia does not
-            // clip a covering image to its bounds).
-            Some(h) => image(h.clone())
-                .width(Length::Fill)
-                .height(banner_h)
-                .content_fit(iced::ContentFit::Fill)
-                .into(),
-            None => {
-                let color = c
-                    .accent
-                    .or(c.theme.map(|(a, _)| a))
-                    .map(theme::from_int)
-                    .unwrap_or(p.accent);
-                container(Space::new())
-                    .width(Length::Fill)
-                    .height(banner_h)
-                    .style(theme::bg(color))
-                    .into()
-            }
-        }
-    };
-    let presence = app.chat.presence_of(user.id);
-    let face: El<'a> = match &c.new_avatar {
-        Some(h) => {
-            let base = image(h.clone())
-                .width(AVATAR)
-                .height(AVATAR)
-                .border_radius(AVATAR / 2.0);
-            match cosmetics::decoration(app, user, AVATAR, Phase::Popout) {
-                Some(d) => iced::widget::stack![base, d]
-                    .width(AVATAR)
-                    .height(AVATAR)
-                    .into(),
-                None => base.into(),
-            }
-        }
-        None => cosmetics::avatar_decorated(app, user, AVATAR, Phase::Popout),
-    };
-    let avatar = with_presence(app, face, AVATAR, presence, ring);
+    let banner = banner_el(app, c, width, banner_h);
+    let avatar = avatar_el(app, c, ring);
     let head = iced::widget::stack![
         column![banner, Space::new().height(OVERLAP)].width(Length::Fill),
         container(avatar).padding(Padding::ZERO.top(banner_h - OVERLAP).left(16)),
@@ -361,6 +578,68 @@ fn body<'a>(app: &'a App, c: &Card<'_>, width: f32, ring: Color) -> El<'a> {
     ]
     .width(width)
     .into()
+}
+
+/// Banner image, or the accent colour when there is none.
+fn banner_el<'a>(app: &'a App, c: &Card<'_>, width: f32, banner_h: f32) -> El<'a> {
+    let p = app.theme.palette;
+    let profile = c.profile;
+    let banner_anim = profile.and_then(|pr| app.banner_anim(pr));
+    if let Some(h) = &c.new_banner {
+        image(h.clone())
+            .width(Length::Fill)
+            .height(banner_h)
+            .content_fit(iced::ContentFit::Fill)
+            .into()
+    } else if let Some(a) = banner_anim {
+        let (epoch, playing) = app.anim_clock(Phase::Popout);
+        super::anim_image::anim_image(a.clone(), epoch, playing, width, banner_h).into()
+    } else {
+        match profile.and_then(|pr| app.banner_frame(pr)) {
+            // Same aspect as the card: no cropping is needed (tiny-skia does not
+            // clip a covering image to its bounds).
+            Some(h) => image(h.clone())
+                .width(Length::Fill)
+                .height(banner_h)
+                .content_fit(iced::ContentFit::Fill)
+                .into(),
+            None => {
+                let color = c
+                    .accent
+                    .or(c.theme.map(|(a, _)| a))
+                    .map(theme::from_int)
+                    .unwrap_or(p.accent);
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(banner_h)
+                    .style(theme::bg(color))
+                    .into()
+            }
+        }
+    }
+}
+
+/// Avatar with decoration and presence dot; `ring` is the colour behind it.
+fn avatar_el<'a>(app: &'a App, c: &Card<'_>, ring: Color) -> El<'a> {
+    let user = &c.user;
+    let presence = app.chat.presence_of(user.id);
+    let face: El<'a> = match &c.new_avatar {
+        Some(h) => {
+            let base = image(h.clone())
+                .width(AVATAR)
+                .height(AVATAR)
+                .border_radius(AVATAR / 2.0);
+            match cosmetics::decoration(app, user, AVATAR, Phase::Popout) {
+                Some(d) => iced::widget::stack![base, d]
+                    .width(AVATAR)
+                    .height(AVATAR)
+                    .into(),
+                None => base.into(),
+            }
+        }
+        None => cosmetics::avatar_decorated(app, user, AVATAR, Phase::Popout),
+    };
+    with_presence(app, face, AVATAR, presence, ring)
 }
 
 fn section<'a>(app: &App, title: &str, content: El<'a>) -> El<'a> {
