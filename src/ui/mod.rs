@@ -629,7 +629,10 @@ fn is_es() -> bool {
 }
 
 /// "12/08/2026" in English, "08/12/2026" (day first) in Spanish.
-pub fn date_numeric<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
+pub fn date_numeric<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
     if is_es() {
         t.format("%d/%m/%Y").to_string()
     } else {
@@ -638,7 +641,10 @@ pub fn date_numeric<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
 }
 
 /// "December 9, 2026" / "9 de diciembre de 2026".
-pub fn date_long<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
+pub fn date_long<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
     if is_es() {
         let m = MONTHS_ES[t.month0() as usize];
         format!("{} de {m} de {}", t.day(), t.year())
@@ -648,7 +654,10 @@ pub fn date_long<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
 }
 
 /// "Dec 9, 2026" / "9 dic 2026".
-pub fn date_short<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
+pub fn date_short<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
     if is_es() {
         let m = MONTHS_ES_SHORT[t.month0() as usize];
         format!("{} {m} {}", t.day(), t.year())
@@ -658,7 +667,10 @@ pub fn date_short<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
 }
 
 /// "Wednesday, December 9, 2026" / "miércoles, 9 de diciembre de 2026".
-fn date_full<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
+fn date_full<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
     if is_es() {
         let d = DAYS_ES[t.weekday().num_days_from_monday() as usize];
         format!("{d}, {}", date_long(t))
