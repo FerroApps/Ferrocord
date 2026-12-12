@@ -78,7 +78,7 @@ fn the_showcase_has_a_playable_video_with_a_poster() {
     let a = app_in_showcase();
     let c = showcase_clip(&a);
     assert_eq!(c.name, "renderer-demo.mp4");
-    assert_eq!(c.inline_size(), (400, 225));
+    assert_eq!(c.inline_size(), (550, 309));
     assert_eq!(c.poster.as_deref(), Some("mock://video/poster"));
     assert!(
         a.image("mock://video/poster").is_some(),

@@ -149,7 +149,7 @@ impl GatewayHandle {
         self.notify.notify_one();
     }
 
-    /// Subscribes to member list ranges (op 14). Repeating the same
+    /// Subscribes to member list ranges (op 37). Repeating the same
     /// subscription is a no-op.
     pub fn subscribe_members(&self, sub: MemberSubscription) {
         self.with(|d| {

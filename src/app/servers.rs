@@ -276,6 +276,7 @@ mod tests {
             guild_id: Snowflake(5),
             name: "Rustaceans".into(),
             icon: None,
+            banner: None,
             description: None,
             members: Some(10),
             online: Some(3),

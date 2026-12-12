@@ -12,7 +12,7 @@ use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar_with_presence, initials_circle, mention_badge};
 use crate::app::cosmetics::Phase;
 use crate::app::friends::{
-    AddStatus, FriendRow, FriendsTab, FriendsUi, HomePage, SWITCHER_LIMIT, SwitchTarget,
+    ActiveNow, AddStatus, FriendRow, FriendsTab, FriendsUi, HomePage, SWITCHER_LIMIT, SwitchTarget,
     add_friend_input_id, incoming_count, rows, switcher_hits, switcher_input_id,
 };
 use crate::app::{App, Message, Ui};
@@ -99,7 +99,16 @@ fn friends(app: &App) -> El<'_> {
     let mut tabs = row![title(app, Icon::Users, tr("Friends")), dot(app)]
         .spacing(t.metrics.space_s)
         .align_y(Alignment::Center);
+    // Online and All always; the rest only when there is something in them
+    // (or while open), like the official header.
     for k in FriendsTab::LIST {
+        let shown = match k {
+            FriendsTab::Online | FriendsTab::All => true,
+            _ => f.tab == k || !rows(&app.chat, k, "").is_empty(),
+        };
+        if !shown {
+            continue;
+        }
         let badge = if k == FriendsTab::Pending { pending } else { 0 };
         tabs = tabs.push(tab(app, k.label(), f.tab == k, badge, FriendsUi::Tab(k)));
     }
@@ -114,20 +123,229 @@ fn friends(app: &App) -> El<'_> {
         .on_press(fu(FriendsUi::Tab(FriendsTab::AddFriend)))
         .style(theme::add_friend_tab(p, add_selected)),
     );
+    let new_group = tooltip(
+        button(icon(Icon::MessagesSquare, 24.0, p.text_secondary))
+            .padding(0)
+            .on_press(Message::Ui(Ui::Dms(crate::app::dms::DmUi::Ask(
+                crate::app::dms::DmDialogKind::NewGroup,
+            ))))
+            .style(theme::link_button(p)),
+        container(
+            text(tr("Create Group DM"))
+                .size(13)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text),
+        )
+        .padding(Padding::from([6, 10]))
+        .style(theme::rounded_bg(p.bg_elevated, 5.0)),
+        tooltip::Position::Bottom,
+    )
+    .gap(8);
     let header = header_bar(
         app,
-        scrollable(tabs)
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::new().width(0).scroller_width(0),
-            ))
-            .into(),
+        row![
+            scrollable(tabs)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().width(0).scroller_width(0),
+                ))
+                .width(Length::Fill),
+            new_group,
+        ]
+        .spacing(t.metrics.space_l)
+        .align_y(Alignment::Center)
+        .into(),
     );
     let body = if add_selected {
         add_friend(app)
     } else {
         list(app)
     };
-    column![header, body].into()
+    column![
+        header,
+        row![body, super::divider(app), active_now(app)].height(Length::Fill)
+    ]
+    .into()
+}
+
+/// Width of the "Active Now" panel.
+const ACTIVE_W: f32 = 340.0;
+
+/// "Active Now": what friends are doing (activity from their presence,
+/// voice channel), or a calm note when nobody is.
+fn active_now(app: &App) -> El<'_> {
+    let t = &app.theme;
+    let p = t.palette;
+    let people = active_now_list(app);
+    let mut col = column![
+        text(tr("Active Now"))
+            .size(theme::text_px(20.0))
+            .font(super::theme::INTER_SEMIBOLD)
+            .color(p.header_text)
+    ]
+    .spacing(16);
+    if people.is_empty() {
+        col = col.push(
+            column![
+                text(tr("It's quiet for now..."))
+                    .size(theme::text_px(16.0))
+                    .font(INTER_SEMIBOLD)
+                    .color(p.header_text),
+                text(tr(
+                    "When a friend starts an activity, like playing a game or hanging out on voice, we'll show it here!"
+                ))
+                .size(13)
+                .color(p.text_muted)
+                .align_x(Alignment::Center),
+            ]
+            .spacing(4)
+            .padding(Padding::from([0, 12]))
+            .align_x(Alignment::Center)
+            .width(Length::Fill),
+        );
+    }
+    for a in &people {
+        col = col.push(active_card(app, a));
+    }
+    container(super::smooth_scroll::smooth(
+        scrollable(col.padding(Padding::from([20, 16])).width(Length::Fill))
+            .direction(scrollable::Direction::Vertical(
+                scrollable::Scrollbar::new().width(4).scroller_width(4),
+            ))
+            .style(theme::thin_scrollbar(p, false))
+            .height(Length::Fill),
+    ))
+    .width(ACTIVE_W)
+    .height(Length::Fill)
+    .into()
+}
+
+fn active_now_list(app: &App) -> Vec<ActiveNow> {
+    crate::app::friends::active_now(&app.chat, &app.voice.members)
+}
+
+/// "Playing X", "Listening to Y", ... in the active language.
+fn activity_headline(a: &Activity) -> String {
+    match a.kind {
+        ActivityKind::Playing => trf(tr("Playing {name}"), &[("name", &a.name)]),
+        ActivityKind::Streaming => trf(tr("Streaming {name}"), &[("name", &a.name)]),
+        ActivityKind::Watching => trf(tr("Watching {name}"), &[("name", &a.name)]),
+        ActivityKind::Listening => format!("{} {}", tr("Listening to"), a.name),
+        ActivityKind::Competing => format!("{} {}", tr("Competing in"), a.name),
+        ActivityKind::Custom | ActivityKind::Other => a.name.clone(),
+    }
+}
+
+/// Where a friend in voice is: "#channel" and the server name.
+fn voice_line(app: &App, ch: crate::net::model::ChannelId) -> String {
+    match app.chat.channels.get(&ch) {
+        Some(c) => {
+            let guild = c.guild_id.and_then(|g| app.chat.guild(g));
+            match guild {
+                Some(g) => format!(
+                    "{} \u{b7} {}",
+                    c.name.as_deref().unwrap_or_default(),
+                    g.name
+                ),
+                None => tr("Private call").to_owned(),
+            }
+        }
+        None => tr("In voice").to_owned(),
+    }
+}
+
+fn active_card<'a>(app: &'a App, a: &ActiveNow) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let presence = app.chat.presence_of(a.user);
+    let face: El<'a> = match app.chat.users.get(&a.user) {
+        Some(u) => avatar_with_presence(app, u, 32.0, presence, p.bg_hover, Phase::Still),
+        None => initials_circle(&p, &a.name, theme::default_avatar_color(a.user.0), 32.0),
+    };
+    let mut head_text = column![
+        text(a.name.clone())
+            .size(t.metrics.font_m)
+            .font(INTER_SEMIBOLD)
+            .color(p.header_text)
+            .wrapping(text::Wrapping::None)
+    ]
+    .spacing(1)
+    .width(Length::Fill)
+    .clip(true);
+    let sub = match (&a.activity, a.voice) {
+        (Some(act), _) => activity_headline(act),
+        (None, Some(_)) => tr("In voice").to_owned(),
+        (None, None) => String::new(),
+    };
+    head_text = head_text.push(
+        text(sub)
+            .size(t.metrics.font_s)
+            .color(p.text_secondary)
+            .wrapping(text::Wrapping::None),
+    );
+    let mut card =
+        column![row![face, head_text].spacing(10).align_y(Alignment::Center)].spacing(10);
+    if let Some(act) = &a.activity {
+        let art: El<'a> = match act
+            .large_image
+            .as_deref()
+            .and_then(|i| app.activity_image(act, i))
+        {
+            Some(h) => iced::widget::image(h.clone()).width(40).height(40).into(),
+            None => container(Space::new())
+                .width(48)
+                .height(48)
+                .style(theme::rounded_bg(p.bg_selected, 6.0))
+                .into(),
+        };
+        let mut info = column![].spacing(1).width(Length::Fill).clip(true);
+        for line in [&act.details, &act.state].into_iter().flatten() {
+            info = info.push(
+                text(line.clone())
+                    .size(t.metrics.font_s)
+                    .color(p.text_normal)
+                    .wrapping(text::Wrapping::None),
+            );
+        }
+        if act.details.is_none() && act.state.is_none() {
+            info = info.push(
+                text(act.name.clone())
+                    .size(t.metrics.font_s)
+                    .color(p.text_normal)
+                    .wrapping(text::Wrapping::None),
+            );
+        }
+        if let Some(start) = act.start_ms {
+            info = info.push(
+                text(cosmetics::elapsed_label(start, crate::app::now_ms()))
+                    .size(12)
+                    .color(p.text_muted),
+            );
+        }
+        card = card.push(row![art, info].spacing(10).align_y(Alignment::Center));
+    }
+    if let Some(ch) = a.voice {
+        card = card.push(
+            row![
+                icon(Icon::Volume2, 16.0, p.text_secondary),
+                text(voice_line(app, ch))
+                    .size(t.metrics.font_s)
+                    .color(p.text_secondary)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
+    let user = a.user;
+    iced::widget::mouse_area(
+        container(card)
+            .padding(12)
+            .width(Length::Fill)
+            .style(theme::rounded_bg(p.bg_hover, 8.0)),
+    )
+    .on_press(Message::Ui(Ui::OpenProfile { user, guild: None }))
+    .interaction(iced::mouse::Interaction::Pointer)
+    .into()
 }
 
 fn search_box<'a>(app: &'a App) -> El<'a> {
@@ -165,8 +383,13 @@ fn list(app: &App) -> El<'_> {
         FriendsTab::Blocked => tr("Blocked"),
         FriendsTab::AddFriend => "",
     };
+    // No search box over an empty list, like the official page.
     let mut col = column![
-        search_box(app),
+        if people.is_empty() && f.query.trim().is_empty() {
+            super::empty()
+        } else {
+            search_box(app)
+        },
         container(
             text(format!("{label} \u{2014} {count}", count = people.len()))
                 .size(t.metrics.font_s)
@@ -238,13 +461,7 @@ fn action<'a>(app: &'a App, i: Icon, tip: &'static str, msg: Option<FriendsUi>) 
 
 /// "Playing X" / "Listening to Y" for the lead activity of a friend.
 fn activity_line(list: &[Activity]) -> Option<String> {
-    let a = cosmetics::headline(list)?;
-    let verb = a.kind.verb();
-    Some(if verb.is_empty() {
-        a.name.clone()
-    } else {
-        format!("{verb} {}", a.name)
-    })
+    cosmetics::headline(list).map(activity_headline)
 }
 
 /// Second line of a friend row: custom status, else the lead activity,

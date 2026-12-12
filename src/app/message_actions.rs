@@ -51,6 +51,9 @@ pub enum MsgUi {
     ThreadName(String),
     CreateThread,
     CloseDialog,
+    /// "Wave to say hi!" on a member join: replies to it with a wave, only
+    /// because the user pressed it.
+    Wave(MessageId),
 }
 
 #[derive(Debug, Clone)]
@@ -207,6 +210,8 @@ pub struct MsgState {
     pub thread: Option<ThreadDraft>,
     /// The message being read aloud and the task doing it.
     pub speaking: Option<(MessageId, iced::task::Handle)>,
+    /// Welcome messages the user already answered with a wave (this run).
+    pub waved: std::collections::HashSet<MessageId>,
 }
 
 impl MsgState {
@@ -273,6 +278,7 @@ impl App {
     pub(super) fn update_msg(&mut self, u: MsgUi) -> Task<Message> {
         match u {
             MsgUi::Pin(m) => self.pin(m),
+            MsgUi::Wave(m) => self.wave(m),
             MsgUi::Publish(m) => self.publish(m),
             MsgUi::MarkUnread(m) => self.mark_unread(m),
             MsgUi::React(m, emoji) => {
@@ -427,6 +433,39 @@ impl App {
                 r.map_err(|e| e.user_message()),
             )))
         })
+    }
+
+    /// Replies to a member join with a wave. It only happens from the user's
+    /// own click on the button, once per join. The official client sends the
+    /// "Wave" welcome sticker; that sticker's id and the way to send it as a
+    /// user are not settled here, so a 👋 goes instead.
+    fn wave(&mut self, m: MessageId) -> Task<Message> {
+        let Some(c) = self.open_chan() else {
+            return Task::none();
+        };
+        let me = self.chat.me_id();
+        let Some(author) = self
+            .chat
+            .message(c, m)
+            .filter(|x| x.kind == 7 && !x.pending && !x.failed && Some(x.author.id) != me)
+            .map(|x| x.author.clone())
+        else {
+            return Task::none();
+        };
+        if !self.msg.waved.insert(m) {
+            return Task::none();
+        }
+        // The wave is its own reply: a reply being written stays as it was.
+        let draft = super::actions::ReplyDraft {
+            channel: c,
+            message: m,
+            author,
+            mention: false,
+        };
+        let previous = self.reply.replace(draft);
+        let sent = self.send_text(c, "👋".to_owned());
+        self.reply = previous;
+        sent
     }
 
     fn pin(&mut self, m: MessageId) -> Task<Message> {

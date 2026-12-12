@@ -49,6 +49,12 @@ pub const RECENT_MAX: usize = 36;
 /// like the official client's.
 pub const QUICK_REACTIONS: usize = 3;
 
+/// The reactions in the message menu's top row, one more than the hover bar.
+pub const MENU_REACTIONS: usize = 4;
+
+/// What the quick reactions offer until the user has used enough emoji.
+pub const DEFAULT_QUICK: [&str; 4] = ["👍", "❤\u{FE0F}", "😂", "😮"];
+
 /// Where a picked emoji goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerTarget {
@@ -379,17 +385,38 @@ fn shown_list<'a>(
         .collect()
 }
 
-/// The first [`QUICK_REACTIONS`] recent emoji the user can react with here.
+/// The first `n` recent emoji the user can react with here (the ones used
+/// most lately, like the official client's frequent reactions). With fewer
+/// than `n` in use the rest come from [`DEFAULT_QUICK`], so the bar is never
+/// empty.
 pub fn quick_reactions<'a>(
     recent: &'a Recent,
     guilds: &'a [Guild],
     access: &Access<'_>,
+    n: usize,
 ) -> Vec<RecentItem<'a>> {
-    recent_shown(recent, guilds, access)
+    let mut out: Vec<RecentItem<'a>> = recent_shown(recent, guilds, access)
         .into_iter()
         .filter(|i| !matches!(i, RecentItem::Custom(_, _, u) if *u != Usable::Yes))
-        .take(QUICK_REACTIONS)
-        .collect()
+        .take(n)
+        .collect();
+    for d in DEFAULT_QUICK {
+        if out.len() >= n {
+            break;
+        }
+        let taken = out
+            .iter()
+            .any(|i| matches!(i, RecentItem::Unicode(s) if same_emoji(s, d)));
+        if !taken {
+            out.push(RecentItem::Unicode(d));
+        }
+    }
+    out
+}
+
+/// Same emoji, with or without the variation selector.
+fn same_emoji(a: &str, b: &str) -> bool {
+    a.trim_end_matches('\u{FE0F}') == b.trim_end_matches('\u{FE0F}')
 }
 
 /// The emoji used in a message's text, in order: custom emoji written as
@@ -714,12 +741,34 @@ mod tests {
         );
         // Quick reactions skip the locked one.
         assert_eq!(
-            ids(quick_reactions(&r, &g, &acc)),
+            ids(quick_reactions(&r, &g, &acc, 2)),
             vec![
                 ("10".to_owned(), Usable::Yes),
                 ("🦀".to_owned(), Usable::Yes)
             ]
         );
+        // With fewer than asked, the defaults fill the rest.
+        let all = ids(quick_reactions(&r, &g, &acc, 4));
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[2].0, DEFAULT_QUICK[0]);
+    }
+
+    #[test]
+    fn quick_reactions_without_history_are_the_defaults() {
+        let acc = access(None, 0);
+        let empty = Recent::default();
+        let got = quick_reactions(&empty, &[], &acc, QUICK_REACTIONS);
+        assert_eq!(got.len(), QUICK_REACTIONS);
+        assert!(matches!(got[0], RecentItem::Unicode(s) if s == DEFAULT_QUICK[0]));
+        // A used default is not offered twice.
+        let mut r = Recent::default();
+        r.record(Emoji::unicode("❤"));
+        let got = quick_reactions(&r, &[], &acc, 3);
+        let hearts = got
+            .iter()
+            .filter(|i| matches!(i, RecentItem::Unicode(s) if s.starts_with('❤')))
+            .count();
+        assert_eq!(hearts, 1);
     }
 
     #[test]

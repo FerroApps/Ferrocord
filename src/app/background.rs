@@ -18,16 +18,29 @@ impl App {
                 if self.window_id.is_some() {
                     return Task::none();
                 }
-                let settings =
-                    window::window_settings(self.cfg.screenshot.is_none(), self.geometry);
+                let settings = window::window_settings(
+                    self.cfg.screenshot.is_none(),
+                    !self.custom_titlebar(),
+                    self.geometry,
+                );
                 let (id, open) = iced::window::open(settings);
                 self.window_id = Some(id);
                 if self.window_opened {
                     // A re-opened window: the Focused event follows.
                     self.window_focused = false;
                 }
-                // Once it exists: file drops on native Wayland (no-op elsewhere).
-                open.then(super::dnd::attach_task)
+                // Once it exists: file drops on native Wayland and, with our
+                // own title bar, the native hit test on Windows (no-ops
+                // elsewhere).
+                let custom = self.custom_titlebar() && self.cfg.screenshot.is_none();
+                open.then(move |w| {
+                    let hit_test = if custom {
+                        super::snap::install_task(w)
+                    } else {
+                        Task::none()
+                    };
+                    Task::batch([super::dnd::attach_task(w), hit_test])
+                })
             }
             Action::Close => {
                 let Some(id) = self.window_id.take() else {
@@ -236,6 +249,12 @@ impl App {
                     self.update_voice(super::voice::VoiceUi::RefreshDevices),
                 ])
             }
+            Ui::OpenVoiceSettings => Task::batch([
+                self.update_background(Ui::OpenSettings),
+                self.update_settings(super::settings::SettingsUi::Select(
+                    super::settings::Category::VoiceVideo,
+                )),
+            ]),
             Ui::CloseSettings => {
                 self.settings_open = false;
                 self.close_settings_screen()
@@ -319,7 +338,7 @@ impl App {
 /// Draws the badge on the window's taskbar button.
 #[cfg(windows)]
 pub(super) fn apply_taskbar_badge(id: iced::window::Id, count: u32) -> Task<Message> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::RawWindowHandle;
     iced::window::run(id, move |w| {
         if let Ok(handle) = w.window_handle()
             && let RawWindowHandle::Win32(h) = handle.as_raw()
@@ -347,4 +366,32 @@ fn remember_and_close(id: iced::window::Id) -> Task<Message> {
         };
         Task::done(Message::Ui(Ui::RememberWindow(geometry))).chain(iced::window::close(id))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::settings::Category;
+
+    #[test]
+    fn the_device_arrows_open_voice_and_video_settings() {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let _ = a.update(Message::Ui(Ui::OpenVoiceSettings));
+        assert!(a.settings_open);
+        assert_eq!(a.settings.category, Some(Category::VoiceVideo));
+    }
+
+    #[test]
+    fn hovering_a_channel_row_is_tracked_and_cleared() {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let c = crate::net::model::Snowflake(5);
+        let d = crate::net::model::Snowflake(6);
+        let _ = a.update(Message::Ui(Ui::HoverChannel(c, true)));
+        assert_eq!(a.hover_channel, Some(c));
+        // Leaving another row does not clear it.
+        let _ = a.update(Message::Ui(Ui::HoverChannel(d, false)));
+        assert_eq!(a.hover_channel, Some(c));
+        let _ = a.update(Message::Ui(Ui::HoverChannel(c, false)));
+        assert_eq!(a.hover_channel, None);
+    }
 }

@@ -77,9 +77,30 @@ pub enum Icon {
     Clock,
     Mail,
     UserPlus,
+    Forward,
+    ArrowRight,
+    MessagesSquare,
+    ThreadSpine,
+    CalendarDays,
+    Video,
+    Crown,
+    TreeElbow,
+    CircleHelp,
+    WindowMinimize,
+    WindowMaximize,
+    WindowRestore,
+    Palette,
+    PersonStanding,
+    Keyboard,
+    Globe,
+    Puzzle,
+    Activity,
+    MonitorSmartphone,
+    LayoutGrid,
+    IdCard,
 }
 
-const ALL: [(Icon, &[u8]); 69] = [
+const ALL: [(Icon, &[u8]); 90] = [
     (
         Icon::ChevronLeft,
         include_bytes!("../../assets/icons/chevron-left.svg"),
@@ -287,6 +308,81 @@ const ALL: [(Icon, &[u8]); 69] = [
         Icon::UserPlus,
         include_bytes!("../../assets/icons/user-plus.svg"),
     ),
+    (
+        Icon::Forward,
+        include_bytes!("../../assets/icons/forward.svg"),
+    ),
+    (
+        Icon::ArrowRight,
+        include_bytes!("../../assets/icons/arrow-right.svg"),
+    ),
+    (
+        Icon::MessagesSquare,
+        include_bytes!("../../assets/icons/messages-square.svg"),
+    ),
+    (
+        Icon::ThreadSpine,
+        include_bytes!("../../assets/icons/thread-spine.svg"),
+    ),
+    (
+        Icon::CalendarDays,
+        include_bytes!("../../assets/icons/calendar-days.svg"),
+    ),
+    (Icon::Video, include_bytes!("../../assets/icons/video.svg")),
+    (Icon::Crown, include_bytes!("../../assets/icons/crown.svg")),
+    (
+        Icon::TreeElbow,
+        include_bytes!("../../assets/icons/tree-elbow.svg"),
+    ),
+    (
+        Icon::CircleHelp,
+        include_bytes!("../../assets/icons/circle-help.svg"),
+    ),
+    (
+        Icon::WindowMinimize,
+        include_bytes!("../../assets/icons/window-minimize.svg"),
+    ),
+    (
+        Icon::WindowMaximize,
+        include_bytes!("../../assets/icons/window-maximize.svg"),
+    ),
+    (
+        Icon::WindowRestore,
+        include_bytes!("../../assets/icons/window-restore.svg"),
+    ),
+    (
+        Icon::Palette,
+        include_bytes!("../../assets/icons/palette.svg"),
+    ),
+    (
+        Icon::PersonStanding,
+        include_bytes!("../../assets/icons/person-standing.svg"),
+    ),
+    (
+        Icon::Keyboard,
+        include_bytes!("../../assets/icons/keyboard.svg"),
+    ),
+    (Icon::Globe, include_bytes!("../../assets/icons/globe.svg")),
+    (
+        Icon::Puzzle,
+        include_bytes!("../../assets/icons/puzzle.svg"),
+    ),
+    (
+        Icon::Activity,
+        include_bytes!("../../assets/icons/activity.svg"),
+    ),
+    (
+        Icon::MonitorSmartphone,
+        include_bytes!("../../assets/icons/monitor-smartphone.svg"),
+    ),
+    (
+        Icon::LayoutGrid,
+        include_bytes!("../../assets/icons/layout-grid.svg"),
+    ),
+    (
+        Icon::IdCard,
+        include_bytes!("../../assets/icons/id-card.svg"),
+    ),
 ];
 
 /// Handles are created once so iced can cache the rasterised icons.
@@ -309,6 +405,15 @@ pub fn icon<'a, M: 'a>(icon: Icon, size: f32, color: Color) -> Element<'a, M> {
     iced::widget::svg(handle(icon))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
+        .style(move |_, _| svg::Style { color: Some(color) })
+        .into()
+}
+
+/// An icon of its own `width` x `height` (not a square one) tinted with `color`.
+pub fn icon_sized<'a, M: 'a>(icon: Icon, width: f32, height: f32, color: Color) -> Element<'a, M> {
+    iced::widget::svg(handle(icon))
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(height))
         .style(move |_, _| svg::Style { color: Some(color) })
         .into()
 }

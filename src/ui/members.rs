@@ -1,9 +1,10 @@
 //! Right-hand member list: role groups, presence dots.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Alignment, Color, Length, Padding};
 
+use super::icons::{Icon, icon};
 use super::theme::{self, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar_with_presence, cosmetics};
 use crate::app::anim::{Hover, Zone};
@@ -11,8 +12,6 @@ use crate::app::cosmetics::Phase;
 use crate::app::members::{MemberListState, RowMetrics};
 use crate::app::{App, Message, Ui};
 use crate::net::model::*;
-
-pub const WIDTH: f32 = 240.0;
 
 /// Fixed row heights: the window of rows to draw (and to subscribe to)
 /// comes from the scroll offset, so a 100 000-row list costs as much as a
@@ -47,8 +46,9 @@ pub fn view(app: &App) -> El<'_> {
         let row: El<'_> = match list.get(i) {
             Some(MemberItem::Group { id, count }) if !id.is_empty() => container(
                 text(format!(
-                    "{} \u{2014} {count}",
-                    MemberListState::group_label(id, guild).to_uppercase()
+                    "{} \u{2014} {}",
+                    MemberListState::group_label(id, guild),
+                    list.group_count(i, id, *count)
                 ))
                 .size(12)
                 .font(INTER_SEMIBOLD)
@@ -56,7 +56,12 @@ pub fn view(app: &App) -> El<'_> {
                 .wrapping(text::Wrapping::None),
             )
             .padding(Padding::from([0, 8]).bottom(4))
-            .align_y(iced::alignment::Vertical::Bottom)
+            .height(Length::Fill)
+            .align_y(if i == 0 {
+                iced::alignment::Vertical::Top
+            } else {
+                iced::alignment::Vertical::Bottom
+            })
             .into(),
             Some(MemberItem::Member(m)) => member_row(app, m, guild),
             // Not loaded yet (or an item we could not read): a skeleton of
@@ -67,7 +72,7 @@ pub fn view(app: &App) -> El<'_> {
     }
     let below = ROWS.total(&headers, list.len()) - ROWS.offset(&headers, window.end);
     col = col.push(Space::new().height(below.max(0.0) + BOTTOM_PAD));
-    if list.is_empty() {
+    if list.is_empty() && !list.is_synced() {
         col = col.push(
             container(
                 text(tr("Loading members\u{2026}"))
@@ -88,7 +93,7 @@ pub fn view(app: &App) -> El<'_> {
             .style(theme::thin_scrollbar(p, false))
             .height(Length::Fill),
     ))
-    .width(WIDTH)
+    .width(app.members_width())
     .height(Length::Fill)
     .style(theme::bg(p.bg_sidebar))
     .into()
@@ -147,6 +152,7 @@ fn member_row<'a>(app: &'a App, m: &'a MemberEntry, guild: Option<&Guild>) -> El
         color,
         m.presence,
         guild.map(|g| g.id),
+        guild.is_some_and(|g| g.owner_id == Some(m.user.id)),
     )
 }
 
@@ -158,12 +164,27 @@ fn person_row<'a>(
     color: Color,
     presence: Presence,
     guild: Option<GuildId>,
+    owner: bool,
 ) -> El<'a> {
     let h = Hover::row(user.id, Zone::Members);
-    let content = row_face(app, user, name, color, presence, app.list_phase(h));
-    iced::widget::mouse_area(cosmetics::clickable(content, user, guild))
+    let content = row_face(app, user, name, color, presence, app.list_phase(h), owner);
+    let hovered = app.row_hovered(h);
+    let p = app.theme.palette;
+    let area = iced::widget::mouse_area(cosmetics::clickable(content, user, guild))
         .on_enter(Message::Ui(Ui::HoverEnter(h)))
-        .on_exit(Message::Ui(Ui::HoverLeave(h)))
+        .on_exit(Message::Ui(Ui::HoverLeave(h)));
+    // The row lights up under the pointer, like the official list.
+    container(area)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: hovered.then_some(iced::Background::Color(p.bg_hover)),
+            border: iced::Border {
+                radius: theme::Metrics::DEFAULT.radius.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
         .into()
 }
 
@@ -176,11 +197,23 @@ pub(super) fn row_face<'a>(
     color: Color,
     presence: Presence,
     phase: Phase,
+    owner: bool,
 ) -> El<'a> {
     let p = app.theme.palette;
-    let mut name_row = row![cosmetics::name(app, user, name, 16.0, INTER_MEDIUM, color)]
-        .spacing(6)
-        .align_y(Alignment::Center);
+    let mut name_row = row![cosmetics::name(
+        app,
+        user,
+        name,
+        theme::text_px(16.0),
+        INTER_MEDIUM,
+        color
+    )]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    // The server owner's crown, next to the name.
+    if owner {
+        name_row = name_row.push(icon(Icon::Crown, 14.0, theme::OWNER_CROWN));
+    }
     if let Some(tag) = cosmetics::tag_chip(app, user) {
         name_row = name_row.push(tag);
     }
@@ -214,6 +247,11 @@ fn bot_tag<'a>(app: &App) -> El<'a> {
     .into()
 }
 
+/// A 1:1 DM shows the other person's profile (fixed width) instead of a list.
+pub fn is_profile_panel(c: &Channel, people: usize) -> bool {
+    matches!(c.kind, ChannelKind::Dm) && people == 1
+}
+
 /// Right-hand panel of an open DM: the other person's profile in a 1:1 DM,
 /// the participant list in a group DM.
 pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
@@ -224,16 +262,19 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
         _ => {
             let mut col = column![
                 container(
-                    text(format!("MEMBERS \u{2014} {}", people.len()))
-                        .size(12)
-                        .font(INTER_SEMIBOLD)
-                        .color(p.text_muted)
-                        .wrapping(text::Wrapping::None),
+                    text(trf(
+                        tr("Members \u{2014} {count}"),
+                        &[("count", &people.len())],
+                    ))
+                    .size(12)
+                    .font(INTER_SEMIBOLD)
+                    .color(p.text_muted)
+                    .wrapping(text::Wrapping::None),
                 )
                 .padding(Padding::from([0, 8]).top(4).bottom(4))
             ]
             .padding(Padding::from([8, 8]).top(16));
-            for u in people {
+            for u in &people {
                 let presence = app.chat.presence_of(u.id);
                 let color = if presence == Presence::Offline {
                     Color {
@@ -243,7 +284,15 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
                 } else {
                     p.text_secondary
                 };
-                col = col.push(person_row(app, u, u.display_name(), color, presence, None));
+                col = col.push(person_row(
+                    app,
+                    u,
+                    u.display_name(),
+                    color,
+                    presence,
+                    None,
+                    false,
+                ));
             }
             super::smooth_scroll::smooth(
                 scrollable(col)
@@ -256,8 +305,13 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
             .into()
         }
     };
+    let width = if matches!(c.kind, ChannelKind::Dm) && people.len() == 1 {
+        super::profile::PANEL_W
+    } else {
+        app.members_width()
+    };
     container(body)
-        .width(WIDTH)
+        .width(width)
         .height(Length::Fill)
         .style(theme::bg(p.bg_sidebar))
         .into()

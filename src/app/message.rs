@@ -51,6 +51,8 @@ pub enum Ui {
     /// Alt+Left / Alt+Right: back and forward through the visited channels.
     NavBack,
     NavForward,
+    /// Ferrocord's own title bar and window edges.
+    Chrome(super::chrome::ChromeUi),
     /// A navigation or panel keyboard shortcut.
     Hotkey(super::hotkeys::Hotkey),
     /// Test/automation hook: replace the composer text.
@@ -185,6 +187,9 @@ pub enum Ui {
     // -- member list, status, search
     ToggleMembers,
     MembersScrolled(Viewport),
+    /// The member list of this server got no SYNC in time: show what the
+    /// app already knows.
+    MembersTimeout(GuildId, ChannelId),
     ToggleStatusMenu,
     SetStatus(Presence),
     SearchChanged(String),
@@ -205,6 +210,10 @@ pub enum Ui {
     HideWindow,
     Quit,
     OpenSettings,
+    /// The mic / headphones arrow of the user panel: Settings on Voice & Video.
+    OpenVoiceSettings,
+    /// The pointer entered (`true`) or left a channel row of the sidebar.
+    HoverChannel(ChannelId, bool),
     CloseSettings,
     ToggleCloseToTray,
     ToggleStartMinimized,
@@ -298,6 +307,9 @@ pub enum Ui {
     // -- context menus (users, channels, servers)
     ContextOpen(super::context::CtxTarget),
     ContextClose,
+    /// Opens (or closes, with `None`) the submenu of a row of the open
+    /// context or rail menu.
+    MenuSub(Option<usize>),
     CopyToClipboard(String),
     MentionUser(UserId),
     MarkChannelRead(ChannelId),

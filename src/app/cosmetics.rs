@@ -50,6 +50,11 @@ impl App {
         self.prefs.reduce_motion
     }
 
+    /// Whether the pointer is over this list row (its hover background).
+    pub fn row_hovered(&self, row: super::anim::Hover) -> bool {
+        self.anim.hover == Some(row)
+    }
+
     /// The phase of an avatar and decoration drawn in the list row or
     /// message `row`. Like the official client (lists, chat, DM list, the
     /// user panel), they are stills and animate only while that row is
@@ -327,6 +332,25 @@ impl App {
             for c in self.chat.dm_list().into_iter().take(40) {
                 if let Some(u) = c.recipients.first().and_then(|u| self.chat.users.get(u)) {
                     user_urls(cdn, &mut urls, u, true, false);
+                }
+            }
+        }
+        // The "Active Now" panel of the Friends page.
+        if matches!(self.view, super::View::Home(None))
+            && self.friends.page == super::friends::HomePage::Friends
+        {
+            for a in super::friends::active_now(&self.chat, &self.voice.members)
+                .iter()
+                .take(30)
+            {
+                if let Some(u) = self.chat.users.get(&a.user) {
+                    user_urls(cdn, &mut urls, u, true, false);
+                }
+                let Some(act) = &a.activity else { continue };
+                for img in [&act.large_image, &act.small_image].into_iter().flatten() {
+                    if let Some(u) = cosmetics::activity_image_url(cdn, act.application_id, img) {
+                        urls.push(u);
+                    }
                 }
             }
         }

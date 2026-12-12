@@ -29,10 +29,7 @@ fn pm(m: PluginMsg) -> Message {
 pub fn page(app: &App) -> El<'_> {
     let t = &app.theme;
     let p = t.palette;
-    let title = text(tr("Plugins"))
-        .size(t.metrics.font_l)
-        .font(INTER_SEMIBOLD)
-        .color(p.header_text);
+    let title = super::settings::title(app, tr("Plugins"));
     let page = &app.plugins.page;
 
     if let Some(pending) = &page.install {
