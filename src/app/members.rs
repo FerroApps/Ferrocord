@@ -1,6 +1,6 @@
 //! Member list state, driven by GUILD_MEMBER_LIST_UPDATE operations.
 //!
-//! Like the official client, the sidebar subscribes (gateway op 14) to the
+//! Like the official client, the sidebar subscribes (gateway op 37) to the
 //! first 100 rows plus the 100-row chunks around the visible window, and
 //! the server sends SYNC / INSERT / UPDATE / DELETE / INVALIDATE operations
 //! for those ranges. The list knows its full length from the `groups`
@@ -29,6 +29,9 @@ pub const MAX_KEPT: usize = 1000;
 /// Rows below the visible window that already count as "visible" when
 /// picking ranges, so the next chunk is subscribed before it scrolls in.
 pub const PRELOAD_ROWS: usize = 30;
+/// How long the sidebar waits for the first SYNC before it shows the
+/// members the app already knows.
+pub const FALLBACK_AFTER: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[derive(Debug, Clone, Default)]
 pub struct MemberListState {
@@ -48,6 +51,9 @@ pub struct MemberListState {
     items: BTreeMap<usize, MemberItem>,
     /// Ranges currently subscribed (rows outside are dropped).
     ranges: Vec<(usize, usize)>,
+    /// The rows come from what the app already knew (no SYNC arrived in
+    /// time), not from the server: the first real SYNC replaces them.
+    fallback: bool,
 }
 
 impl MemberListState {
@@ -77,6 +83,67 @@ impl MemberListState {
 
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// The rows are the app's own guess (see [`Self::use_fallback`]).
+    pub fn is_fallback(&self) -> bool {
+        self.fallback
+    }
+
+    /// No SYNC arrived in [`FALLBACK_AFTER`]: shows the members the app
+    /// already knows (READY / GUILD_CREATE presences, recent authors,
+    /// cached members) grouped online / offline instead of "Loading
+    /// members" for good. Only the first [`RANGE_SIZE`] rows are shown (the
+    /// first subscribed range); a real SYNC replaces them. Returns whether
+    /// it applied (a list that already synced is left alone).
+    pub fn use_fallback(&mut self, members: Vec<MemberEntry>) -> bool {
+        if self.list_id.is_some() {
+            return false;
+        }
+        let (mut on, mut off): (Vec<_>, Vec<_>) = members
+            .into_iter()
+            .partition(|m| m.presence != Presence::Offline);
+        let key = |m: &MemberEntry| m.display_name().to_lowercase();
+        on.sort_by_key(key);
+        off.sort_by_key(key);
+        // Keep room for the headers inside the first range.
+        let headers = usize::from(!on.is_empty()) + usize::from(!off.is_empty());
+        let room = RANGE_SIZE.saturating_sub(headers);
+        on.truncate(room);
+        off.truncate(room.saturating_sub(on.len()));
+        self.items.clear();
+        self.groups.clear();
+        let mut at = 0usize;
+        for (id, list) in [("online", on), ("offline", off)] {
+            if list.is_empty() {
+                continue;
+            }
+            let count = list.len() as u32;
+            self.groups.push((id.to_owned(), count));
+            self.items.insert(
+                at,
+                MemberItem::Group {
+                    id: id.to_owned(),
+                    count,
+                },
+            );
+            at += 1;
+            for m in list {
+                self.items.insert(at, MemberItem::Member(Box::new(m)));
+                at += 1;
+            }
+        }
+        self.len = at;
+        self.online_count = self
+            .groups
+            .iter()
+            .find(|(g, _)| g == "online")
+            .map_or(0, |(_, n)| *n);
+        self.member_count = self.groups.iter().map(|(_, n)| *n).sum();
+        self.list_id = Some("fallback".to_owned());
+        self.awaiting_sync = false;
+        self.fallback = true;
+        true
     }
 
     /// Whether the server has answered with a list (even an empty one).
@@ -111,6 +178,17 @@ impl MemberListState {
             return;
         }
         let has_sync = u.ops.iter().any(|o| matches!(o, MemberOp::Sync { .. }));
+        if self.fallback {
+            // Our own guess: only a real SYNC replaces it.
+            if !has_sync {
+                return;
+            }
+            self.items.clear();
+            self.groups.clear();
+            self.len = 0;
+            self.list_id = None;
+            self.fallback = false;
+        }
         match &self.list_id {
             Some(id) if *id == u.list_id => {
                 if has_sync {
@@ -509,6 +587,70 @@ mod tests {
         assert!(matches!(l.get(2001), Some(MemberItem::Member(m)) if m.user.id.0 == 5000));
         assert!(l.get(1000).is_none());
         assert_eq!(l.len(), 5001);
+    }
+
+    fn entry(id: u64, p: Presence) -> MemberEntry {
+        match member(id, p) {
+            MemberItem::Member(m) => *m,
+            MemberItem::Group { .. } => unreachable!(),
+        }
+    }
+
+    /// No SYNC in time: the known members show, grouped by status, and the
+    /// first real SYNC replaces them.
+    #[test]
+    fn fallback_groups_known_members_and_a_real_sync_replaces_it() {
+        let mut l = new();
+        assert!(!l.is_synced());
+        assert!(l.use_fallback(vec![
+            entry(3, Presence::Offline),
+            entry(1, Presence::Online),
+            entry(2, Presence::Idle),
+        ]));
+        assert!(l.is_synced() && l.is_fallback());
+        assert_eq!(l.len(), 5);
+        assert_eq!(
+            ids(&l),
+            ["[online]", "1", "2", "[offline]", "3"].map(String::from)
+        );
+        assert_eq!(l.header_rows(), vec![0, 3]);
+        // Updates of a list we never synced do not touch the guess.
+        l.apply(&upd(
+            vec![MemberOp::Delete { index: 1 }],
+            vec![("online", 1)],
+        ));
+        assert_eq!(l.len(), 5);
+        // The server answers at last.
+        l.apply(&upd(
+            vec![MemberOp::Sync {
+                start: 0,
+                items: vec![group("online", 1), member(9, Presence::Online)],
+            }],
+            vec![("online", 1)],
+        ));
+        assert!(!l.is_fallback());
+        assert_eq!(ids(&l), ["[online]", "9"]);
+        // A list that already synced never takes the fallback.
+        assert!(!l.use_fallback(vec![entry(1, Presence::Online)]));
+    }
+
+    #[test]
+    fn fallback_with_nobody_stops_the_loading_state() {
+        let mut l = new();
+        assert!(l.use_fallback(vec![]));
+        assert!(l.is_synced());
+        assert_eq!(l.len(), 0);
+    }
+
+    #[test]
+    fn fallback_keeps_to_the_first_range() {
+        let mut l = new();
+        let many = (0..300)
+            .map(|i| entry(1000 + i, Presence::Online))
+            .collect();
+        assert!(l.use_fallback(many));
+        assert_eq!(l.len(), RANGE_SIZE);
+        assert_eq!(l.loaded_count(), RANGE_SIZE);
     }
 
     /// Regression: switching channels in one server mixed the old list's

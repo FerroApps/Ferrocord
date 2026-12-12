@@ -40,7 +40,7 @@ states or remote auth.
 | 1 | HEARTBEAT | ↔ | Sent every `heartbeat_interval`; answered immediately when the server asks. |
 | 2 | IDENTIFY | → | Token, `capabilities`, `properties` (honest: `browser = "Ferrocord"`; same object as `X-Super-Properties`), presence. |
 | 3 | PRESENCE_UPDATE | → | Own status (`online`/`idle`/`dnd`/`invisible`) plus the custom status as an activity (`{type: 4, name: "Custom Status", state, emoji}`); also saved in the settings proto (§14). IDENTIFY carries the same presence. |
-| 14 | GUILD_SUBSCRIPTIONS | → | Member list ranges `{guild_id, typing, threads, activities, channels: {id: [[0,99], ...]}}` for the open channel, sent while the member sidebar is open (at most three 100-row ranges, see below). |
+| 37 | GUILD_SUBSCRIPTIONS_BULK | → | Member list ranges `{subscriptions: {guild_id: {typing, activities, threads, member_updates: false, channels: {channel_id: [[0,99], ...]}}}}` for the open server and channel, sent while the member sidebar is open (at most three 100-row ranges, see below). Replaces op 14 (GUILD_SUBSCRIPTIONS), which docs.discord.food marks deprecated and newer clients no longer send; Discord may ignore it. Source: https://docs.discord.food/topics/opcodes-and-status-codes (37 "Guild Subscriptions Bulk", 14 "(deprecated)"); the payload shape is the one the official client sends (the free docs list the opcode but not the fields). Opening another channel sends the same payload with the new channel only; no explicit unsubscribe of the old one is sent (not documented, so unverified). |
 | 6 | RESUME | → | `{ token, session_id, seq }` on the `resume_gateway_url`. |
 | 7 | RECONNECT | ← | Close with 4000 and resume. |
 | 9 | INVALID_SESSION | ← | `d = true` → resume; `false` → reset session, wait 1–5 s, identify. |
@@ -50,7 +50,7 @@ states or remote auth.
 ### Commands from the app (`GatewayHandle`)
 
 The app records what it wants (own status, member list ranges) in a shared
-`GatewayHandle`; the runner sends op 3 / op 14 once the session is READY and
+`GatewayHandle`; the runner sends op 3 / op 37 once the session is READY and
 again after every reconnect or resume. Identical requests are not re-sent.
 Presence comes from READY `presences` (friends), `PRESENCE_UPDATE`, and member
 list items.
@@ -63,7 +63,7 @@ Like the official client:
   `[0, 99]` plus the 100-row chunks at the visible window (with a 30-row
   preload margin), three ranges at most: `[[0,99]]` at the top,
   `[[0,99],[2500,2599]]` (and the next chunk near its end) deep in a big list.
-  A scroll that changes the chunks re-sends op 14 for the same channel.
+  A scroll that changes the chunks re-sends op 37 for the same channel.
 * **The list knows its length, not its rows.** Every
   `GUILD_MEMBER_LIST_UPDATE` carries `groups` (`[{id, count}]`: hoisted
   roles, `online`, `offline`); total rows = members + one header per group.
@@ -83,6 +83,14 @@ Like the official client:
   After a channel switch in the same server the rows stay until the first
   SYNC: a SYNC of another list replaces them, and later updates of the old
   list are ignored. Ops for a list that never had a SYNC are ignored.
+* **No answer, no eternal "Loading".** If no SYNC arrives within 4 s of
+  opening a server's list (`members::FALLBACK_AFTER`), the sidebar lists the
+  members the app already knows (`ChatState::known_members`: cached members,
+  the current user, authors of loaded messages; status from READY /
+  GUILD_CREATE presences) in "Online" / "Offline" groups, at most the first
+  100 rows, same fixed row heights. The first real SYNC replaces them;
+  updates of a list that never synced are ignored. In `--mock` (no gateway)
+  the fallback applies at once for servers without a mock list.
 * **Drawing** is virtualised (`ui::members::ROWS`): member rows are 44 px and
   group headers 40 px, so the visible window is computed from the scroll
   offset; rows not loaded yet are grey skeleton rows of the same height.
@@ -468,7 +476,7 @@ never the message or member list.
 
 `GUILD_MEMBER_LIST_UPDATE` member items may carry the member's own
 `avatar_decoration_data`; it replaces the user's. The member-list
-subscription (op 14) now sends `"activities": true`, like the official
+subscription (op 14, now op 37) now sends `"activities": true`, like the official
 client, so presences include activities.
 
 ### Profile popout

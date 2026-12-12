@@ -27,8 +27,12 @@ pub enum OpCode {
     InvalidSession = 9,
     Hello = 10,
     HeartbeatAck = 11,
-    /// Guild subscriptions (member list ranges, typing, activities).
+    /// Guild subscriptions of one guild (deprecated: the official client
+    /// sends [`OpCode::GuildSubscriptionsBulk`] instead).
     GuildSubscriptions = 14,
+    /// Guild subscriptions of several guilds at once (member list ranges,
+    /// typing, activities, threads).
+    GuildSubscriptionsBulk = 37,
 }
 
 impl OpCode {
@@ -46,6 +50,7 @@ impl OpCode {
             10 => Self::Hello,
             11 => Self::HeartbeatAck,
             14 => Self::GuildSubscriptions,
+            37 => Self::GuildSubscriptionsBulk,
             _ => return None,
         })
     }
@@ -173,9 +178,12 @@ pub fn voice_state_payload(
     )
 }
 
-/// Op 14: subscribe to the member list of `guild` for the given inclusive
-/// index ranges of `channel`, like the official client does when the member
-/// sidebar is open.
+/// Op 37 (GUILD_SUBSCRIPTIONS_BULK): subscribe to the member list of `guild`
+/// for the given inclusive index ranges of `channel`, like the official
+/// client does when the member sidebar is open. Op 14, which this replaces,
+/// is deprecated and Discord may ignore it from newer clients. The
+/// subscription of a guild names ONE channel: opening another channel sends
+/// the same payload with the new channel.
 pub fn member_subscribe_payload(
     guild: GuildId,
     channel: ChannelId,
@@ -183,14 +191,17 @@ pub fn member_subscribe_payload(
 ) -> GatewayPayload {
     let ranges: Vec<[usize; 2]> = ranges.iter().map(|(a, b)| [*a, *b]).collect();
     GatewayPayload::new(
-        OpCode::GuildSubscriptions,
+        OpCode::GuildSubscriptionsBulk,
         serde_json::json!({
-            "guild_id": guild.to_string(),
-            "typing": true,
-            "threads": true,
-            "activities": true,
-            "members": [],
-            "channels": { channel.to_string(): ranges },
+            "subscriptions": {
+                guild.to_string(): {
+                    "typing": true,
+                    "activities": true,
+                    "threads": true,
+                    "member_updates": false,
+                    "channels": { channel.to_string(): ranges },
+                },
+            },
         }),
     )
 }
@@ -2308,6 +2319,24 @@ mod tests {
         // The cache keeps it.
         let back: Message = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
         assert!(back.forwarded().is_some());
+    }
+
+    #[test]
+    fn member_subscription_is_op_37_with_this_exact_shape() {
+        let p = member_subscribe_payload(Snowflake(10), Snowflake(20), &[(0, 99), (200, 299)]);
+        let v = serde_json::to_value(&p).unwrap_or_default();
+        assert_eq!(v["op"], 37);
+        assert_eq!(
+            v["d"],
+            serde_json::json!({"subscriptions": {"10": {
+                "typing": true,
+                "activities": true,
+                "threads": true,
+                "member_updates": false,
+                "channels": {"20": [[0, 99], [200, 299]]},
+            }}})
+        );
+        assert_eq!(OpCode::from_u8(37), Some(OpCode::GuildSubscriptionsBulk));
     }
 
     #[test]

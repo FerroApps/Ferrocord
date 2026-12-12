@@ -187,6 +187,9 @@ pub enum Ui {
     // -- member list, status, search
     ToggleMembers,
     MembersScrolled(Viewport),
+    /// The member list of this server got no SYNC in time: show what the
+    /// app already knows.
+    MembersTimeout(GuildId, ChannelId),
     ToggleStatusMenu,
     SetStatus(Presence),
     SearchChanged(String),

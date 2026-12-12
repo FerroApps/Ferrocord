@@ -468,6 +468,7 @@ impl App {
             Ui::MembersScrolled(vp) => {
                 self.members_scrolled(vp.absolute_offset().y, vp.bounds().height)
             }
+            Ui::MembersTimeout(guild, _) => self.members_fallback(guild),
             Ui::ToggleStatusMenu => {
                 self.status_menu = !self.status_menu;
                 Task::none()
@@ -1349,6 +1350,21 @@ impl App {
                 }
                 self.chat.member_list = Some(list);
                 self.members_viewport.0 = 0.0;
+                if self.cfg.mock {
+                    // No gateway runs: servers the mock has no list for
+                    // show the known members at once (screenshots).
+                    to_top = Task::batch([to_top, self.members_fallback(guild)]);
+                } else {
+                    // The server answers with a SYNC; if it never does,
+                    // show what we know (see `Ui::MembersTimeout`).
+                    to_top = Task::batch([
+                        to_top,
+                        Task::perform(
+                            async { tokio::time::sleep(super::members::FALLBACK_AFTER).await },
+                            move |()| Message::Ui(Ui::MembersTimeout(guild, channel)),
+                        ),
+                    ]);
+                }
             }
         }
         let ranges = self.member_ranges();
@@ -1364,6 +1380,20 @@ impl App {
         to_top
     }
 
+    /// The server did not answer the member list request: lists the members
+    /// the app already knows instead of "Loading members" for good.
+    pub(super) fn members_fallback(&mut self, guild: GuildId) -> Task<Message> {
+        let known = self.chat.known_members(guild);
+        let Some(l) = self.chat.member_list.as_mut().filter(|l| l.guild == guild) else {
+            return Task::none();
+        };
+        if l.use_fallback(known) {
+            tracing::debug!("member list: no SYNC in time, showing known members");
+            return self.request_images();
+        }
+        Task::none()
+    }
+
     /// The member sidebar scrolled to `y` (its height is `height`): draw
     /// and subscribe to the rows there.
     pub(crate) fn members_scrolled(&mut self, y: f32, height: f32) -> Task<Message> {
@@ -1377,7 +1407,7 @@ impl App {
         }
     }
 
-    /// What the member list subscription (op 14) asks for now.
+    /// What the member list subscription (op 37) asks for now.
     pub fn member_subscription(&self) -> Option<MemberSubscription> {
         self.gateway.members()
     }

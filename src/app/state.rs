@@ -283,6 +283,47 @@ impl ChatState {
         }
     }
 
+    /// The members of `guild` the app already knows, for the member list
+    /// when the server never answers: the cached members (READY, list
+    /// rows seen before), the current user and the authors of loaded
+    /// messages in the server's channels. Their status is the last known
+    /// one (READY / GUILD_CREATE presences, presence updates).
+    pub fn known_members(&self, guild: GuildId) -> Vec<MemberEntry> {
+        let mut ids: HashSet<UserId> = self
+            .member_roles
+            .keys()
+            .filter(|(g, _)| *g == guild)
+            .map(|(_, u)| *u)
+            .collect();
+        ids.extend(self.me_id());
+        for (c, w) in &self.messages {
+            if self.channels.get(c).and_then(|ch| ch.guild_id) == Some(guild) {
+                ids.extend(
+                    w.messages
+                        .iter()
+                        .filter(|m| !m.author.bot)
+                        .map(|m| m.author.id),
+                );
+            }
+        }
+        ids.into_iter()
+            .filter_map(|id| {
+                let user = self.users.get(&id)?.clone();
+                Some(MemberEntry {
+                    nick: self.nick(Some(guild), id).map(str::to_owned),
+                    roles: self
+                        .member_roles
+                        .get(&(guild, id))
+                        .cloned()
+                        .unwrap_or_default(),
+                    presence: self.presence_of(id),
+                    activities: self.activities_of(id).to_vec(),
+                    user,
+                })
+            })
+            .collect()
+    }
+
     pub fn guild(&self, id: GuildId) -> Option<&Guild> {
         self.guilds.iter().find(|g| g.id == id)
     }
