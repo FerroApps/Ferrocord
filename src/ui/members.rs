@@ -4,6 +4,7 @@ use crate::i18n::{tr, trf};
 use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Alignment, Color, Length, Padding};
 
+use super::icons::{Icon, icon};
 use super::theme::{self, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar_with_presence, cosmetics};
 use crate::app::anim::{Hover, Zone};
@@ -48,7 +49,7 @@ pub fn view(app: &App) -> El<'_> {
             Some(MemberItem::Group { id, count }) if !id.is_empty() => container(
                 text(format!(
                     "{} \u{2014} {count}",
-                    MemberListState::group_label(id, guild).to_uppercase()
+                    MemberListState::group_label(id, guild)
                 ))
                 .size(12)
                 .font(INTER_SEMIBOLD)
@@ -56,7 +57,12 @@ pub fn view(app: &App) -> El<'_> {
                 .wrapping(text::Wrapping::None),
             )
             .padding(Padding::from([0, 8]).bottom(4))
-            .align_y(iced::alignment::Vertical::Bottom)
+            .height(Length::Fill)
+            .align_y(if i == 0 {
+                iced::alignment::Vertical::Top
+            } else {
+                iced::alignment::Vertical::Bottom
+            })
             .into(),
             Some(MemberItem::Member(m)) => member_row(app, m, guild),
             // Not loaded yet (or an item we could not read): a skeleton of
@@ -147,6 +153,7 @@ fn member_row<'a>(app: &'a App, m: &'a MemberEntry, guild: Option<&Guild>) -> El
         color,
         m.presence,
         guild.map(|g| g.id),
+        guild.is_some_and(|g| g.owner_id == Some(m.user.id)),
     )
 }
 
@@ -158,9 +165,10 @@ fn person_row<'a>(
     color: Color,
     presence: Presence,
     guild: Option<GuildId>,
+    owner: bool,
 ) -> El<'a> {
     let h = Hover::row(user.id, Zone::Members);
-    let content = row_face(app, user, name, color, presence, app.list_phase(h));
+    let content = row_face(app, user, name, color, presence, app.list_phase(h), owner);
     iced::widget::mouse_area(cosmetics::clickable(content, user, guild))
         .on_enter(Message::Ui(Ui::HoverEnter(h)))
         .on_exit(Message::Ui(Ui::HoverLeave(h)))
@@ -176,6 +184,7 @@ pub(super) fn row_face<'a>(
     color: Color,
     presence: Presence,
     phase: Phase,
+    owner: bool,
 ) -> El<'a> {
     let p = app.theme.palette;
     let mut name_row = row![cosmetics::name(
@@ -188,6 +197,10 @@ pub(super) fn row_face<'a>(
     )]
     .spacing(6)
     .align_y(Alignment::Center);
+    // The server owner's crown, next to the name.
+    if owner {
+        name_row = name_row.push(icon(Icon::Crown, 14.0, theme::OWNER_CROWN));
+    }
     if let Some(tag) = cosmetics::tag_chip(app, user) {
         name_row = name_row.push(tag);
     }
@@ -231,10 +244,10 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
         _ => {
             let mut col = column![
                 container(
-                    text(
-                        trf(tr("Members \u{2014} {count}"), &[("count", &people.len())])
-                            .to_uppercase(),
-                    )
+                    text(trf(
+                        tr("Members \u{2014} {count}"),
+                        &[("count", &people.len())],
+                    ))
                     .size(12)
                     .font(INTER_SEMIBOLD)
                     .color(p.text_muted)
@@ -253,7 +266,15 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
                 } else {
                     p.text_secondary
                 };
-                col = col.push(person_row(app, u, u.display_name(), color, presence, None));
+                col = col.push(person_row(
+                    app,
+                    u,
+                    u.display_name(),
+                    color,
+                    presence,
+                    None,
+                    false,
+                ));
             }
             super::smooth_scroll::smooth(
                 scrollable(col)

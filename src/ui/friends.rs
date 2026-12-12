@@ -99,7 +99,16 @@ fn friends(app: &App) -> El<'_> {
     let mut tabs = row![title(app, Icon::Users, tr("Friends")), dot(app)]
         .spacing(t.metrics.space_s)
         .align_y(Alignment::Center);
+    // Online and All always; the rest only when there is something in them
+    // (or while open), like the official header.
     for k in FriendsTab::LIST {
+        let shown = match k {
+            FriendsTab::Online | FriendsTab::All => true,
+            _ => f.tab == k || !rows(&app.chat, k, "").is_empty(),
+        };
+        if !shown {
+            continue;
+        }
         let badge = if k == FriendsTab::Pending { pending } else { 0 };
         tabs = tabs.push(tab(app, k.label(), f.tab == k, badge, FriendsUi::Tab(k)));
     }
@@ -114,13 +123,37 @@ fn friends(app: &App) -> El<'_> {
         .on_press(fu(FriendsUi::Tab(FriendsTab::AddFriend)))
         .style(theme::add_friend_tab(p, add_selected)),
     );
+    let new_group = tooltip(
+        button(icon(Icon::MessagesSquare, 24.0, p.text_secondary))
+            .padding(0)
+            .on_press(Message::Ui(Ui::Dms(crate::app::dms::DmUi::Ask(
+                crate::app::dms::DmDialogKind::NewGroup,
+            ))))
+            .style(theme::link_button(p)),
+        container(
+            text(tr("Create Group DM"))
+                .size(13)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text),
+        )
+        .padding(Padding::from([6, 10]))
+        .style(theme::rounded_bg(p.bg_elevated, 5.0)),
+        tooltip::Position::Bottom,
+    )
+    .gap(8);
     let header = header_bar(
         app,
-        scrollable(tabs)
-            .direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::new().width(0).scroller_width(0),
-            ))
-            .into(),
+        row![
+            scrollable(tabs)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().width(0).scroller_width(0),
+                ))
+                .width(Length::Fill),
+            new_group,
+        ]
+        .spacing(t.metrics.space_l)
+        .align_y(Alignment::Center)
+        .into(),
     );
     let body = if add_selected {
         add_friend(app)
@@ -165,8 +198,13 @@ fn list(app: &App) -> El<'_> {
         FriendsTab::Blocked => tr("Blocked"),
         FriendsTab::AddFriend => "",
     };
+    // No search box over an empty list, like the official page.
     let mut col = column![
-        search_box(app),
+        if people.is_empty() && f.query.trim().is_empty() {
+            super::empty()
+        } else {
+            search_box(app)
+        },
         container(
             text(format!("{label} \u{2014} {count}", count = people.len()))
                 .size(t.metrics.font_s)
