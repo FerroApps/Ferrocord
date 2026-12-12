@@ -19,6 +19,7 @@ use super::{
 };
 use crate::app::actions::{composer_id, edit_id, search_id};
 use crate::app::composer;
+use crate::app::dms::{DmDialogKind, DmUi};
 use crate::app::emoji::{self, PickerTarget};
 use crate::app::lightbox::Lightbox;
 use crate::app::media_menu::MediaUi;
@@ -94,8 +95,16 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
         ChannelKind::Thread => Icon::MessageSquareText,
         _ => Icon::Hash,
     };
+    // A 1:1 DM shows the other person's avatar instead of the "@".
+    let lead: El<'a> = match (
+        c.kind,
+        c.recipients.first().and_then(|u| app.chat.users.get(u)),
+    ) {
+        (ChannelKind::Dm, Some(u)) => super::avatar(app, u, 24.0),
+        _ => icon(lead, 24.0, p.channel_icon),
+    };
     let mut r = row![
-        icon(lead, 24.0, p.channel_icon),
+        lead,
         emoji_text(
             channel_title(app, c),
             16.0,
@@ -178,7 +187,13 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
     let open = app.panels.open;
     let muted = app.chat.is_channel_muted(c.id);
     let searching = app.search.open || app.search.panel_visible();
-    let search_input = text_input(tr("Search"), &app.search.input)
+    // "Search <server>" / "Search <person>", wide like the official box.
+    let search_name = match c.guild_id.and_then(|g| app.chat.guild(g)) {
+        Some(g) => g.name.clone(),
+        None => channel_title(app, c),
+    };
+    let search_hint = trf(tr("Search {name}"), &[("name", &search_name)]);
+    let search_input = text_input(&search_hint, &app.search.input)
         .id(search_id())
         .on_input(|s| Message::Ui(Ui::SearchChanged(s)))
         .on_submit(Message::Ui(Ui::SubmitSearch))
@@ -200,41 +215,36 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
             .spacing(4)
             .align_y(Alignment::Center),
     )
-    .width(if searching { 240 } else { 144 })
+    .width(if searching { 320 } else { 224 })
     .height(28)
     .padding(Padding::from([0, 6]))
     .align_y(Alignment::Center)
     .style(theme::rounded_bg(p.bg_app, 4.0));
-    let tools = row![
-        tool(
-            if muted { Icon::BellOff } else { Icon::Bell },
-            tr("Notification Settings"),
-            Ui::TogglePopover(Popover::Bell),
-            open == Some(Popover::Bell),
-        ),
-        tool(
-            Icon::Pin,
-            tr("Pinned Messages"),
-            Ui::TogglePopover(Popover::Pins),
-            open == Some(Popover::Pins),
-        ),
-        members,
-        search,
-        tool(
-            Icon::Inbox,
-            tr("Inbox"),
-            Ui::TogglePopover(Popover::Inbox),
-            open == Some(Popover::Inbox),
-        ),
-    ]
-    .spacing(16)
-    .align_y(Alignment::Center);
-    // DMs and groups get the "Start Voice Call" phone first, like the
-    // official header.
-    let tools: El<'a> = if c.kind.is_private() {
+    let bell = tool(
+        if muted { Icon::BellOff } else { Icon::Bell },
+        tr("Notification Settings"),
+        Ui::TogglePopover(Popover::Bell),
+        open == Some(Popover::Bell),
+    );
+    let pins = tool(
+        Icon::Pin,
+        tr("Pinned Messages"),
+        Ui::TogglePopover(Popover::Pins),
+        open == Some(Popover::Pins),
+    );
+    let inbox = tool(
+        Icon::Inbox,
+        tr("Inbox"),
+        Ui::TogglePopover(Popover::Inbox),
+        open == Some(Popover::Inbox),
+    );
+    let mut tools = row![].spacing(16).align_y(Alignment::Center);
+    if c.kind.is_private() {
+        // DMs and groups, like the official header: call, video, pins, add
+        // people, profile (or member list).
         let in_call = app.voice.connected_channel() == Some(c.id);
-        row![
-            tool(
+        tools = tools
+            .push(tool(
                 Icon::Phone,
                 if in_call {
                     tr("In Call")
@@ -243,28 +253,53 @@ fn header<'a>(app: &'a App, c: &'a Channel) -> El<'a> {
                 },
                 Ui::Voice(crate::app::voice::VoiceUi::StartCall(c.id)),
                 in_call,
-            ),
-            tools
-        ]
-        .spacing(16)
-        .align_y(Alignment::Center)
-        .into()
-    } else if in_guild {
-        row![
-            tool(
+            ))
+            // Ferrocord has no video yet (docs/voice.md): shown, disabled.
+            .push(tip(
+                icon(Icon::Video, 24.0, p.text_muted),
+                tr("Video calls are not supported yet"),
+            ))
+            .push(pins);
+        let add = match (c.kind, c.recipients.first()) {
+            (ChannelKind::GroupDm, _) => Some((
+                tr("Add Friends to DM"),
+                Ui::Dms(DmUi::Ask(DmDialogKind::AddPeople(c.id))),
+            )),
+            (ChannelKind::Dm, Some(u)) => {
+                Some((tr("Add Friends to DM"), Ui::Dms(DmUi::NewGroupWith(*u))))
+            }
+            _ => None,
+        };
+        if let Some((label, msg)) = add {
+            tools = tools.push(tool(Icon::UserPlus, label, msg, false));
+        }
+        tools = tools.push(tool(
+            if c.kind == ChannelKind::Dm {
+                Icon::UserRound
+            } else {
+                Icon::Users
+            },
+            if app.members_open {
+                tr("Hide User Profile")
+            } else {
+                tr("Show User Profile")
+            },
+            Ui::ToggleMembers,
+            app.members_open,
+        ));
+    } else {
+        if in_guild {
+            tools = tools.push(tool(
                 Icon::MessageSquareText,
                 tr("Threads"),
                 Ui::TogglePopover(Popover::Threads),
                 open == Some(Popover::Threads),
-            ),
-            tools
-        ]
-        .spacing(16)
-        .align_y(Alignment::Center)
-        .into()
-    } else {
-        tools.into()
-    };
+            ));
+        }
+        tools = tools.push(bell).push(pins).push(members);
+    }
+    // The inbox goes to the title bar in step 7; until then it stays here.
+    let tools: El<'a> = tools.push(search).push(inbox).into();
     container(
         row![container(r).width(Length::Fill).clip(true), tools]
             .spacing(16)
