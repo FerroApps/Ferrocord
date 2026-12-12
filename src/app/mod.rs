@@ -1014,7 +1014,21 @@ impl App {
                 self.chat.mark_read(channel);
                 let _ = self.request_images();
                 if s == ScreenshotScreen::VisualHover {
+                    // One pointer cannot be everywhere, but the colours are
+                    // what is compared: the channel row (invite and settings
+                    // icons), a member row and a message, all drawn hovered.
                     self.hover_channel = Some(mock::CH_VISUAL_FEW);
+                    // Bob's row of the member list (the mock's second member).
+                    self.anim.enter(
+                        anim::Hover::row(Snowflake(3), anim::Zone::Members),
+                        Instant::now(),
+                    );
+                    self.shot_bar = self
+                        .chat
+                        .messages
+                        .get(&channel)
+                        .and_then(|w| w.messages.iter().find(|m| m.thread().is_some()))
+                        .map(|m| m.id);
                 }
                 if matches!(
                     s,
@@ -1040,6 +1054,30 @@ impl App {
                         }
                     }
                 }
+            }
+            Some(ScreenshotScreen::VisualDmHover) => {
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Home(Some(mock::DM_VISUAL));
+                self.chat.mark_read(mock::DM_VISUAL);
+                let _ = self.request_images();
+                // Another DM row and a message under the pointer.
+                if let Some(u) = self
+                    .chat
+                    .channels
+                    .get(&mock::DM_BOB)
+                    .and_then(|c| c.recipients.first().copied())
+                {
+                    self.anim
+                        .enter(anim::Hover::row(u, anim::Zone::DmList), Instant::now());
+                }
+                self.shot_bar = self
+                    .chat
+                    .messages
+                    .get(&mock::DM_VISUAL)
+                    .and_then(|w| w.messages.back())
+                    .map(|m| m.id);
             }
             Some(ScreenshotScreen::VisualDm) => {
                 self.auth = AuthState::LoggedIn {
@@ -1197,6 +1235,21 @@ impl App {
         }
     }
 
+    /// `FERROCORD_SHOT_SUB=<n>` opens the n-th submenu (1 is the first) of the
+    /// context menu a screenshot shows.
+    fn shot_open_sub(&mut self) {
+        let nth = std::env::var("FERROCORD_SHOT_SUB")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n > 0);
+        if let Some(n) = nth {
+            let sub = crate::ui::context_menu::nth_sub(self, n - 1);
+            if let Some(m) = self.ctx_menu.as_mut() {
+                m.sub = sub;
+            }
+        }
+    }
+
     /// Sets up the Friends / Message Requests / switcher screenshots.
     fn mock_friends_screen(&mut self, s: ScreenshotScreen) {
         use friends::{AddStatus, FriendsTab, HomePage, Switcher};
@@ -1318,6 +1371,7 @@ impl App {
             S::FolderMenu => {
                 folders(self);
                 self.rail.menu = Some(rail::RailMenu {
+                    sub: None,
                     item: rail::RailItem::Guild(mock::GUILD_LINUX),
                     at: iced::Point::new(76.0, 330.0),
                 });
@@ -1341,6 +1395,7 @@ impl App {
                 match s {
                     S::ServerMenu => {
                         let _ = self.update_admin(AdminUi::ToggleMenu(g));
+                        self.shot_open_sub();
                     }
                     S::ServerInvite => {
                         let _ = self.update_admin(AdminUi::OpenInvite(g));
@@ -1372,9 +1427,11 @@ impl App {
                 match s {
                     S::ChannelMenu => {
                         self.ctx_menu = Some(context::CtxMenu {
+                            sub: None,
                             target: context::CtxTarget::Channel(help),
                             at: iced::Point::new(200.0, 150.0),
                         });
+                        self.shot_open_sub();
                     }
                     S::CreateChannel => {
                         let _ = self.update_channel_admin(ChannelUi::OpenCreate {
@@ -1411,6 +1468,7 @@ impl App {
                     }
                     S::MemberMenu => {
                         self.ctx_menu = Some(context::CtxMenu {
+                            sub: None,
                             target: context::CtxTarget::User {
                                 user: alice,
                                 guild: Some(g),

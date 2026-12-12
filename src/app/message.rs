@@ -304,6 +304,9 @@ pub enum Ui {
     // -- context menus (users, channels, servers)
     ContextOpen(super::context::CtxTarget),
     ContextClose,
+    /// Opens (or closes, with `None`) the submenu of a row of the open
+    /// context or rail menu.
+    MenuSub(Option<usize>),
     CopyToClipboard(String),
     MentionUser(UserId),
     MarkChannelRead(ChannelId),

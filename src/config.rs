@@ -150,6 +150,8 @@ pub enum ScreenshotScreen {
     /// The visual server with the pointer on a channel row (invite and
     /// settings icons).
     VisualHover,
+    /// The visual DM with the pointer on another DM row and a message.
+    VisualDmHover,
 }
 
 impl ScreenshotScreen {
@@ -264,6 +266,7 @@ impl ScreenshotScreen {
             "visual-bar" => Some(Self::VisualBar),
             "visual-menu" => Some(Self::VisualMenu),
             "visual-hover" => Some(Self::VisualHover),
+            "visual-dm-hover" => Some(Self::VisualDmHover),
             _ => None,
         }
     }

@@ -178,8 +178,8 @@ fn active_now(app: &App) -> El<'_> {
     let people = active_now_list(app);
     let mut col = column![
         text(tr("Active Now"))
-            .size(20)
-            .font(super::theme::INTER_BOLD)
+            .size(theme::text_px(20.0))
+            .font(super::theme::INTER_SEMIBOLD)
             .color(p.header_text)
     ]
     .spacing(16);
@@ -187,7 +187,7 @@ fn active_now(app: &App) -> El<'_> {
         col = col.push(
             column![
                 text(tr("It's quiet for now..."))
-                    .size(16)
+                    .size(theme::text_px(16.0))
                     .font(INTER_SEMIBOLD)
                     .color(p.header_text),
                 text(tr(
@@ -290,7 +290,7 @@ fn active_card<'a>(app: &'a App, a: &ActiveNow) -> El<'a> {
             .as_deref()
             .and_then(|i| app.activity_image(act, i))
         {
-            Some(h) => iced::widget::image(h.clone()).width(48).height(48).into(),
+            Some(h) => iced::widget::image(h.clone()).width(40).height(40).into(),
             None => container(Space::new())
                 .width(48)
                 .height(48)

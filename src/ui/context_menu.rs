@@ -2,7 +2,7 @@
 //! server menu in `ui::rail` is drawn with).
 
 use crate::i18n::{tr, trf};
-use iced::widget::{button, column, container, row, rule, scrollable, text};
+use iced::widget::{Space, button, column, container, mouse_area, row, rule, scrollable, text};
 use iced::{Alignment, Length, Padding, Point, Size};
 
 use super::icons::{Icon, icon};
@@ -29,20 +29,22 @@ pub const MENU_W: f32 = 280.0;
 const ROW_H: f32 = 32.0;
 const SEP_H: f32 = 7.0;
 const MENU_MARGIN: f32 = 16.0;
-/// Durations offered by the context menus next to the plain mute.
-const TIMED_MUTES: [MuteDuration; 3] = [
-    MuteDuration::Hour1,
-    MuteDuration::Hours8,
-    MuteDuration::Hours24,
-];
 
 /// One menu line.
 pub enum Row {
     Item {
-        icon: Icon,
+        /// `None` leaves the icon column empty (the unchecked choices of a
+        /// submenu).
+        icon: Option<Icon>,
         label: String,
         action: Ui,
         danger: bool,
+    },
+    /// A line that opens `rows` in a second card beside the menu.
+    Sub {
+        icon: Icon,
+        label: String,
+        rows: Vec<Row>,
     },
     Separator,
 }
@@ -50,7 +52,7 @@ pub enum Row {
 impl Row {
     pub fn item(icon: Icon, label: impl Into<String>, action: Ui) -> Self {
         Self::Item {
-            icon,
+            icon: Some(icon),
             label: label.into(),
             action,
             danger: false,
@@ -59,20 +61,74 @@ impl Row {
 
     pub fn danger(icon: Icon, label: impl Into<String>, action: Ui) -> Self {
         Self::Item {
-            icon,
+            icon: Some(icon),
             label: label.into(),
             action,
             danger: true,
         }
     }
+
+    /// A line without an icon (the durations of a mute submenu).
+    pub fn plain(label: impl Into<String>, action: Ui) -> Self {
+        Self::Item {
+            icon: None,
+            label: label.into(),
+            action,
+            danger: false,
+        }
+    }
+
+    /// A choice of a submenu: ticked when `selected`.
+    pub fn choice(label: impl Into<String>, selected: bool, action: Ui) -> Self {
+        Self::Item {
+            icon: selected.then_some(Icon::Check),
+            label: label.into(),
+            action,
+            danger: false,
+        }
+    }
+
+    /// A line with a `›` that opens `rows` beside the menu.
+    pub fn sub(icon: Icon, label: impl Into<String>, rows: Vec<Row>) -> Self {
+        Self::Sub {
+            icon,
+            label: label.into(),
+            rows,
+        }
+    }
 }
 
-/// The menu card for `rows`, placed at `at` (clamped to the window).
-pub fn card(app: &App, rows: Vec<Row>, at: Point) -> (El<'_>, Point) {
+/// Width of a submenu card and the gap between it and the menu.
+pub const SUB_W: f32 = 320.0;
+const SUB_GAP: f32 = 2.0;
+
+/// A built menu card: the element, its height, and the submenu that is open
+/// (its rows and the top of the row that opened it, from the card's top).
+struct Built<'a> {
+    el: El<'a>,
+    height: f32,
+    sub: Option<(f32, Vec<Row>)>,
+}
+
+fn build<'a>(app: &App, rows: Vec<Row>, open: Option<usize>, width: f32) -> Built<'a> {
     let p = app.theme.palette;
     let mut height = 16.0 - 2.0;
     let mut col = column![].spacing(2).padding(8);
-    for r in rows {
+    let has_sub = rows.iter().any(|r| matches!(r, Row::Sub { .. }));
+    // A submenu of plain lines (the mute durations) has no icon column.
+    let lead_col = rows
+        .iter()
+        .any(|r| matches!(r, Row::Item { icon: Some(_), .. } | Row::Sub { .. }));
+    let mut opened = None;
+    // Entering a plain row closes the submenu (only matters with one).
+    let leave = |b: El<'a>| -> El<'a> {
+        if has_sub {
+            mouse_area(b).on_enter(ui(Ui::MenuSub(None))).into()
+        } else {
+            b
+        }
+    };
+    for (idx, r) in rows.into_iter().enumerate() {
         match r {
             Row::Separator => {
                 height += SEP_H + 2.0;
@@ -95,30 +151,81 @@ pub fn card(app: &App, rows: Vec<Row>, at: Point) -> (El<'_>, Point) {
                 height += ROW_H + 2.0;
                 let fg = if danger { p.danger } else { p.text_secondary };
                 // Icon on the left, label after it, like the message menu.
+                let lead: El<'a> = match i {
+                    Some(i) => icon(i, 18.0, fg),
+                    None => Space::new().width(18).height(18).into(),
+                };
+                let label_w = if lead_col { width - 60.0 } else { width - 32.0 };
+                let mut line = row![].spacing(10).align_y(Alignment::Center);
+                if lead_col {
+                    line = line.push(lead);
+                }
+                line = line.push(
+                    text(super::ellipsize(&label, label_w, 14.0, false))
+                        .size(14)
+                        .font(INTER_MEDIUM)
+                        .width(Length::Fill)
+                        .wrapping(text::Wrapping::None),
+                );
+                col = col.push(leave(
+                    button(line)
+                        .padding(Padding::from([6, 8]))
+                        .width(Length::Fill)
+                        .on_press(ui(action))
+                        .style(theme::menu_item(p, danger))
+                        .into(),
+                ));
+            }
+            Row::Sub {
+                icon: i,
+                label,
+                rows,
+            } => {
+                let is_open = open == Some(idx);
+                if is_open {
+                    // Top of this row (the padding plus what came before), less the
+                    // submenu card's own padding: its first line sits level with it.
+                    opened = Some((height - 6.0 - 8.0, rows));
+                }
+                height += ROW_H + 2.0;
+                let fg = if is_open {
+                    p.accent_text
+                } else {
+                    p.text_secondary
+                };
                 col = col.push(
-                    button(
-                        row![
-                            icon(i, 18.0, fg),
-                            text(super::ellipsize(&label, MENU_W - 60.0, 14.0, false))
-                                .size(14)
-                                .font(INTER_MEDIUM)
-                                .width(Length::Fill)
-                                .wrapping(text::Wrapping::None),
-                        ]
-                        .spacing(10)
-                        .align_y(Alignment::Center),
+                    mouse_area(
+                        button(
+                            row![
+                                icon(i, 18.0, fg),
+                                text(super::ellipsize(&label, width - 84.0, 14.0, false))
+                                    .size(14)
+                                    .font(INTER_MEDIUM)
+                                    .width(Length::Fill)
+                                    .wrapping(text::Wrapping::None),
+                                icon(Icon::ChevronRight, 16.0, fg),
+                            ]
+                            .spacing(10)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding(Padding::from([6, 8]))
+                        .width(Length::Fill)
+                        .on_press(ui(Ui::MenuSub(Some(idx))))
+                        .style(theme::menu_item_open(p, is_open)),
                     )
-                    .padding(Padding::from([6, 8]))
-                    .width(Length::Fill)
-                    .on_press(ui(action))
-                    .style(theme::menu_item(p, danger)),
+                    .on_enter(ui(Ui::MenuSub(Some(idx)))),
                 );
             }
         }
     }
     // Taller than the window: scroll instead of running off the screen.
     let max_h = input::window_size().height - MENU_MARGIN;
-    let (body, height): (El<'_>, f32) = if height > max_h {
+    let (el, height): (El<'a>, f32) = if height > max_h {
+        // The rows scroll, so where a row sits is no longer known: the
+        // submenu goes to the top.
+        if let Some((y, _)) = opened.as_mut() {
+            *y = 0.0;
+        }
         (
             container(
                 scrollable(col.width(Length::Fill))
@@ -133,15 +240,60 @@ pub fn card(app: &App, rows: Vec<Row>, at: Point) -> (El<'_>, Point) {
     } else {
         (col.into(), height)
     };
-    let at = input::clamp_popup(at, Size::new(MENU_W, height), input::window_size());
-    (
-        container(body).width(MENU_W).style(theme::popup(p)).into(),
-        at,
-    )
+    Built {
+        el: container(el).width(width).style(theme::popup(p)).into(),
+        height,
+        sub: opened,
+    }
 }
 
-/// The open user / channel menu.
-pub fn view(app: &App) -> Option<(El<'_>, Point)> {
+/// The menu card for `rows`, placed at `at` (clamped to the window).
+pub fn card(app: &App, rows: Vec<Row>, at: Point) -> (El<'_>, Point) {
+    card_sub(app, rows, at, None)
+}
+
+/// [`card`] with the submenu of row `open` beside it: to the right, or to
+/// the left when there is no room, and kept inside the window vertically.
+pub fn card_sub(app: &App, rows: Vec<Row>, at: Point, open: Option<usize>) -> (El<'_>, Point) {
+    let win = input::window_size();
+    let main = build(app, rows, open, MENU_W);
+    let at = input::clamp_popup(at, Size::new(MENU_W, main.height), win);
+    let Some((row_y, sub_rows)) = main.sub else {
+        return (main.el, at);
+    };
+    let sub = build(app, sub_rows, None, SUB_W);
+    let top = placement_top(row_y, sub.height, at.y, win.height);
+    let before = Space::new().width(SUB_GAP);
+    let lift = || Space::new().height(top);
+    if sub_fits_right(at.x, win.width) {
+        let side = column![lift(), sub.el];
+        (
+            row![main.el, before, side].align_y(Alignment::Start).into(),
+            at,
+        )
+    } else {
+        let side = column![lift(), sub.el];
+        let x = (at.x - SUB_W - SUB_GAP).max(0.0);
+        (
+            row![side, before, main.el].align_y(Alignment::Start).into(),
+            Point::new(x, at.y),
+        )
+    }
+}
+
+/// A submenu goes to the right of the menu when it fits in the window.
+fn sub_fits_right(menu_x: f32, window_w: f32) -> bool {
+    menu_x + MENU_W + SUB_GAP + SUB_W <= window_w - 8.0
+}
+
+/// Distance from the menu's top to the submenu's: level with the row that
+/// opened it, moved up so the card stays inside the window.
+fn placement_top(row_y: f32, sub_h: f32, menu_y: f32, window_h: f32) -> f32 {
+    row_y.min(window_h - 8.0 - sub_h - menu_y).max(0.0)
+}
+
+/// The rows of the open user / channel / server menu.
+fn open_rows(app: &App) -> Option<Vec<Row>> {
     let m = app.ctx_menu?;
     let rows = match m.target {
         CtxTarget::User { user, guild } => user_rows(app, user, guild),
@@ -158,7 +310,23 @@ pub fn view(app: &App) -> Option<(El<'_>, Point)> {
     if rows.is_empty() {
         return None;
     }
-    Some(card(app, rows, m.at))
+    Some(rows)
+}
+
+/// The open user / channel / server menu.
+pub fn view(app: &App) -> Option<(El<'_>, Point)> {
+    let m = app.ctx_menu?;
+    Some(card_sub(app, open_rows(app)?, m.at, m.sub))
+}
+
+/// Index of the `nth` row of the open menu that has a submenu (screenshots).
+pub fn nth_sub(app: &App, nth: usize) -> Option<usize> {
+    open_rows(app)?
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| matches!(r, Row::Sub { .. }))
+        .map(|(i, _)| i)
+        .nth(nth)
 }
 
 #[cfg(test)]
@@ -408,6 +576,85 @@ fn separate(rows: &mut Vec<Row>) {
     }
 }
 
+/// "Mute channel ›" with its durations, or "Unmute channel" when muted.
+/// `what` is lowercase ("channel", "category", "conversation").
+fn mute_row(app: &App, c: ChannelId, what: &str) -> Row {
+    if app.chat.is_channel_muted(c) {
+        return Row::item(
+            Icon::Bell,
+            trf(tr("Unmute {what}"), &[("what", &what)]),
+            Ui::UnmuteChannel(c),
+        );
+    }
+    let durations = MuteDuration::ALL
+        .into_iter()
+        .map(|d| Row::plain(d.label(), Ui::MuteChannel(c, d)))
+        .collect();
+    Row::sub(
+        Icon::BellOff,
+        trf(tr("Mute {what}"), &[("what", &what)]),
+        durations,
+    )
+}
+
+/// "Notification Settings ›" of a server channel: what notifies, the
+/// current choice ticked.
+fn notify_row(app: &App, c: ChannelId) -> Row {
+    let current = app.chat.channel_notify(c).level;
+    let levels = [
+        NotifyLevel::Default,
+        NotifyLevel::All,
+        NotifyLevel::Mentions,
+        NotifyLevel::Nothing,
+    ]
+    .into_iter()
+    .map(|l| Row::choice(l.label(), l == current, Ui::SetChannelLevel(c, l)))
+    .collect();
+    Row::sub(Icon::Bell, tr("Notification Settings"), levels)
+}
+
+/// "Mute server ›" with its durations, or "Unmute server" when muted.
+fn mute_guild_row(app: &App, g: GuildId) -> Row {
+    if app.chat.is_guild_muted(g) {
+        return Row::item(Icon::Bell, tr("Unmute Server"), Ui::MuteGuild(g, false));
+    }
+    let durations = MuteDuration::ALL
+        .into_iter()
+        .map(|d| {
+            let action = if d == MuteDuration::Forever {
+                Ui::MuteGuild(g, true)
+            } else {
+                Ui::MuteGuildFor(g, d)
+            };
+            Row::plain(d.label(), action)
+        })
+        .collect();
+    Row::sub(Icon::BellOff, tr("Mute Server"), durations)
+}
+
+/// "Notification Settings ›" of a server: the @everyone and role-mention
+/// switches, ticked while on.
+fn guild_notify_row(app: &App, g: GuildId) -> Row {
+    let everyone = app.chat.suppress_everyone.contains(&g);
+    let roles = app.chat.suppress_roles.contains(&g);
+    Row::sub(
+        Icon::Bell,
+        tr("Notification Settings"),
+        vec![
+            Row::choice(
+                tr("Suppress @everyone"),
+                everyone,
+                Ui::SuppressEveryone(g, !everyone),
+            ),
+            Row::choice(
+                tr("Suppress All Role @mentions"),
+                roles,
+                Ui::SuppressRoles(g, !roles),
+            ),
+        ],
+    )
+}
+
 fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
     let Some(ch) = app.chat.channels.get(&c) else {
         return vec![];
@@ -473,46 +720,9 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
         }
         .to_lowercase();
         separate(&mut rows);
-        if app.chat.is_channel_muted(c) {
-            rows.push(Row::item(
-                Icon::Bell,
-                trf(tr("Unmute {what}"), &[("what", &what)]),
-                Ui::UnmuteChannel(c),
-            ));
-        } else {
-            for d in TIMED_MUTES {
-                rows.push(Row::item(
-                    Icon::BellOff,
-                    trf(
-                        tr("Mute {what} {when}"),
-                        &[("what", &what), ("when", &d.label().to_lowercase())],
-                    ),
-                    Ui::MuteChannel(c, d),
-                ));
-            }
-            rows.push(Row::item(
-                Icon::BellOff,
-                trf(tr("Mute {what}"), &[("what", &what)]),
-                Ui::MuteChannel(c, MuteDuration::Forever),
-            ));
-        }
+        rows.push(mute_row(app, c, &what));
         if ch.guild_id.is_some() {
-            separate(&mut rows);
-            let current = app.chat.channel_notify(c).level;
-            for level in [
-                NotifyLevel::All,
-                NotifyLevel::Mentions,
-                NotifyLevel::Nothing,
-            ] {
-                if level == current {
-                    continue;
-                }
-                rows.push(Row::item(
-                    Icon::Bell,
-                    trf(tr("Notifications: {level}"), &[("level", &level.label())]),
-                    Ui::SetChannelLevel(c, level),
-                ));
-            }
+            rows.push(notify_row(app, c));
         }
     }
     if ch.kind == ChannelKind::Dm {
@@ -567,29 +777,7 @@ fn channel_rows(app: &App, c: ChannelId) -> Vec<Row> {
         ));
         let what = tr("Category").to_lowercase();
         separate(&mut rows);
-        if app.chat.is_channel_muted(c) {
-            rows.push(Row::item(
-                Icon::Bell,
-                trf(tr("Unmute {what}"), &[("what", &what)]),
-                Ui::UnmuteChannel(c),
-            ));
-        } else {
-            for d in TIMED_MUTES {
-                rows.push(Row::item(
-                    Icon::BellOff,
-                    trf(
-                        tr("Mute {what} {when}"),
-                        &[("what", &what), ("when", &d.label().to_lowercase())],
-                    ),
-                    Ui::MuteChannel(c, d),
-                ));
-            }
-            rows.push(Row::item(
-                Icon::BellOff,
-                trf(tr("Mute {what}"), &[("what", &what)]),
-                Ui::MuteChannel(c, MuteDuration::Forever),
-            ));
-        }
+        rows.push(mute_row(app, c, &what));
     }
     if ch.kind != ChannelKind::Category {
         separate(&mut rows);
@@ -750,46 +938,8 @@ pub fn guild_rows(app: &App, g: GuildId) -> Vec<Row> {
             Ui::MarkGuildRead(g),
         ));
     }
-    if app.chat.is_guild_muted(g) {
-        rows.push(Row::item(
-            Icon::Bell,
-            tr("Unmute Server"),
-            Ui::MuteGuild(g, false),
-        ));
-    } else {
-        let what = tr("Server").to_lowercase();
-        for d in TIMED_MUTES {
-            rows.push(Row::item(
-                Icon::BellOff,
-                trf(
-                    tr("Mute {what} {when}"),
-                    &[("what", &what), ("when", &d.label().to_lowercase())],
-                ),
-                Ui::MuteGuildFor(g, d),
-            ));
-        }
-        rows.push(Row::item(
-            Icon::BellOff,
-            tr("Mute Server"),
-            Ui::MuteGuild(g, true),
-        ));
-    }
-    let suppressed = app.chat.suppress_everyone.contains(&g);
-    rows.push(Row::item(
-        if suppressed {
-            Icon::Check
-        } else {
-            Icon::AtSign
-        },
-        tr("Suppress @everyone"),
-        Ui::SuppressEveryone(g, !suppressed),
-    ));
-    let roles = app.chat.suppress_roles.contains(&g);
-    rows.push(Row::item(
-        if roles { Icon::Check } else { Icon::AtSign },
-        tr("Suppress All Role @mentions"),
-        Ui::SuppressRoles(g, !roles),
-    ));
+    rows.push(mute_guild_row(app, g));
+    rows.push(guild_notify_row(app, g));
     let hidden = app.hide_muted.contains(&g);
     rows.push(Row::item(
         Icon::BellOff,
@@ -829,7 +979,7 @@ mod people_tests {
     fn labels(rows: &[Row]) -> Vec<&str> {
         rows.iter()
             .filter_map(|r| match r {
-                Row::Item { label, .. } => Some(label.as_str()),
+                Row::Item { label, .. } | Row::Sub { label, .. } => Some(label.as_str()),
                 Row::Separator => None,
             })
             .collect()
@@ -875,5 +1025,85 @@ mod people_tests {
         for no in ["Message", "Block", "Note", "Add Friend"] {
             assert!(!l.contains(&no), "{no} in {l:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod submenu_tests {
+    use super::*;
+    use crate::mock;
+
+    fn app() -> App {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        a.chat.load_ready(&mock::ready());
+        a
+    }
+
+    fn subs(rows: &[Row]) -> Vec<(&str, usize)> {
+        rows.iter()
+            .filter_map(|r| match r {
+                Row::Sub { label, rows, .. } => Some((label.as_str(), rows.len())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_channel_menu_groups_muting_and_notifications_in_submenus() {
+        let app = app();
+        let rows = channel_rows(&app, mock::CH_GENERAL);
+        let s = subs(&rows);
+        assert!(
+            s.contains(&("Mute channel", MuteDuration::ALL.len())),
+            "{s:?}"
+        );
+        assert!(s.contains(&("Notification Settings", 4)), "{s:?}");
+        // No flat "Mute channel for 1 hour" left next to them.
+        assert!(!rows.iter().any(|r| matches!(
+            r,
+            Row::Item { label, .. } if label.starts_with("Mute ")
+        )));
+    }
+
+    #[test]
+    fn the_server_menu_groups_muting_and_notifications_in_submenus() {
+        let app = app();
+        let rows = guild_rows(&app, mock::GUILD_RUST);
+        let s = subs(&rows);
+        assert!(
+            s.contains(&("Mute Server", MuteDuration::ALL.len())),
+            "{s:?}"
+        );
+        assert!(s.contains(&("Notification Settings", 2)), "{s:?}");
+    }
+
+    #[test]
+    fn the_current_notification_level_is_ticked() {
+        let app = app();
+        let Row::Sub { rows, .. } = notify_row(&app, mock::CH_GENERAL) else {
+            panic!("not a submenu");
+        };
+        let ticked = rows
+            .iter()
+            .filter(|r| matches!(r, Row::Item { icon: Some(_), .. }))
+            .count();
+        assert_eq!(ticked, 1);
+    }
+
+    #[test]
+    fn a_submenu_opens_to_the_right_unless_it_would_leave_the_window() {
+        assert!(sub_fits_right(100.0, 1280.0));
+        assert!(!sub_fits_right(1280.0 - MENU_W, 1280.0));
+    }
+
+    #[test]
+    fn a_submenu_stays_level_with_its_row_and_inside_the_window() {
+        // Plenty of room: level with the row.
+        assert_eq!(placement_top(100.0, 200.0, 50.0, 800.0), 100.0);
+        // Near the bottom: lifted so its foot is inside the window.
+        let top = placement_top(400.0, 300.0, 300.0, 800.0);
+        assert!(300.0 + top + 300.0 <= 800.0);
+        // Never above the menu's top.
+        assert_eq!(placement_top(0.0, 900.0, 0.0, 800.0), 0.0);
     }
 }

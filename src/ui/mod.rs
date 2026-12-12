@@ -36,6 +36,7 @@ pub mod popups;
 pub mod profile;
 pub mod rail;
 pub mod reactions;
+mod resize_handle;
 pub mod roles;
 pub mod search;
 pub mod server_settings;
@@ -53,6 +54,7 @@ use chrono::{DateTime, Datelike, Local, TimeZone};
 use iced::widget::{column, container, row, stack, text};
 use iced::{Alignment, Element, Length, Padding};
 
+use crate::app::settings::{LocalChange, SettingsUi};
 use crate::app::{App, Message, Screen, Ui};
 use crate::net::ConnectionState;
 use crate::net::model::User;
@@ -81,6 +83,40 @@ fn divider<'a>(app: &App) -> El<'a> {
         .into()
 }
 
+/// Line and drag handle between the sidebar and the chat.
+fn sidebar_handle<'a>(app: &App, width: f32) -> El<'a> {
+    edge_handle(app, resize_handle::Side::Right, width, |w| {
+        LocalChange::SidebarWidth(w)
+    })
+}
+
+/// Line and drag handle between the chat and the member list.
+fn members_handle<'a>(app: &App, width: f32) -> El<'a> {
+    edge_handle(app, resize_handle::Side::Left, width, |w| {
+        LocalChange::MembersWidth(w)
+    })
+}
+
+fn edge_handle<'a>(
+    app: &App,
+    side: resize_handle::Side,
+    width: f32,
+    change: fn(u16) -> LocalChange,
+) -> El<'a> {
+    let p = app.theme.palette;
+    resize_handle::handle(
+        side,
+        width,
+        p.flat().then_some(p.border),
+        move |w| {
+            ui(Ui::Settings(SettingsUi::LocalPreview(change(
+                w.round().clamp(0.0, f32::from(u16::MAX)) as u16,
+            ))))
+        },
+        ui(Ui::Settings(SettingsUi::SaveLocal)),
+    )
+}
+
 pub fn view(app: &App) -> El<'_> {
     let t = &app.theme;
     let body: El<'_> = match app.screen() {
@@ -92,17 +128,30 @@ pub fn view(app: &App) -> El<'_> {
                 row![rail::view(app), divider(app), sidebar::view(app)].height(Length::Fill),
                 sidebar::user_card(app),
             ];
-            let mut r = row![left, divider(app), chat::view(app)];
+            let (sidebar_w, members_w) = (app.sidebar_width(), app.members_width());
+            let mut r = row![left, sidebar_handle(app, sidebar_w), chat::view(app)];
             if app.search.panel_visible() {
                 r = r.push(divider(app)).push(search::view(app));
             } else if app.members_open {
                 match app.view {
                     crate::app::View::Guild {
                         channel: Some(_), ..
-                    } => r = r.push(divider(app)).push(members::view(app)),
+                    } => {
+                        r = r
+                            .push(members_handle(app, members_w))
+                            .push(members::view(app));
+                    }
                     crate::app::View::Home(Some(c)) => {
                         if let Some(c) = app.chat.channels.get(&c) {
-                            r = r.push(divider(app)).push(members::dm_view(app, c));
+                            let profile =
+                                members::is_profile_panel(c, app.chat.dm_participants(c).len());
+                            r = r
+                                .push(if profile {
+                                    divider(app)
+                                } else {
+                                    members_handle(app, members_w)
+                                })
+                                .push(members::dm_view(app, c));
                         }
                     }
                     _ => {}
@@ -928,7 +977,7 @@ mod tests {
     #[test]
     fn user_panel_text_area_never_goes_negative() {
         let m = theme::Metrics::DEFAULT;
-        assert!(sidebar::panel_text_width(sidebar::card_width(&m)) > 60.0);
+        assert!(sidebar::panel_text_width(sidebar::card_width(&m, theme::SIDEBAR_W_MIN)) > 60.0);
         assert_eq!(sidebar::panel_text_width(10.0), 0.0);
     }
 }

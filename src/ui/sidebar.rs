@@ -44,7 +44,7 @@ pub fn view(app: &App) -> El<'_> {
         // The user card floats over this strip (see `user_card`).
         Space::new().height(card_reserve(&app.theme.metrics)),
     ])
-    .width(t.metrics.sidebar_width)
+    .width(app.sidebar_width())
     .height(Length::Fill)
     .style(theme::bg(p.bg_sidebar))
     .into()
@@ -229,7 +229,11 @@ fn channel_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
         } else {
             Ui::SelectChannel(c.id)
         }))
-        .style(theme::list_row(p, selected || joined));
+        .style(theme::list_row_forced(
+            p,
+            selected || joined,
+            app.hover_channel == Some(c.id),
+        ));
     let tools = if tools_shown {
         row_tools(app, c)
     } else {
@@ -558,7 +562,7 @@ fn home_entry<'a>(
     // Sidebar less gaps, padding, icon and the badge when there is one; a
     // long label ("Message Requests" + badge) shrinks a little before it is
     // cut.
-    let room = app.theme.metrics.sidebar_width - 52.0 - if badge > 0 { 28.0 } else { 0.0 };
+    let room = app.sidebar_width() - 52.0 - if badge > 0 { 28.0 } else { 0.0 };
     let size = super::fit_text_size(label, room, theme::text_px(16.0), 13.0);
     let mut r = row![
         icon(i, 22.0, color),
@@ -696,11 +700,16 @@ fn dm_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
     if mentions > 0 {
         r = r.push(mention_badge(&p, mentions, p.bg_sidebar));
     }
+    let hover = match (c.kind, c.recipients.first()) {
+        (ChannelKind::Dm, Some(u)) => Some(Hover::row(*u, Zone::DmList)),
+        _ => None,
+    };
+    let hovered = hover.is_some_and(|h| app.row_hovered(h));
     let btn: El<'a> = button(r)
         .padding(Padding::from([6, 8]))
         .width(Length::Fill)
         .on_press(ui(Ui::SelectChannel(c.id)))
-        .style(theme::list_row(p, selected))
+        .style(theme::list_row_forced(p, selected, hovered))
         .into();
     let user = match (c.kind, c.recipients.first()) {
         (ChannelKind::Dm, Some(u)) => app.chat.users.get(u),
@@ -710,7 +719,6 @@ fn dm_row<'a>(app: &'a App, c: &'a Channel, selected: bool) -> El<'a> {
         Some(u) => super::cosmetics::with_nameplate(app, u, btn),
         None => btn,
     };
-    let hover = user.map(|u| Hover::row(u.id, Zone::DmList));
     let mut area = iced::widget::mouse_area(btn).on_right_press(ui(Ui::ContextOpen(
         crate::app::context::CtxTarget::Channel(c.id),
     )));
@@ -736,8 +744,8 @@ pub fn card_reserve(m: &theme::Metrics) -> f32 {
 }
 
 /// Width of the floating user card: the rail plus the sidebar, less the gaps.
-pub fn card_width(m: &theme::Metrics) -> f32 {
-    m.rail_width + m.sidebar_width - 2.0 * m.user_card_margin
+pub fn card_width(m: &theme::Metrics, sidebar_width: f32) -> f32 {
+    m.rail_width + sidebar_width - 2.0 * m.user_card_margin
 }
 
 /// Width available to the name / status text next to the avatar.
@@ -819,7 +827,7 @@ pub fn user_card<'a>(app: &'a App) -> El<'a> {
                 .into()
         };
     let [mic, deaf] = super::voice::panel_buttons(app);
-    let avail = panel_text_width(card_width(&t.metrics));
+    let avail = panel_text_width(card_width(&t.metrics, app.sidebar_width()));
     // Clicking the avatar or name opens the status menu, like the
     // official user panel. The avatar animates while the panel's identity
     // area is hovered, like every avatar outside a profile.

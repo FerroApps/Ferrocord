@@ -13,8 +13,6 @@ use crate::app::members::{MemberListState, RowMetrics};
 use crate::app::{App, Message, Ui};
 use crate::net::model::*;
 
-pub const WIDTH: f32 = 240.0;
-
 /// Fixed row heights: the window of rows to draw (and to subscribe to)
 /// comes from the scroll offset, so a 100 000-row list costs as much as a
 /// short one.
@@ -94,7 +92,7 @@ pub fn view(app: &App) -> El<'_> {
             .style(theme::thin_scrollbar(p, false))
             .height(Length::Fill),
     ))
-    .width(WIDTH)
+    .width(app.members_width())
     .height(Length::Fill)
     .style(theme::bg(p.bg_sidebar))
     .into()
@@ -169,9 +167,23 @@ fn person_row<'a>(
 ) -> El<'a> {
     let h = Hover::row(user.id, Zone::Members);
     let content = row_face(app, user, name, color, presence, app.list_phase(h), owner);
-    iced::widget::mouse_area(cosmetics::clickable(content, user, guild))
+    let hovered = app.row_hovered(h);
+    let p = app.theme.palette;
+    let area = iced::widget::mouse_area(cosmetics::clickable(content, user, guild))
         .on_enter(Message::Ui(Ui::HoverEnter(h)))
-        .on_exit(Message::Ui(Ui::HoverLeave(h)))
+        .on_exit(Message::Ui(Ui::HoverLeave(h)));
+    // The row lights up under the pointer, like the official list.
+    container(area)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: hovered.then_some(iced::Background::Color(p.bg_hover)),
+            border: iced::Border {
+                radius: theme::Metrics::DEFAULT.radius.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
         .into()
 }
 
@@ -234,6 +246,11 @@ fn bot_tag<'a>(app: &App) -> El<'a> {
     .into()
 }
 
+/// A 1:1 DM shows the other person's profile (fixed width) instead of a list.
+pub fn is_profile_panel(c: &Channel, people: usize) -> bool {
+    matches!(c.kind, ChannelKind::Dm) && people == 1
+}
+
 /// Right-hand panel of an open DM: the other person's profile in a 1:1 DM,
 /// the participant list in a group DM.
 pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
@@ -290,7 +307,7 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
     let width = if matches!(c.kind, ChannelKind::Dm) && people.len() == 1 {
         super::profile::PANEL_W
     } else {
-        WIDTH
+        app.members_width()
     };
     container(body)
         .width(width)

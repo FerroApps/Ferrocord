@@ -753,10 +753,7 @@ fn message<'a>(
             .padding(Padding::ZERO.right(16))
             .align_right(Length::Fill)
             .align_top(Length::Fill)
-            .style(theme::bg(Color {
-                a: 0.04,
-                ..p.text_primary
-            }));
+            .style(theme::bg(p.message_hover()));
         let h = crate::app::anim::Hover::message(m.author.id, m.id);
         mouse_area(forced_hover(app.shot_bar == Some(m.id), base_el, overlay))
             .on_right_press(ui(Ui::ContextMenu(m.id)))

@@ -189,6 +189,16 @@ impl Palette {
         ..Palette::DARK
     };
 
+    /// Tint of the message under the pointer. Midnight (flat black panels)
+    /// lights the message a little more, like the official client (measured
+    /// `#111312`); the other themes keep a faint wash.
+    pub fn message_hover(&self) -> Color {
+        Color {
+            a: if self.flat() { 0.07 } else { 0.04 },
+            ..self.text_primary
+        }
+    }
+
     /// Panels share one colour (Midnight): they get 1 px borders instead of
     /// different tones.
     pub fn flat(&self) -> bool {
@@ -252,12 +262,46 @@ impl Palette {
     }
 }
 
+/// Width of the channel / DM sidebar: default (as in the official client) and
+/// the limits of the drag handle.
+pub const SIDEBAR_W_DEFAULT: f32 = 300.0;
+pub const SIDEBAR_W_MIN: f32 = 240.0;
+pub const SIDEBAR_W_MAX: f32 = 420.0;
+/// The same for the member list.
+pub const MEMBERS_W_DEFAULT: f32 = 264.0;
+pub const MEMBERS_W_MIN: f32 = 240.0;
+pub const MEMBERS_W_MAX: f32 = 360.0;
+/// Width of the strip along a panel's edge that grabs the resize drag.
+pub const RESIZE_GRIP_W: f32 = 4.0;
+/// The chat keeps at least this much room: narrow windows shrink the side
+/// panels (members first) below their chosen width.
+pub const CHAT_MIN_W: f32 = 420.0;
+
+/// The widths the sidebar and the member list are drawn at: the chosen ones,
+/// shrunk (members first, never below their minimum) so the chat keeps
+/// [`CHAT_MIN_W`] in a window `window_w` wide. `members` is 0 when the list
+/// is closed.
+pub fn fit_widths(sidebar: f32, members: f32, window_w: f32, rail: f32) -> (f32, f32) {
+    // Three 1 px dividers at most.
+    let room = window_w - rail - 3.0 - CHAT_MIN_W;
+    let mut excess = sidebar + members - room;
+    let (mut sidebar, mut members) = (sidebar, members);
+    if excess > 0.0 && members > 0.0 {
+        let cut = excess.min((members - MEMBERS_W_MIN).max(0.0));
+        members -= cut;
+        excess -= cut;
+    }
+    if excess > 0.0 {
+        sidebar -= excess.min((sidebar - SIDEBAR_W_MIN).max(0.0));
+    }
+    (sidebar, members)
+}
+
 /// Spacing scale, radii, widths and font sizes (logical pixels).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
     pub rail_width: f32,
     pub rail_icon: f32,
-    pub sidebar_width: f32,
     pub header_height: f32,
     /// Height of Ferrocord's own title bar (the system one is off).
     pub titlebar_height: f32,
@@ -286,7 +330,6 @@ impl Metrics {
     pub const DEFAULT: Metrics = Metrics {
         rail_width: 72.0,
         rail_icon: 48.0,
-        sidebar_width: 240.0,
         header_height: 48.0,
         titlebar_height: 32.0,
         user_panel_height: 56.0,
@@ -517,12 +560,20 @@ pub fn sidebar_header(p: Palette) -> impl Fn(&Theme) -> container::Style {
 /// A transparent button that shows `hover` on hover and `selected` when
 /// selected (channel rows, DM rows).
 pub fn list_row(p: Palette, selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    list_row_forced(p, selected, false)
+}
+
+/// [`list_row`] drawn as hovered when `forced` (screenshots have no pointer).
+pub fn list_row_forced(
+    p: Palette,
+    selected: bool,
+    forced: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
-        let background = match (selected, status) {
+        let hovered = forced || matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let background = match (selected, hovered) {
             (true, _) => Some(Background::Color(p.bg_selected)),
-            (false, button::Status::Hovered | button::Status::Pressed) => {
-                Some(Background::Color(p.bg_hover))
-            }
+            (false, true) => Some(Background::Color(p.bg_hover)),
             _ => None,
         };
         button::Style {
@@ -955,6 +1006,22 @@ pub fn menu_item(p: Palette, danger: bool) -> impl Fn(&Theme, button::Status) ->
             },
             ..Default::default()
         }
+    }
+}
+
+/// A menu line that opens a submenu: lit while that submenu is open, like a
+/// hovered one.
+pub fn menu_item_open(p: Palette, open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let base = menu_item(p, false);
+    move |theme, status| {
+        base(
+            theme,
+            if open {
+                button::Status::Hovered
+            } else {
+                status
+            },
+        )
     }
 }
 
@@ -1432,6 +1499,24 @@ pub fn plugin_card(p: Palette) -> impl Fn(&Theme) -> container::Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn side_panels_shrink_in_narrow_windows_and_never_below_their_minimum() {
+        let rail = Metrics::DEFAULT.rail_width;
+        // 1280 px: the default widths fit, the chat keeps well over its minimum.
+        let (s, m) = fit_widths(SIDEBAR_W_DEFAULT, MEMBERS_W_DEFAULT, 1280.0, rail);
+        assert_eq!((s, m), (SIDEBAR_W_DEFAULT, MEMBERS_W_DEFAULT));
+        assert!(1280.0 - rail - s - m - 3.0 >= 600.0);
+        // Widest choices at 1280 px: the chat still has room.
+        let (s, m) = fit_widths(SIDEBAR_W_MAX, MEMBERS_W_MAX, 1280.0, rail);
+        assert!(1280.0 - rail - s - m - 3.0 >= CHAT_MIN_W);
+        // The smallest window shrinks members first, then the sidebar.
+        let (s, m) = fit_widths(SIDEBAR_W_DEFAULT, MEMBERS_W_DEFAULT, 940.0, rail);
+        assert_eq!(m, MEMBERS_W_MIN);
+        assert!((SIDEBAR_W_MIN..=SIDEBAR_W_DEFAULT).contains(&s));
+        // A closed member list takes nothing.
+        let (s, m) = fit_widths(SIDEBAR_W_DEFAULT, 0.0, 940.0, rail);
+        assert_eq!((s, m), (SIDEBAR_W_DEFAULT, 0.0));
+    }
 
     #[test]
     fn container_styles_have_no_shadow() {

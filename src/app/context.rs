@@ -31,6 +31,8 @@ pub enum CtxTarget {
 pub struct CtxMenu {
     pub target: CtxTarget,
     pub at: Point,
+    /// Index of the row whose submenu is open.
+    pub sub: Option<usize>,
 }
 
 impl App {
@@ -57,9 +59,18 @@ impl App {
                 self.close_overlays();
                 self.profiles.popout = None;
                 self.ctx_menu = Some(CtxMenu {
+                    sub: None,
                     target,
                     at: input::cursor(),
                 });
+                Task::none()
+            }
+            Ui::MenuSub(s) => {
+                if let Some(m) = self.ctx_menu.as_mut() {
+                    m.sub = s;
+                } else if let Some(m) = self.rail.menu.as_mut() {
+                    m.sub = s;
+                }
                 Task::none()
             }
             Ui::ContextClose => {

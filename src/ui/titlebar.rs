@@ -11,6 +11,7 @@ use super::icons::{Icon, icon};
 use super::theme::{self, INTER_SEMIBOLD, Palette};
 use super::{El, initials_circle, ui};
 use crate::app::chrome::{ChromeUi, RESIZE_EDGE};
+use crate::app::friends::HomePage;
 use crate::app::panels::Popover;
 use crate::app::{App, Ui, View};
 use crate::i18n::tr;
@@ -231,7 +232,18 @@ fn title<'a>(app: &'a App, p: Palette) -> El<'a> {
             .align_y(Alignment::Center)
             .into()
     };
+    // The discovery page covers the app and has its own name.
+    if app.discover.is_some() {
+        return with_icon(
+            icon(Icon::Compass, 14.0, p.channel_icon),
+            tr("Discover").to_owned(),
+        );
+    }
     match app.view {
+        View::Home(None) if app.home_page() == Some(HomePage::Requests) => with_icon(
+            icon(Icon::Mail, 14.0, p.channel_icon),
+            tr("Message Requests").to_owned(),
+        ),
         View::Home(None) => with_icon(
             icon(Icon::Users, 14.0, p.channel_icon),
             tr("Friends").to_owned(),

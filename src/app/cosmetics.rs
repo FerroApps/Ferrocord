@@ -50,6 +50,11 @@ impl App {
         self.prefs.reduce_motion
     }
 
+    /// Whether the pointer is over this list row (its hover background).
+    pub fn row_hovered(&self, row: super::anim::Hover) -> bool {
+        self.anim.hover == Some(row)
+    }
+
     /// The phase of an avatar and decoration drawn in the list row or
     /// message `row`. Like the official client (lists, chat, DM list, the
     /// user panel), they are stills and animate only while that row is

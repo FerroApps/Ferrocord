@@ -33,7 +33,7 @@ fn right_panel_width(app: &App) -> f32 {
             }
         )
     {
-        super::members::WIDTH
+        app.members_width()
     } else {
         0.0
     }

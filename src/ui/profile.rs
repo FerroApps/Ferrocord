@@ -37,18 +37,30 @@ pub fn popout(app: &App) -> Option<(El<'_>, Point)> {
     Some((card, po.at))
 }
 
-/// Width of the 1:1 DM profile panel.
-pub const PANEL_W: f32 = 280.0;
+/// Width of the 1:1 DM profile panel, margin included.
+pub const PANEL_W: f32 = 296.0;
+/// Gap between the DM profile card and the window edges / header.
+const PANEL_MARGIN: f32 = 8.0;
+/// Corner radius of the DM profile card.
+const CARD_RADIUS: f32 = 12.0;
 
-/// The DM panel's profile: full height, banner with the friend and "..."
-/// buttons, "View Full Profile" pinned at the bottom.
+/// Fill of the DM profile card (also the ring behind the avatar).
+fn card_bg(p: &theme::Palette) -> Color {
+    p.surface
+}
+
+/// The DM panel's profile: a rounded, bordered card with a margin around it
+/// (like the official client), banner with the friend and "..." buttons,
+/// "View Full Profile" pinned at the bottom.
 pub fn panel<'a>(app: &'a App, u: &User) -> El<'a> {
     let p = app.theme.palette;
     let profile = app.profiles.get((u.id, None));
     let user = known_user(app, u.id, profile);
     let data = Card::of(app, user, profile, None);
+    // Inside the margin and the 1 px border.
+    let inner_w = PANEL_W - 2.0 * PANEL_MARGIN - 2.0;
     let scroll = super::smooth_scroll::smooth(
-        scrollable(panel_body(app, &data, PANEL_W))
+        scrollable(panel_body(app, &data, inner_w))
             .direction(scrollable::Direction::Vertical(
                 scrollable::Scrollbar::new().width(4).scroller_width(4),
             ))
@@ -71,9 +83,11 @@ pub fn panel<'a>(app: &'a App, u: &User) -> El<'a> {
     }))
     .style(theme::secondary_button(p));
     let colors = data.theme;
-    container(column![scroll, container(full).padding(16)])
-        .width(PANEL_W)
+    let card = container(column![scroll, container(full).padding(16)])
+        .width(Length::Fill)
         .height(Length::Fill)
+        .padding(1)
+        .clip(true)
         .style(move |_: &iced::Theme| container::Style {
             background: Some(match colors {
                 Some((a, b)) => Background::Gradient(Gradient::Linear(
@@ -81,10 +95,20 @@ pub fn panel<'a>(app: &'a App, u: &User) -> El<'a> {
                         .add_stop(0.0, darken(theme::from_int(a), 0.55))
                         .add_stop(1.0, darken(theme::from_int(b), 0.45)),
                 )),
-                None => Background::Color(p.bg_sidebar),
+                None => Background::Color(card_bg(&p)),
             }),
+            border: Border {
+                radius: CARD_RADIUS.into(),
+                color: p.border,
+                width: 1.0,
+            },
             ..container::Style::default()
-        })
+        });
+    container(card)
+        .width(PANEL_W)
+        .height(Length::Fill)
+        .padding(PANEL_MARGIN)
+        .style(theme::bg(p.bg_sidebar))
         .into()
 }
 
@@ -209,8 +233,8 @@ fn panel_body<'a>(app: &'a App, c: &Card<'_>, width: f32) -> El<'a> {
     let p = app.theme.palette;
     let (user, profile) = (&c.user, c.profile);
     let banner_h = banner_height(width);
-    let banner = banner_el(app, c, width, banner_h);
-    let avatar = avatar_el(app, c, p.bg_sidebar);
+    let banner = banner_el(app, c, width, banner_h, CARD_RADIUS - 1.0);
+    let avatar = avatar_el(app, c, card_bg(&p));
     let head = iced::widget::stack![
         column![banner, Space::new().height(OVERLAP)].width(Length::Fill),
         container(avatar).padding(Padding::ZERO.top(banner_h - OVERLAP).left(16)),
@@ -429,7 +453,7 @@ fn body<'a>(app: &'a App, c: &Card<'_>, width: f32, ring: Color) -> El<'a> {
     let (user, profile, guild) = (&c.user, c.profile, c.guild);
 
     let banner_h = banner_height(width);
-    let banner = banner_el(app, c, width, banner_h);
+    let banner = banner_el(app, c, width, banner_h, 0.0);
     let avatar = avatar_el(app, c, ring);
     let head = iced::widget::stack![
         column![banner, Space::new().height(OVERLAP)].width(Length::Fill),
@@ -581,7 +605,7 @@ fn body<'a>(app: &'a App, c: &Card<'_>, width: f32, ring: Color) -> El<'a> {
 }
 
 /// Banner image, or the accent colour when there is none.
-fn banner_el<'a>(app: &'a App, c: &Card<'_>, width: f32, banner_h: f32) -> El<'a> {
+fn banner_el<'a>(app: &'a App, c: &Card<'_>, width: f32, banner_h: f32, top_radius: f32) -> El<'a> {
     let p = app.theme.palette;
     let profile = c.profile;
     let banner_anim = profile.and_then(|pr| app.banner_anim(pr));
@@ -590,6 +614,7 @@ fn banner_el<'a>(app: &'a App, c: &Card<'_>, width: f32, banner_h: f32) -> El<'a
             .width(Length::Fill)
             .height(banner_h)
             .content_fit(iced::ContentFit::Fill)
+            .border_radius(iced::border::top(top_radius))
             .into()
     } else if let Some(a) = banner_anim {
         let (epoch, playing) = app.anim_clock(Phase::Popout);
@@ -602,6 +627,7 @@ fn banner_el<'a>(app: &'a App, c: &Card<'_>, width: f32, banner_h: f32) -> El<'a
                 .width(Length::Fill)
                 .height(banner_h)
                 .content_fit(iced::ContentFit::Fill)
+                .border_radius(iced::border::top(top_radius))
                 .into(),
             None => {
                 let color = c
@@ -612,7 +638,14 @@ fn banner_el<'a>(app: &'a App, c: &Card<'_>, width: f32, banner_h: f32) -> El<'a
                 container(Space::new())
                     .width(Length::Fill)
                     .height(banner_h)
-                    .style(theme::bg(color))
+                    .style(move |_: &iced::Theme| container::Style {
+                        background: Some(Background::Color(color)),
+                        border: Border {
+                            radius: iced::border::top(top_radius),
+                            ..Border::default()
+                        },
+                        ..container::Style::default()
+                    })
                     .into()
             }
         }

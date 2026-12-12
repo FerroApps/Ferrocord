@@ -372,6 +372,11 @@ pub struct LocalSettings {
     /// Use the system's title bar instead of Ferrocord's own (on by
     /// default in Linux, off in Windows).
     pub system_titlebar: bool,
+    /// Width of the channel / DM sidebar in px, dragged from its edge
+    /// (240..=420).
+    pub sidebar_width: u16,
+    /// Width of the member list in px, dragged from its edge (240..=360).
+    pub members_width: u16,
 }
 
 impl Default for LocalSettings {
@@ -395,10 +400,16 @@ impl Default for LocalSettings {
             notify_reactions: false,
             notify_read_aloud: false,
             system_titlebar: super::chrome::system_titlebar_default(),
+            sidebar_width: crate::ui::theme::SIDEBAR_W_DEFAULT as u16,
+            members_width: crate::ui::theme::MEMBERS_W_DEFAULT as u16,
         }
     }
 }
 
+const SIDEBAR_MIN: u16 = crate::ui::theme::SIDEBAR_W_MIN as u16;
+const SIDEBAR_MAX: u16 = crate::ui::theme::SIDEBAR_W_MAX as u16;
+const MEMBERS_MIN: u16 = crate::ui::theme::MEMBERS_W_MIN as u16;
+const MEMBERS_MAX: u16 = crate::ui::theme::MEMBERS_W_MAX as u16;
 pub const CHAT_FONT_SIZES: [u8; 7] = [12, 14, 15, 16, 18, 20, 24];
 pub const ZOOM_LEVELS: [u16; 9] = [50, 67, 75, 80, 90, 100, 110, 125, 150];
 
@@ -421,6 +432,8 @@ impl LocalSettings {
         self.accent = self.accent.map(|c| c.min(0xFF_FFFF));
         self.group_spacing = self.group_spacing.min(24);
         self.tts_rate = self.tts_rate.clamp(50, 200);
+        self.sidebar_width = self.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.members_width = self.members_width.clamp(MEMBERS_MIN, MEMBERS_MAX);
         self
     }
 }
@@ -446,6 +459,8 @@ pub enum LocalChange {
     NotifyReactions(bool),
     NotifyReadAloud(bool),
     SystemTitlebar(bool),
+    SidebarWidth(u16),
+    MembersWidth(u16),
 }
 
 impl LocalSettings {
@@ -469,6 +484,12 @@ impl LocalSettings {
             LocalChange::NotifyReactions(v) => self.notify_reactions = v,
             LocalChange::NotifyReadAloud(v) => self.notify_read_aloud = v,
             LocalChange::SystemTitlebar(v) => self.system_titlebar = v,
+            LocalChange::SidebarWidth(v) => {
+                self.sidebar_width = v.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+            }
+            LocalChange::MembersWidth(v) => {
+                self.members_width = v.clamp(MEMBERS_MIN, MEMBERS_MAX);
+            }
         }
         *self = self.clone().clamped();
     }
@@ -1099,6 +1120,36 @@ impl App {
     /// Message text size in px ("Chat font scaling").
     pub fn chat_font(&self) -> f32 {
         f32::from(self.settings.local.chat_font)
+    }
+    /// The widths the sidebar and the member list are drawn at: the chosen
+    /// ones (dragged from their edges), shrunk in a narrow window so the chat
+    /// keeps its room. The member width is 0 while that list is closed.
+    pub fn column_widths(&self) -> (f32, f32) {
+        let l = &self.settings.local;
+        crate::ui::theme::fit_widths(
+            f32::from(l.sidebar_width),
+            if self.members_open {
+                f32::from(l.members_width)
+            } else {
+                0.0
+            },
+            super::input::window_size().width,
+            self.theme.metrics.rail_width,
+        )
+    }
+    pub fn sidebar_width(&self) -> f32 {
+        self.column_widths().0
+    }
+    /// Width of the member list as chosen (also while it is closed).
+    pub fn members_width(&self) -> f32 {
+        let l = &self.settings.local;
+        let (_, m) = crate::ui::theme::fit_widths(
+            f32::from(l.sidebar_width),
+            f32::from(l.members_width),
+            super::input::window_size().width,
+            self.theme.metrics.rail_width,
+        );
+        m
     }
     /// Window scale factor ("Zoom level").
     pub fn zoom(&self) -> f32 {
@@ -1887,6 +1938,30 @@ mod tests {
             .set_meta(LOCAL_KEY, &serde_json::to_string(&l).unwrap())
             .unwrap();
         assert_eq!(LocalSettings::load(&store).system_titlebar, want);
+    }
+
+    #[test]
+    fn column_widths_are_kept_in_range_and_in_the_local_preferences() {
+        // Older saves have no such keys: the defaults of the official client.
+        let old: LocalSettings = serde_json::from_str(r#"{"zoom": 110}"#).unwrap();
+        assert_eq!((old.sidebar_width, old.members_width), (300, 264));
+        let mut l = LocalSettings::default();
+        l.apply(LocalChange::SidebarWidth(5000));
+        l.apply(LocalChange::MembersWidth(10));
+        assert_eq!((l.sidebar_width, l.members_width), (420, 240));
+        l.apply(LocalChange::SidebarWidth(330));
+        l.apply(LocalChange::MembersWidth(300));
+        let store = crate::store::Store::open(None).unwrap();
+        store
+            .set_meta(LOCAL_KEY, &serde_json::to_string(&l).unwrap())
+            .unwrap();
+        let back = LocalSettings::load(&store);
+        assert_eq!((back.sidebar_width, back.members_width), (330, 300));
+        // Hand-edited values on disk are clamped on load.
+        let wild: LocalSettings =
+            serde_json::from_str(r#"{"sidebar_width": 1, "members_width": 9999}"#).unwrap();
+        let wild = wild.clamped();
+        assert_eq!((wild.sidebar_width, wild.members_width), (240, 360));
     }
 
     #[test]
