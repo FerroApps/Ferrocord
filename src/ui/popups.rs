@@ -164,16 +164,24 @@ fn gif_picker<'a>(app: &'a App, gp: &'a crate::app::gifs::GifPicker) -> El<'a> {
         Some(GifPage::Trending) => Some(tr("Trending GIFs")),
     };
 
-    use crate::app::gif_anim::{GAP, GRID_ID, TILE_W};
+    use crate::app::gif_anim::{GAP, GRID_ID, TILE_W, masonry};
     let tile_w = TILE_W;
+    // Scrolling reaches `update` only when the tiles near the view change.
+    let tiles = std::rc::Rc::new(masonry(&app.picker_grid(), TILE_W, GAP));
+    let before = app.gif_anims.scroll_y;
     let scroll = |content: El<'a>| -> El<'a> {
+        let tiles = tiles.clone();
         super::smooth_scroll::smooth(
             scrollable(container(content).padding(Padding::from([0, 8])))
                 .id(iced::widget::Id::new(GRID_ID))
                 .direction(scrollable::Direction::Vertical(
                     scrollable::Scrollbar::new().width(4).scroller_width(4),
                 ))
-                .on_scroll(|v| Message::Ui(Ui::GifScrolled(v.absolute_offset().y)))
+                .on_scroll_maybe(move |v| {
+                    let y = v.absolute_offset().y;
+                    crate::app::scroll_notify::gifs_changed(&tiles, before, y)
+                        .then_some(Message::Ui(Ui::GifScrolled(y)))
+                })
                 .style(theme::thin_scrollbar(p, false))
                 .height(Length::Fill),
         )

@@ -4,6 +4,7 @@ mod access;
 pub mod anim_image;
 pub mod audio;
 mod avatar_crop;
+pub mod bench;
 pub mod channel_admin;
 mod channel_settings;
 pub mod chat;
