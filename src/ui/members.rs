@@ -228,10 +228,10 @@ pub fn dm_view<'a>(app: &'a App, c: &Channel) -> El<'a> {
                         trf(tr("Members \u{2014} {count}"), &[("count", &people.len())])
                             .to_uppercase(),
                     )
-                        .size(12)
-                        .font(INTER_SEMIBOLD)
-                        .color(p.text_muted)
-                        .wrapping(text::Wrapping::None),
+                    .size(12)
+                    .font(INTER_SEMIBOLD)
+                    .color(p.text_muted)
+                    .wrapping(text::Wrapping::None),
                 )
                 .padding(Padding::from([0, 8]).top(4).bottom(4))
             ]

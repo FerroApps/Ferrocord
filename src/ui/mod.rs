@@ -594,9 +594,7 @@ pub fn format_time(ms: u64) -> String {
 
 /// Day divider label ("November 18, 2026").
 pub fn format_day(ms: u64) -> String {
-    local(ms)
-        .map(|t| date_long(&t))
-        .unwrap_or_default()
+    local(ms).map(|t| date_long(&t)).unwrap_or_default()
 }
 
 const MONTHS_ES: [&str; 12] = [

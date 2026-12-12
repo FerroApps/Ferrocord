@@ -455,15 +455,11 @@ fn message<'a>(
     } else if let Some(s) = app.selecting(m.id) {
         body = body.push(select_box(app, s));
     } else if !m.content.is_empty() && (!m.content_is_gif_link() || !app.show_embeds()) {
-        let content = markdown::render(app, m.id, &m.content, base, app.chat_font());
-        if m.edited {
-            body = body.push(column![
-                content,
-                text(tr("(edited)")).size(10).color(p.text_muted)
-            ]);
+        body = body.push(if m.edited {
+            markdown::render_marked(app, m.id, &m.content, base, app.chat_font(), tr("(edited)"))
         } else {
-            body = body.push(content);
-        }
+            markdown::render(app, m.id, &m.content, base, app.chat_font())
+        });
     }
     if let Some(f) = forwarded {
         body = body.push(f);

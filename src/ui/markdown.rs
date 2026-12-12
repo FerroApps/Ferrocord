@@ -84,6 +84,69 @@ pub fn render<'a>(app: &'a App, msg: MessageId, content: &str, base: Color, size
     blocks_view(&ctx, blocks, style)
 }
 
+/// [`render`] with `mark` (the "(edited)" note) at the end of the last line,
+/// small and muted, like the official client. When the message does not end
+/// in a plain paragraph, the mark goes on a line of its own.
+pub fn render_marked<'a>(
+    app: &'a App,
+    msg: MessageId,
+    content: &str,
+    base: Color,
+    size: f32,
+    mark: &str,
+) -> El<'a> {
+    let p = app.theme.palette;
+    let blocks = app.parsed_markdown(msg, content);
+    let blocks: &[Block] = &blocks;
+    let own_line = |body: El<'a>| -> El<'a> {
+        column![body, text(mark.to_owned()).size(10).color(p.text_muted)].into()
+    };
+    let Some((Block::Paragraph(v), rest)) = blocks.split_last() else {
+        return own_line(render(app, msg, content, base, size));
+    };
+    let has_emoji_image = v.iter().any(|i| {
+        matches!(i, Inline::Emoji { id, .. }
+            if app.image(&crate::app::emoji_url(&app.cfg.cdn_url, *id)).is_some())
+    });
+    if has_emoji_image || is_emoji_only(blocks) {
+        return own_line(render(app, msg, content, base, size));
+    }
+    let ctx = Ctx {
+        app,
+        msg,
+        guild: app
+            .open_channel()
+            .and_then(|c| app.chat.channels.get(&c))
+            .and_then(|c| c.guild_id),
+        revealed: app.revealed_spoilers.contains(&msg) || app.spoilers_revealed(app.open_channel()),
+    };
+    let style = Style {
+        bold: false,
+        italic: false,
+        underline: false,
+        strike: false,
+        size,
+        color: base,
+        spoiler_hidden: false,
+    };
+    let mut spans: Vec<Span<'a, Ui, Font>> = Vec::new();
+    inline(&ctx, v, style, None, &mut spans);
+    spans.push(span(format!(" {mark}")).size(10.0).color(p.text_muted));
+    let last: El<'a> = rich_text(spans)
+        .size(size)
+        .on_link_click(Message::Ui)
+        .width(Length::Fill)
+        .into();
+    if rest.is_empty() {
+        last
+    } else {
+        column![blocks_view(&ctx, rest, style), last]
+            .spacing(4)
+            .width(Length::Fill)
+            .into()
+    }
+}
+
 fn blocks_view<'a>(ctx: &Ctx<'a>, blocks: &[Block], style: Style) -> El<'a> {
     let p = ctx.app.theme.palette;
     let mut col = column![].spacing(4).width(Length::Fill);

@@ -189,7 +189,10 @@ pub static ES: &[(&str, &str)] = &[
         "This is the beginning of your direct message history with {user}.",
         "Este es el inicio de tu historial de mensajes directos con {user}.",
     ),
-    ("Welcome to #{channel}!", "¡Te damos la bienvenida a #{channel}!"),
+    (
+        "Welcome to #{channel}!",
+        "¡Te damos la bienvenida a #{channel}!",
+    ),
     (
         "This is the start of the #{channel} channel.",
         "Aquí empieza el canal #{channel}.",
