@@ -1,26 +1,42 @@
 //! Views: pure functions `&App -> Element<Message>`.
 
+mod access;
 pub mod anim_image;
+pub mod audio;
+mod avatar_crop;
 pub mod channel_admin;
+mod channel_settings;
 pub mod chat;
 pub mod clock;
+mod color_picker;
+pub mod components;
+pub mod compose;
+pub mod compose_preview;
 pub mod context_menu;
 pub mod cosmetics;
+pub mod dms;
 pub mod embeds;
 pub mod emoji_font;
 pub mod frame_stats;
 pub mod friends;
+pub mod guild_settings;
 pub mod icons;
 pub mod lightbox;
+pub mod link_cards;
 pub mod login;
 pub mod markdown;
 pub mod members;
+mod message_actions;
+mod own_profile;
+pub mod people;
 pub mod plugins;
+pub mod poll;
 pub mod popovers;
 pub mod popups;
 pub mod profile;
 pub mod rail;
 pub mod reactions;
+mod resize_handle;
 pub mod roles;
 pub mod search;
 pub mod server_settings;
@@ -29,6 +45,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod smooth_scroll;
 pub mod theme;
+pub mod titlebar;
 pub mod video;
 pub mod voice;
 
@@ -37,6 +54,7 @@ use chrono::{DateTime, Datelike, Local, TimeZone};
 use iced::widget::{column, container, row, stack, text};
 use iced::{Alignment, Element, Length, Padding};
 
+use crate::app::settings::{LocalChange, SettingsUi};
 use crate::app::{App, Message, Screen, Ui};
 use crate::net::ConnectionState;
 use crate::net::model::User;
@@ -50,23 +68,90 @@ pub fn view_window(app: &App, _window: iced::window::Id) -> El<'_> {
     view(app)
 }
 
+/// 1 px line between two panels. Only drawn where the panels share one
+/// colour (Midnight); otherwise a zero-width slot, so the tree keeps its shape.
+fn divider<'a>(app: &App) -> El<'a> {
+    let p = app.theme.palette;
+    let flat = p.flat();
+    container(text(""))
+        .width(if flat { 1.0 } else { 0.0 })
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: flat.then_some(iced::Background::Color(p.border)),
+            ..Default::default()
+        })
+        .into()
+}
+
+/// Line and drag handle between the sidebar and the chat.
+fn sidebar_handle<'a>(app: &App, width: f32) -> El<'a> {
+    edge_handle(app, resize_handle::Side::Right, width, |w| {
+        LocalChange::SidebarWidth(w)
+    })
+}
+
+/// Line and drag handle between the chat and the member list.
+fn members_handle<'a>(app: &App, width: f32) -> El<'a> {
+    edge_handle(app, resize_handle::Side::Left, width, |w| {
+        LocalChange::MembersWidth(w)
+    })
+}
+
+fn edge_handle<'a>(
+    app: &App,
+    side: resize_handle::Side,
+    width: f32,
+    change: fn(u16) -> LocalChange,
+) -> El<'a> {
+    let p = app.theme.palette;
+    resize_handle::handle(
+        side,
+        width,
+        p.flat().then_some(p.border),
+        move |w| {
+            ui(Ui::Settings(SettingsUi::LocalPreview(change(
+                w.round().clamp(0.0, f32::from(u16::MAX)) as u16,
+            ))))
+        },
+        ui(Ui::Settings(SettingsUi::SaveLocal)),
+    )
+}
+
 pub fn view(app: &App) -> El<'_> {
     let t = &app.theme;
     let body: El<'_> = match app.screen() {
         Screen::Splash => splash(t),
         Screen::Login => login::view(app),
         Screen::Main => {
-            let mut r = row![rail::view(app), sidebar::view(app), chat::view(app)];
+            // The user card floats over the foot of the rail and the sidebar.
+            let left = stack![
+                row![rail::view(app), divider(app), sidebar::view(app)].height(Length::Fill),
+                sidebar::user_card(app),
+            ];
+            let (sidebar_w, members_w) = (app.sidebar_width(), app.members_width());
+            let mut r = row![left, sidebar_handle(app, sidebar_w), chat::view(app)];
             if app.search.panel_visible() {
-                r = r.push(search::view(app));
+                r = r.push(divider(app)).push(search::view(app));
             } else if app.members_open {
                 match app.view {
                     crate::app::View::Guild {
                         channel: Some(_), ..
-                    } => r = r.push(members::view(app)),
+                    } => {
+                        r = r
+                            .push(members_handle(app, members_w))
+                            .push(members::view(app));
+                    }
                     crate::app::View::Home(Some(c)) => {
                         if let Some(c) = app.chat.channels.get(&c) {
-                            r = r.push(members::dm_view(app, c));
+                            let profile =
+                                members::is_profile_panel(c, app.chat.dm_participants(c).len());
+                            r = r
+                                .push(if profile {
+                                    divider(app)
+                                } else {
+                                    members_handle(app, members_w)
+                                })
+                                .push(members::dm_view(app, c));
                         }
                     }
                     _ => {}
@@ -91,9 +176,20 @@ pub fn view(app: &App) -> El<'_> {
     } else {
         empty()
     };
-    let content: El<'_> = column![column![banner, update_banner], body].into();
+    // The room for the title bar is the first thing in the first column, so
+    // the body keeps its place in the tree.
+    // Outside the main screen (login) the bar floats over the page's own
+    // background, like Discord's, so it takes no room.
+    let bar_room: El<'_> = iced::widget::Space::new()
+        .height(if app.screen() == Screen::Main {
+            app.titlebar_height()
+        } else {
+            0.0
+        })
+        .into();
+    let content: El<'_> = column![column![bar_room, banner, update_banner], body].into();
     if app.screen() != Screen::Main {
-        return container(content)
+        return container(stack![content, titlebar::bar(app), titlebar::frame(app)])
             .width(Length::Fill)
             .height(Length::Fill)
             .style(theme::bg(t.palette.bg_app))
@@ -103,11 +199,17 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(content);
     layers.push(servers::discover(app).unwrap_or_else(empty));
     layers.extend(popups::layers(app));
-    layers.push(voice::user_menu(app).unwrap_or_else(empty));
+    layers.push(
+        voice::user_menu(app)
+            .or_else(|| voice::details_popup(app))
+            .unwrap_or_else(empty),
+    );
     layers.push(voice::incoming_overlay(app).unwrap_or_else(empty));
     layers.push(servers::add_server(app).unwrap_or_else(empty));
     layers.push(servers::folder_dialog(app).unwrap_or_else(empty));
     layers.push(reactions::dialog(app).unwrap_or_else(empty));
+    layers.push(message_actions::dialog(app).unwrap_or_else(empty));
+    layers.push(compose::dialog(app).unwrap_or_else(empty));
     layers.push(friends::switcher(app).unwrap_or_else(empty));
     layers.push(if app.settings_open {
         settings::view(app)
@@ -117,7 +219,13 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(server_settings::screen(app).unwrap_or_else(empty));
     layers.push(server_settings::dialog(app).unwrap_or_else(empty));
     layers.push(channel_admin::view(app).unwrap_or_else(empty));
-    layers.push(roles::dialog(app).unwrap_or_else(empty));
+    layers.push(
+        roles::dialog(app)
+            .or_else(|| people::dialog(app))
+            .or_else(|| dms::dialog(app))
+            .or_else(|| avatar_crop::dialog(app))
+            .unwrap_or_else(empty),
+    );
     layers.push(match &app.pending_link {
         Some(url) => leave_dialog(t, url),
         None => empty(),
@@ -125,6 +233,10 @@ pub fn view(app: &App) -> El<'_> {
     layers.push(lightbox::view(app).unwrap_or_else(empty));
     layers.push(lightbox::menu(app).unwrap_or_else(empty));
     layers.push(video::fullscreen(app).unwrap_or_else(empty));
+    // Always on top: the bar stays usable under dialogs, and the window edges
+    // keep their grips.
+    layers.push(titlebar::bar(app));
+    layers.push(titlebar::frame(app));
     container(stack(layers))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -132,12 +244,13 @@ pub fn view(app: &App) -> El<'_> {
         .into()
 }
 
-/// Base content + discover page + popup slots + voice user menu + incoming
-/// call + add-server dialog + folder dialog + reactions dialog +
+/// Base content + discover page + popup slots + voice popups + incoming
+/// call + add-server dialog + folder dialog + reactions dialog + message
+/// action dialog + message box dialog +
 /// conversation switcher + settings + server settings + admin dialog +
 /// channel dialog + role/member dialog + link dialog + image viewer +
-/// image menu + full-screen video.
-pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 10 + 1 + 1 + 1;
+/// image menu + full-screen video + title bar + window edges.
+pub const LAYER_SLOTS: usize = 1 + 1 + popups::SLOTS + 2 + 12 + 1 + 1 + 1 + 2;
 
 /// Approximate advance width of `c` in Inter, in em.
 fn glyph_em(c: char) -> f32 {
@@ -156,6 +269,17 @@ fn glyph_em(c: char) -> f32 {
 /// `max_px` at `size` (semi-bold text is a little wider). iced has no text
 /// ellipsis, so views use this inside fixed-width areas (and clip as a
 /// safety net). The estimate errs on the short side.
+/// The largest size from `size` down to `min` (in 0.5 px steps) at which `s`
+/// fits in `max_px`; `min` if none does (then `ellipsize` cuts it).
+pub fn fit_text_size(s: &str, max_px: f32, size: f32, min: f32) -> f32 {
+    let em: f32 = s.chars().map(glyph_em).sum();
+    let mut px = size;
+    while px > min && em * px > max_px {
+        px -= 0.5;
+    }
+    px.max(min)
+}
+
 pub fn ellipsize(s: &str, max_px: f32, size: f32, semibold: bool) -> String {
     let scale = size * if semibold { 1.06 } else { 1.0 };
     let width = |s: &str| s.chars().map(glyph_em).sum::<f32>() * scale;
@@ -528,6 +652,16 @@ pub fn mention_badge<'a>(p: &Palette, count: u32, border: iced::Color) -> El<'a>
     .into()
 }
 
+/// Largest box of an attachment or a bare image / GIF / video in a message
+/// (the official client's: 550 x 400). Embed cards keep 400 x 300.
+pub const MEDIA_MAX_W: u32 = 550;
+pub const MEDIA_MAX_H: u32 = 400;
+
+/// [`fit_size`] into the message media box; never enlarges.
+pub fn fit_media(w: u32, h: u32) -> (u32, u32) {
+    fit_size(w, h, MEDIA_MAX_W, MEDIA_MAX_H)
+}
+
 /// Fits (w, h) into (max_w, max_h) preserving aspect ratio.
 pub fn fit_size(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     if w == 0 || h == 0 {
@@ -553,7 +687,7 @@ pub fn format_timestamp(ms: u64, now_ms: u64) -> String {
     match days {
         0 => trf(tr("Today at {time}"), &[("time", &time)]),
         1 => trf(tr("Yesterday at {time}"), &[("time", &time)]),
-        _ => format!("{} {time}", t.format("%m/%d/%Y")),
+        _ => format!("{} {time}", date_numeric(&t)),
     }
 }
 
@@ -566,9 +700,101 @@ pub fn format_time(ms: u64) -> String {
 
 /// Day divider label ("November 18, 2026").
 pub fn format_day(ms: u64) -> String {
-    local(ms)
-        .map(|t| t.format("%B %-d, %Y").to_string())
-        .unwrap_or_default()
+    local(ms).map(|t| date_long(&t)).unwrap_or_default()
+}
+
+const MONTHS_ES: [&str; 12] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+];
+const MONTHS_ES_SHORT: [&str; 12] = [
+    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
+];
+const DAYS_ES: [&str; 7] = [
+    "lunes",
+    "martes",
+    "miércoles",
+    "jueves",
+    "viernes",
+    "sábado",
+    "domingo",
+];
+
+fn is_es() -> bool {
+    crate::i18n::lang() == crate::i18n::Lang::Es
+}
+
+/// "12/08/2026" in English, "08/12/2026" (day first) in Spanish.
+pub fn date_numeric<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if is_es() {
+        t.format("%d/%m/%Y").to_string()
+    } else {
+        t.format("%m/%d/%Y").to_string()
+    }
+}
+
+/// "December 9, 2026" / "9 de diciembre de 2026".
+pub fn date_long<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if is_es() {
+        let m = MONTHS_ES[t.month0() as usize];
+        format!("{} de {m} de {}", t.day(), t.year())
+    } else {
+        t.format("%B %-d, %Y").to_string()
+    }
+}
+
+/// "Dec 9, 2026" / "9 dic 2026".
+pub fn date_short<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if is_es() {
+        let m = MONTHS_ES_SHORT[t.month0() as usize];
+        format!("{} {m} {}", t.day(), t.year())
+    } else {
+        t.format("%b %-d, %Y").to_string()
+    }
+}
+
+/// "Dec 2026" / "dic 2026".
+pub fn date_month_year<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if is_es() {
+        format!("{} {}", MONTHS_ES_SHORT[t.month0() as usize], t.year())
+    } else {
+        t.format("%b %Y").to_string()
+    }
+}
+
+/// "Wednesday, December 9, 2026" / "miércoles, 9 de diciembre de 2026".
+fn date_full<Tz: TimeZone>(t: &DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if is_es() {
+        let d = DAYS_ES[t.weekday().num_days_from_monday() as usize];
+        format!("{d}, {}", date_long(t))
+    } else {
+        t.format("%A, %B %-d, %Y").to_string()
+    }
 }
 
 pub fn same_day(a_ms: u64, b_ms: u64) -> bool {
@@ -586,11 +812,11 @@ pub fn format_discord_timestamp(unix: i64, style: char, now_ms: u64) -> String {
     match style {
         't' => t.format(clock::hm()).to_string(),
         'T' => t.format(clock::hms()).to_string(),
-        'd' => t.format("%m/%d/%Y").to_string(),
-        'D' => t.format("%B %-d, %Y").to_string(),
-        'F' => format!("{} {}", t.format("%A, %B %-d, %Y"), t.format(clock::hm())),
+        'd' => date_numeric(&t),
+        'D' => date_long(&t),
+        'F' => format!("{} {}", date_full(&t), t.format(clock::hm())),
         'R' => relative(unix * 1000 - now_ms as i64),
-        _ => format!("{} {}", t.format("%B %-d, %Y"), t.format(clock::hm())),
+        _ => format!("{} {}", date_long(&t), t.format(clock::hm())),
     }
 }
 
@@ -670,6 +896,9 @@ mod tests {
         assert_eq!(fit_size(800, 450, 400, 300), (400, 225));
         assert_eq!(fit_size(100, 100, 400, 300), (100, 100));
         assert_eq!(fit_size(300, 1200, 400, 300), (75, 300));
+        assert_eq!(fit_media(1920, 1080), (550, 309));
+        assert_eq!(fit_media(300, 1200), (100, 400));
+        assert_eq!(fit_media(215, 172), (215, 172));
     }
 
     #[test]
@@ -680,6 +909,16 @@ mod tests {
         assert!(format_timestamp(now - 10 * 86_400_000, now).contains('/'));
         assert_eq!(relative(-5 * 60_000), "5 minutes ago");
         assert_eq!(relative(3_600_000), "in 1 hour");
+    }
+
+    #[test]
+    fn month_and_year() {
+        let t = Local
+            .with_ymd_and_hms(2026, 12, 9, 12, 0, 0)
+            .single()
+            .unwrap();
+        let s = date_month_year(&t);
+        assert!(s == "Dec 2026" || s == "dic 2026", "{s}");
     }
 
     #[test]
@@ -737,7 +976,8 @@ mod tests {
 
     #[test]
     fn user_panel_text_area_never_goes_negative() {
-        assert!(sidebar::panel_text_width(240.0) > 60.0);
+        let m = theme::Metrics::DEFAULT;
+        assert!(sidebar::panel_text_width(sidebar::card_width(&m, theme::SIDEBAR_W_MIN)) > 60.0);
         assert_eq!(sidebar::panel_text_width(10.0), 0.0);
     }
 }

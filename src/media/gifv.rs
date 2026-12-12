@@ -42,6 +42,9 @@ pub struct FrameSpec {
     pub max_frames: u32,
     /// RGBA bytes kept at most (all frames together).
     pub max_bytes: u64,
+    /// How far frames may be shrunk below the fitted size (percent of its
+    /// sides) so a long clip keeps its frame rate; 100 never shrinks.
+    pub min_scale: u32,
 }
 
 impl FrameSpec {
@@ -49,26 +52,49 @@ impl FrameSpec {
     pub fn to_args(self) -> Vec<String> {
         vec![
             FRAMES_FLAG.into(),
-            format!("{}x{}", self.max_w, self.max_h),
+            format!("{}x{}@{}", self.max_w, self.max_h, self.min_scale),
             self.max_frames.to_string(),
             self.max_bytes.to_string(),
         ]
     }
 
-    /// Parses what follows [`FRAMES_FLAG`]: `<w>x<h> <frames> <bytes>`.
+    /// Parses what follows [`FRAMES_FLAG`]: `<w>x<h>@<pct> <frames> <bytes>`.
     pub fn parse(box_: &str, frames: &str, bytes: &str) -> Option<FrameSpec> {
-        let (w, h) = box_.split_once('x')?;
+        let (size, pct) = box_.split_once('@')?;
+        let (w, h) = size.split_once('x')?;
         let spec = FrameSpec {
             max_w: w.parse().ok()?,
             max_h: h.parse().ok()?,
             max_frames: frames.parse().ok()?,
             max_bytes: bytes.parse().ok()?,
+            min_scale: pct.parse().ok()?,
         };
         let sane = (1..=proto::MAX_DIM).contains(&spec.max_w)
             && (1..=proto::MAX_DIM).contains(&spec.max_h)
             && (2..=1000).contains(&spec.max_frames)
-            && spec.max_bytes > 0;
+            && spec.max_bytes > 0
+            && (1..=100).contains(&spec.min_scale);
         sane.then_some(spec)
+    }
+
+    /// The frame size for a clip of `frames` pictures lasting
+    /// `duration_ms` that would be decoded at `w` x `h`: smaller when that
+    /// is what it takes to keep them all within the byte budget, but never
+    /// below [`FrameSpec::min_scale`].
+    pub fn frame_size(self, w: u32, h: u32, frames: u64, duration_ms: u64) -> (u32, u32) {
+        // Only what the sampler could keep needs room.
+        let mut wanted = frames.min(u64::from(self.max_frames));
+        if duration_ms > 0 {
+            wanted = wanted.min(duration_ms.min(MAX_SPAN_MS).div_ceil(MIN_GAP_MS));
+        }
+        let need = wanted * u64::from(w) * u64::from(h) * 4;
+        if need <= self.max_bytes {
+            return (w, h);
+        }
+        let floor = f64::from(self.min_scale.min(100)) / 100.0;
+        let s = (self.max_bytes as f64 / need as f64).sqrt().max(floor);
+        let side = |v: u32| ((f64::from(v) * s) as u32).max(1);
+        (side(w), side(h))
     }
 }
 
@@ -271,6 +297,7 @@ mod tests {
         max_h: 300,
         max_frames: 48,
         max_bytes: 6 * 1024 * 1024,
+        min_scale: 100,
     };
 
     #[test]
@@ -278,11 +305,14 @@ mod tests {
         let a = SPEC.to_args();
         assert_eq!(a[0], FRAMES_FLAG);
         assert_eq!(FrameSpec::parse(&a[1], &a[2], &a[3]), Some(SPEC));
-        assert_eq!(FrameSpec::parse("400", "48", "1"), None);
-        assert_eq!(FrameSpec::parse("0x300", "48", "1"), None);
-        assert_eq!(FrameSpec::parse("400x300", "1", "1"), None);
-        assert_eq!(FrameSpec::parse("400x300", "48", "0"), None);
-        assert_eq!(FrameSpec::parse("99999x1", "48", "1"), None);
+        assert_eq!(FrameSpec::parse("400@100", "48", "1"), None);
+        assert_eq!(FrameSpec::parse("400x300", "48", "1"), None);
+        assert_eq!(FrameSpec::parse("400x300@0", "48", "1"), None);
+        assert_eq!(FrameSpec::parse("400x300@101", "48", "1"), None);
+        assert_eq!(FrameSpec::parse("0x300@100", "48", "1"), None);
+        assert_eq!(FrameSpec::parse("400x300@100", "1", "1"), None);
+        assert_eq!(FrameSpec::parse("400x300@100", "48", "0"), None);
+        assert_eq!(FrameSpec::parse("99999x1@100", "48", "1"), None);
     }
 
     /// Feeds pictures every `step` ms up to `dur` and returns the kept times.
@@ -320,6 +350,27 @@ mod tests {
         let allowed = (SPEC.max_bytes / frame) as usize;
         assert_eq!(kept.len(), allowed);
         assert!(*kept.last().unwrap() > 8_000, "covers the clip: {kept:?}");
+    }
+
+    #[test]
+    fn frames_shrink_only_as_far_as_the_frame_rate_needs() {
+        let spec = FrameSpec {
+            min_scale: 66,
+            ..SPEC
+        };
+        // 40 frames of 200x100 fit as they are.
+        assert_eq!(spec.frame_size(200, 100, 40, 2_000), (200, 100));
+        // 48 frames of 270x270 do not fit 6 MB: shrunk until they do.
+        let (w, h) = spec.frame_size(270, 270, 48, 2_000);
+        assert!(w < 270 && w == h);
+        assert!(48 * u64::from(w * h) * 4 <= spec.max_bytes);
+        // Never below the floor, and never when shrinking is off.
+        let low = FrameSpec {
+            max_bytes: 1024 * 1024,
+            ..spec
+        };
+        assert_eq!(low.frame_size(270, 270, 48, 2_000), (178, 178));
+        assert_eq!(SPEC.frame_size(270, 270, 48, 2_000), (270, 270));
     }
 
     #[test]

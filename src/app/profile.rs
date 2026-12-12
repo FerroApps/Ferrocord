@@ -145,6 +145,20 @@ impl ProfileState {
         self.entries.retain(|k, _| k.0 != user);
     }
 
+    /// Applies a change of your own account to the cached profile, so it
+    /// shows at once; the per-server ones are fetched again.
+    pub fn patch(&mut self, user: UserId, change: impl Fn(&mut Profile)) {
+        self.entries.retain(|k, _| k.0 != user || k.1.is_none());
+        if let Some(e) = self.entries.get_mut(&(user, None)) {
+            if let Slot::Ready(p) = &mut e.slot {
+                change(p);
+            }
+            if let Some(p) = e.stale.as_mut() {
+                change(p);
+            }
+        }
+    }
+
     /// The profile to draw: fresh, or the stale one while refreshing.
     pub fn get(&self, key: Key) -> Option<&Profile> {
         let e = self.entries.get(&key)?;

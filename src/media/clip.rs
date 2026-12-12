@@ -27,6 +27,36 @@ pub struct Clip {
     pub poster: Option<String>,
     /// ThumbHash (base64) drawn blurred until the poster has loaded.
     pub placeholder: Option<String>,
+    /// Set for sound-only files (no picture box).
+    pub sound: Option<Sound>,
+}
+
+/// What the audio player draws.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Sound {
+    /// Loudness samples of a voice message (empty: a plain audio file).
+    pub waveform: Vec<u8>,
+    /// Length when Discord says (voice messages).
+    pub duration_ms: Option<u64>,
+}
+
+/// Sound files the player helper opens.
+const SOUND_EXTENSIONS: [&str; 4] = [".mp3", ".ogg", ".wav", ".m4a"];
+
+/// Bars the waveform is drawn with.
+pub const WAVE_BARS: usize = 48;
+
+/// `samples` reduced (or kept) to at most `bars` values: the loudest of
+/// each stretch.
+pub fn waveform_bars(samples: &[u8], bars: usize) -> Vec<u8> {
+    let n = samples.len().min(bars);
+    (0..n)
+        .map(|i| {
+            let from = i * samples.len() / n;
+            let to = ((i + 1) * samples.len() / n).max(from + 1);
+            samples[from..to].iter().copied().max().unwrap_or(0)
+        })
+        .collect()
 }
 
 /// Whether the path part of `url` ends with a video extension.
@@ -70,6 +100,42 @@ impl Clip {
 }
 
 impl Clip {
+    /// A voice message or audio file attachment.
+    pub fn from_sound(a: &Attachment) -> Option<Clip> {
+        use base64::Engine as _;
+        let name = a.filename.to_ascii_lowercase();
+        let by_name = SOUND_EXTENSIONS.iter().any(|e| name.ends_with(e));
+        let by_type = a.content_type.as_deref().is_some_and(|c| {
+            let c = c.split(';').next().unwrap_or(c);
+            matches!(
+                c,
+                "audio/mpeg" | "audio/ogg" | "audio/wav" | "audio/x-wav" | "audio/mp4"
+            )
+        });
+        if !by_name && !by_type && a.waveform.is_none() {
+            return None;
+        }
+        let waveform = a
+            .waveform
+            .as_deref()
+            .and_then(|w| base64::engine::general_purpose::STANDARD.decode(w).ok())
+            .unwrap_or_default();
+        Some(Clip {
+            id: format!("att:{}", a.id),
+            url: a.url.clone(),
+            name: a.filename.clone(),
+            size: a.size,
+            width: None,
+            height: None,
+            poster: None,
+            placeholder: None,
+            sound: Some(Sound {
+                waveform: waveform_bars(&waveform, WAVE_BARS),
+                duration_ms: a.duration_ms,
+            }),
+        })
+    }
+
     /// A video attachment (by content type or file name).
     pub fn from_attachment(a: &Attachment) -> Option<Clip> {
         let by_type = a
@@ -79,7 +145,7 @@ impl Clip {
         if !by_type && !has_video_extension(&a.filename) {
             return None;
         }
-        let (w, h) = crate::ui::fit_size(a.width.unwrap_or(400), a.height.unwrap_or(225), 400, 300);
+        let (w, h) = crate::ui::fit_media(a.width.unwrap_or(400), a.height.unwrap_or(225));
         let poster = a.proxy_url.as_deref().map(|p| {
             if p.starts_with("mock://") {
                 p.to_owned()
@@ -96,6 +162,7 @@ impl Clip {
             height: a.height,
             poster,
             placeholder: a.placeholder.clone(),
+            sound: None,
         })
     }
 
@@ -110,7 +177,7 @@ impl Clip {
             .into_iter()
             .flatten()
             .find(|u| has_video_extension(u))?;
-        let (w, h) = crate::ui::fit_size(v.width.unwrap_or(400), v.height.unwrap_or(225), 400, 300);
+        let (w, h) = crate::ui::fit_media(v.width.unwrap_or(400), v.height.unwrap_or(225));
         let poster = e
             .thumbnail
             .as_ref()
@@ -138,18 +205,14 @@ impl Clip {
             height: v.height,
             poster,
             placeholder: None,
+            sound: None,
         })
     }
 
-    /// Size the inline player takes: at most 400 px wide, 300 px tall,
+    /// Size the inline player takes: at most 550 px wide, 400 px tall,
     /// never enlarged (the official client's box).
     pub fn inline_size(&self) -> (u32, u32) {
-        crate::ui::fit_size(
-            self.width.unwrap_or(400),
-            self.height.unwrap_or(225),
-            400,
-            300,
-        )
+        crate::ui::fit_media(self.width.unwrap_or(400), self.height.unwrap_or(225))
     }
 }
 
@@ -171,6 +234,9 @@ mod tests {
             width: Some(1280),
             height: Some(720),
             placeholder: None,
+            duration_ms: None,
+            waveform: None,
+            flags: 0,
         }
     }
 
@@ -189,10 +255,10 @@ mod tests {
         assert_eq!(
             c.poster.as_deref(),
             Some(
-                "https://media.discordapp.net/attachments/1/2/a.mp4?format=webp&width=400&height=225"
+                "https://media.discordapp.net/attachments/1/2/a.mp4?format=webp&width=550&height=309"
             )
         );
-        assert_eq!(c.inline_size(), (400, 225));
+        assert_eq!(c.inline_size(), (550, 309));
         assert_eq!(c.id, "att:9");
         // The signature of the proxy URL stays (else: 404, no poster);
         // size and format are replaced, not doubled.
@@ -211,7 +277,7 @@ mod tests {
         let mut a = att("a.mp4", Some("video/mp4"));
         a.width = Some(720);
         a.height = Some(1280);
-        assert_eq!(Clip::from_attachment(&a).unwrap().inline_size(), (169, 300));
+        assert_eq!(Clip::from_attachment(&a).unwrap().inline_size(), (225, 400));
         a.width = Some(160);
         a.height = Some(90);
         assert_eq!(Clip::from_attachment(&a).unwrap().inline_size(), (160, 90));
@@ -258,6 +324,32 @@ mod tests {
         let gif = embed("gifv", "https://media.tenor.com/x.mp4", None);
         assert!(Clip::from_embed(5, 0, &gif).is_none());
         assert!(Clip::from_embed(5, 0, &Embed::default()).is_none());
+    }
+
+    #[test]
+    fn voice_messages_and_audio_files_are_sounds_not_videos() {
+        let mut voice = att("voice-message.ogg", Some("audio/ogg"));
+        voice.waveform = Some("AAoUHg==".into());
+        voice.duration_ms = Some(2_500);
+        assert!(Clip::from_attachment(&voice).is_none());
+        let sound = Clip::from_sound(&voice).and_then(|c| c.sound).unwrap();
+        assert_eq!(sound.waveform, vec![0, 10, 20, 30]);
+        assert_eq!(sound.duration_ms, Some(2_500));
+        for name in ["a.MP3", "a.wav", "a.ogg", "a.m4a"] {
+            assert!(Clip::from_sound(&att(name, None)).is_some(), "{name}");
+        }
+        assert!(Clip::from_sound(&att("a.mp4", Some("video/mp4"))).is_none());
+        assert!(Clip::from_sound(&att("a.txt", None)).is_none());
+    }
+
+    #[test]
+    fn long_waveforms_keep_their_peaks() {
+        let mut long = vec![1u8; 100];
+        long[99] = 200;
+        let bars = waveform_bars(&long, 10);
+        assert_eq!(bars.len(), 10);
+        assert_eq!(bars[9], 200);
+        assert!(waveform_bars(&[], 10).is_empty());
     }
 
     #[test]

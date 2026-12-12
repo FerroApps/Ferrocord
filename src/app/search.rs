@@ -3,8 +3,35 @@
 use crate::net::model::*;
 use crate::net::rest::{SEARCH_PAGE, SearchScope};
 
+/// Result tabs (H4): each narrows the search with a `has:` filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchTab {
+    #[default]
+    Messages,
+    Media,
+    Links,
+    Files,
+}
+
+impl SearchTab {
+    pub const ALL: [SearchTab; 4] = [Self::Messages, Self::Media, Self::Links, Self::Files];
+
+    /// The `has:` value the tab adds, if any.
+    pub fn has(self) -> Option<&'static str> {
+        match self {
+            Self::Messages => None,
+            Self::Media => Some("image"),
+            Self::Links => Some("link"),
+            Self::Files => Some("file"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SearchState {
+    pub tab: SearchTab,
+    /// Oldest results first.
+    pub oldest_first: bool,
     /// The search box in the header is open.
     pub open: bool,
     pub input: String,
@@ -114,6 +141,20 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn tabs_map_to_has_filters_and_close_resets_them() {
+        assert_eq!(SearchTab::Messages.has(), None);
+        assert_eq!(SearchTab::Media.has(), Some("image"));
+        assert_eq!(SearchTab::Links.has(), Some("link"));
+        assert_eq!(SearchTab::Files.has(), Some("file"));
+        let mut s = with_input("x");
+        s.tab = SearchTab::Files;
+        s.oldest_first = true;
+        s.close();
+        assert_eq!(s.tab, SearchTab::Messages);
+        assert!(!s.oldest_first);
     }
 
     #[test]

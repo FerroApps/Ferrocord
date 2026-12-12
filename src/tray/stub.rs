@@ -1,4 +1,4 @@
-//! Windows / macOS: no tray yet. The stream reports "unavailable" at once,
+//! macOS and others: no tray yet. The stream reports "unavailable" at once,
 //! so the window logic falls back to "closing the window quits".
 
 use futures::Stream;

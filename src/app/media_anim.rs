@@ -39,9 +39,9 @@ use crate::net::rest::RestClient;
 
 /// Messages (newest first) whose media may animate.
 pub const RECENT_MESSAGES: usize = 30;
-/// `gifv` clips (newest first) that are decoded: at most 10 MB of frames
-/// each, so together they stay well inside the cache budget.
-pub const MAX_GIFVS: usize = 5;
+/// `gifv` clips (newest first) that are decoded: at most 16 MB of frames
+/// each, so together they stay inside the cache budget.
+pub const MAX_GIFVS: usize = 4;
 /// Helper processes decoding `gifv` clips at the same time.
 pub const GIFV_DECODES: usize = 2;
 /// Larger `gifv` files are not downloaded.
@@ -56,6 +56,8 @@ pub fn gifv_spec() -> FrameSpec {
         max_h: 270,
         max_frames: lim.max_frames as u32,
         max_bytes: lim.max_bytes as u64,
+        // Down to two thirds of the box before any frame is dropped.
+        min_scale: 66,
     }
 }
 
@@ -82,6 +84,9 @@ pub fn attachment_may_animate(a: &Attachment) -> bool {
 /// Content emoji are added by [`App::message_anim_assets`] (they need the
 /// parsed markdown).
 pub fn message_media(m: &model::Message, cdn: &str, out: &mut Vec<(String, Class)>) {
+    if let Some(f) = m.forwarded() {
+        message_media(f, cdn, out);
+    }
     for a in m.attachments.iter().filter(|a| attachment_may_animate(a)) {
         out.push((preview_key(a), Class::Media));
     }
@@ -334,6 +339,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_typical_gifv_clip_keeps_every_frame() {
+        // Klipy / Tenor MP4s as fitted into the 360 x 270 box: 4 s at
+        // 25 fps, square and 16:9.
+        for (w, h) in [(270, 270), (360, 202)] {
+            let spec = gifv_spec();
+            let (w, h) = spec.frame_size(w, h, 100, 4_000);
+            let mut s =
+                gifv::Sampler::new(spec, 4_000, u64::from(w) * u64::from(h) * 4).expect("fits");
+            let kept = (0..100).filter(|i| s.keep(i * 40)).count();
+            assert_eq!(kept, 100, "{w}x{h}");
+        }
+        // All decoded clips fit the animation cache together.
+        assert!(MAX_GIFVS as u64 * gifv_spec().max_bytes <= anim::CACHE_BUDGET as u64);
+    }
+
+    #[test]
     fn extension_check_ignores_query_and_case() {
         assert!(looks_animated(
             "https://media.discordapp.net/a/b/cat.GIF?width=400&height=300"
@@ -356,6 +377,9 @@ mod tests {
             width: None,
             height: None,
             placeholder: None,
+            duration_ms: None,
+            waveform: None,
+            flags: 0,
         }
     }
 

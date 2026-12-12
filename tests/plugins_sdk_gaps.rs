@@ -379,6 +379,7 @@ fn sdk_gaps_end_to_end() {
             attachments: None,
             flags: None,
             edited: true,
+            ..Default::default()
         }))));
     let ev: abi::Event = abi::decode(&h.wait_recorded("3", |b| {
         abi::decode::<abi::Event>(b).is_ok_and(|e| e.name() == "message_update")

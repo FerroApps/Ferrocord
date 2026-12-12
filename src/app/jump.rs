@@ -94,6 +94,35 @@ pub fn scroll_to_message<T: Send + 'static>(message: MessageId) -> Task<T> {
     })
 }
 
+/// Offset from the top that places `target` a little below the top of the
+/// viewport of a top-anchored scrollable.
+pub fn anchor_offset(g: &Geometry) -> Option<f32> {
+    let (vp, content, target) = (g.viewport?, g.content?, g.target?);
+    let max = (content.height - vp.height).max(0.0);
+    Some((target.y - content.y - 12.0).clamp(0.0, max))
+}
+
+/// Scrolls the top-anchored scrollable `list` to the container `target`
+/// (the settings page jumps to a section this way). Does nothing if either
+/// is not in the current view tree.
+pub fn scroll_to_anchor<T: Send + 'static>(list: Id, target: Id) -> Task<T> {
+    let op = Find {
+        list: list.clone(),
+        target,
+        geo: Geometry::default(),
+    };
+    iced::advanced::widget::operate(op).then(move |g| match anchor_offset(&g) {
+        Some(y) => iced::widget::operation::scroll_to(
+            list.clone(),
+            AbsoluteOffset {
+                x: None,
+                y: Some(y),
+            },
+        ),
+        None => Task::none(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +147,26 @@ mod tests {
         };
         // Wanted top = 1000 - 80 = 920; max = 2400; offset = 2400 - 920.
         assert_eq!(target_offset(&g), Some(1480.0));
+    }
+
+    #[test]
+    fn anchor_offset_is_measured_from_the_top() {
+        let g = Geometry {
+            viewport: Some(r(48.0, 600.0)),
+            content: Some(r(48.0, 3000.0)),
+            target: Some(r(1048.0, 60.0)),
+        };
+        assert_eq!(anchor_offset(&g), Some(988.0));
+        let low = Geometry {
+            target: Some(r(3000.0, 10.0)),
+            ..g
+        };
+        assert_eq!(anchor_offset(&low), Some(2400.0));
+        let high = Geometry {
+            target: Some(r(50.0, 10.0)),
+            ..g
+        };
+        assert_eq!(anchor_offset(&high), Some(0.0));
     }
 
     #[test]

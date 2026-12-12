@@ -1,14 +1,22 @@
 //! Application state and update loop (the "Elm" side). No direct I/O:
 //! everything that touches the network, disk or keyring runs in a `Task`.
 
+pub mod access;
 pub mod actions;
 pub mod anim;
 mod background;
 pub mod channel_admin;
+pub mod channel_settings;
+pub mod chrome;
 pub mod clipboard;
+pub mod color;
+pub mod compose;
 pub mod composer;
 pub mod context;
 pub mod cosmetics;
+pub mod crop;
+pub mod deeplink;
+pub mod dms;
 pub mod dnd;
 pub mod embeds;
 pub mod emoji;
@@ -18,10 +26,15 @@ pub mod friends;
 pub mod gif_anim;
 pub mod gifs;
 pub mod guild_admin;
+pub mod guild_settings;
+pub mod highlight;
+pub mod hit_test;
+pub mod hotkeys;
 pub mod images;
 pub mod input;
 pub mod jump;
 pub mod lightbox;
+pub mod link_cards;
 #[cfg(test)]
 mod list_flows;
 pub mod markdown;
@@ -29,10 +42,14 @@ pub mod media_anim;
 pub mod media_menu;
 pub mod members;
 pub mod message;
+pub mod message_actions;
+pub mod new_messages;
 pub mod nitro;
 pub mod notify;
 mod opener;
+pub mod own_profile;
 pub mod panels;
+pub mod people;
 pub mod permissions;
 pub mod plugins;
 pub mod profile;
@@ -42,9 +59,15 @@ pub mod role_admin;
 pub mod search;
 pub mod servers;
 pub mod settings;
+pub mod snap;
+pub mod sparkle;
+pub mod speech;
 pub mod state;
 pub mod stickers;
+pub mod system_message;
+pub mod text_preview;
 pub mod text_select;
+pub mod threads;
 mod updates;
 pub mod upload;
 pub mod video;
@@ -92,6 +115,9 @@ pub const TOAST_TTL: Duration = Duration::from_secs(5);
 /// Parsed markdown keyed by (message id, content hash).
 type MarkdownCache = HashMap<(MessageId, u64), std::rc::Rc<Vec<markdown::Block>>>;
 
+/// Visited views kept for Alt+Left.
+const NAV_HISTORY: usize = 50;
+
 /// What the main area shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -130,10 +156,33 @@ pub struct App {
     pub chat: ChatState,
     pub view: View,
     pub composer: composer::Composer,
+    pub compose: compose::ComposeState,
+    /// When the user last wrote in each slow-mode channel.
+    last_sent: std::collections::HashMap<ChannelId, u64>,
     drafts: composer::Drafts,
+    draft_generation: u64,
     last_typing_sent: HashMap<ChannelId, u64>,
     pub collapsed: HashSet<ChannelId>,
+    /// Channels visited before / after the open one (Alt+Left / Alt+Right).
+    nav_back: Vec<View>,
+    nav_forward: Vec<View>,
+    nav_walking: bool,
+    /// Whether the window is maximized (the title bar's button shows it).
+    pub maximized: bool,
+    /// When the title bar was last pressed (double click = maximize).
+    title_press: Option<std::time::Instant>,
+    /// The maximize button is hovered or pressed in the system's non-client
+    /// area (Windows, `app::snap`): the view cannot see the pointer there.
+    pub max_button_lit: bool,
+    /// Servers whose muted channels are hidden from the list.
+    pub hide_muted: HashSet<GuildId>,
     pub revealed_spoilers: HashSet<MessageId>,
+    /// Messages whose sensitive media was uncovered with a click.
+    pub revealed_sensitive: HashSet<MessageId>,
+    /// Authorized apps and logged-in devices.
+    pub access: access::AccessState,
+    /// Pictures, colours and per-server profile (settings).
+    pub own_profile: own_profile::OwnProfileState,
     pub images: images::ImageCache,
     /// Parsed markdown per (message, content hash), so `view()` does not
     /// re-parse every message on every frame.
@@ -148,12 +197,17 @@ pub struct App {
     pub reply: Option<ReplyDraft>,
     pub editing: Option<Editing>,
     pub pending_delete: Option<(ChannelId, MessageId)>,
+    /// Message actions: open dialogs and the like.
+    pub msg: message_actions::MsgState,
+    pub threads: threads::ThreadState,
     pub menu: Option<MessageMenu>,
     /// Right-click menu of a user or channel.
     pub ctx_menu: Option<context::CtxMenu>,
     pub emoji_picker: Option<OpenPicker>,
     /// Recently used emoji (picker section, quick reactions).
     pub recent_emoji: emoji::Recent,
+    pub skin_tone: u8,
+    pub favorites: emoji::Favorites,
     pub gif_picker: Option<gifs::GifPicker>,
     /// Decoded GIF picker stills, keyed by the GIF's page URL (own small
     /// LRU so they never push avatars and messages out).
@@ -175,6 +229,8 @@ pub struct App {
     upload_handles: HashMap<u64, iced::task::Handle>,
     next_upload_id: u64,
     pub members_open: bool,
+    /// Channel row under the pointer (its invite / settings icons show).
+    pub hover_channel: Option<ChannelId>,
     /// Member sidebar scroll position and height (y, height): picks the
     /// rows drawn and the ranges subscribed.
     pub members_viewport: (f32, f32),
@@ -189,10 +245,16 @@ pub struct App {
     pub admin: guild_admin::Admin,
     /// Create / edit / delete channel dialog.
     pub channel_dialog: Option<channel_admin::ChannelDialog>,
+    /// Voice server regions, fetched when first needed.
+    pub voice_regions: Vec<crate::net::model::VoiceRegion>,
     /// Member roles / moderation dialog.
     pub member_dialog: Option<role_admin::MemberDialog>,
     /// Friends page, Message Requests and the conversation switcher.
     pub friends: friends::FriendsState,
+    /// Remove-friend / block / note / nickname dialog.
+    pub people: people::PeopleState,
+    /// Pinned DMs and the group DM dialogs.
+    pub dms: dms::DmState,
     pub discover: Option<servers::DiscoverState>,
     /// Server rail interaction (folders, drag and drop, menus).
     pub rail: rail::RailUi,
@@ -203,14 +265,25 @@ pub struct App {
     session_id: String,
     /// Message flashed after a jump.
     pub highlight: Option<MessageId>,
+    /// A message whose hover toolbar is drawn without the pointer (only the
+    /// `visual-bar` screenshot sets it).
+    pub shot_bar: Option<MessageId>,
     pub toast: Option<String>,
     /// Bumped whenever `toast` changes, so that only the latest toast's
     /// timer clears it.
     toast_generation: u64,
     /// Masked link waiting for confirmation ("Leaving Ferrocord").
     pub pending_link: Option<String>,
+    /// A `discord://` link waiting for the account's data.
+    pending_deep_link: Option<deeplink::Target>,
     /// Image shown full-window (a click on a chat image or GIF).
     pub lightbox: Option<lightbox::Lightbox>,
+    /// Zoom factor of the open viewer.
+    pub lightbox_zoom: f32,
+    /// Text attachments whose preview is open.
+    pub previews: text_preview::Previews,
+    /// What the links in the open channel point at.
+    pub cards: link_cards::Cards,
     /// The right-click menu of an image.
     pub image_menu: Option<media_menu::ImageMenu>,
     /// The message whose text is open for selection ("Select Text").
@@ -230,6 +303,10 @@ pub struct App {
     pub prefs: Prefs,
     /// "Open at login" (the autostart file exists).
     pub autostart: bool,
+    /// `discord://` links are registered to Ferrocord (Windows).
+    pub link_handler: bool,
+    /// The Start menu shortcut exists (Windows).
+    pub start_menu: bool,
     pub settings_open: bool,
     /// User Settings screen: categories, synced and local settings.
     pub settings: settings::SettingsState,
@@ -239,6 +316,8 @@ pub struct App {
     pub profiles: profile::ProfileState,
     /// Handle to the running tray, once it registered.
     tray_control: Option<tray::Control>,
+    /// Count on the taskbar button; `None` until (re)drawn.
+    taskbar_badge: Option<u32>,
     /// Voice channels, calls and voice settings.
     pub voice: voice::Voice,
     /// The one video that is downloading or playing.
@@ -281,6 +360,18 @@ async fn fetch_picture(rest: &crate::net::rest::RestClient, url: &str) -> Option
     }
 }
 
+/// Theme named by `FERROCORD_SHOT_THEME` (screenshots of `--mock`).
+pub(crate) fn shot_theme(name: &str) -> Option<crate::net::user_settings::Theme> {
+    use crate::net::user_settings::Theme;
+    match name.to_ascii_lowercase().as_str() {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        "ash" | "darker" => Some(Theme::Darker),
+        "midnight" | "onyx" => Some(Theme::Midnight),
+        _ => None,
+    }
+}
+
 impl App {
     pub fn boot(cfg: Config) -> (Self, Task<Message>) {
         let boot_at = crate::config::PROCESS_START
@@ -314,11 +405,64 @@ impl App {
 
         let prefs = Prefs::load(&store);
         let recent_emoji = emoji::Recent::load(&store);
+        let favorites = emoji::Favorites::load(&store);
+        let skin_tone = store
+            .meta(emoji::TONE_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let collapsed: HashSet<ChannelId> = store
+            .meta(context::COLLAPSED_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str::<Vec<u64>>(&v).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(Snowflake)
+            .collect();
+        let hide_muted: HashSet<GuildId> = store
+            .meta(context::HIDE_MUTED_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str::<Vec<u64>>(&v).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(Snowflake)
+            .collect();
+        let ignored: HashSet<UserId> = store
+            .meta(people::IGNORED_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str::<Vec<u64>>(&v).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(Snowflake)
+            .collect();
+        let pinned_dms = store
+            .meta(dms::PINNED_KEY)
+            .ok()
+            .flatten()
+            .map(|j| dms::pins_from_json(&j))
+            .unwrap_or_default();
+        let drafts = store
+            .meta(composer::DRAFTS_KEY)
+            .ok()
+            .flatten()
+            .map(|j| composer::Drafts::from_json(&j))
+            .unwrap_or_default();
         let local_settings = settings::LocalSettings::load(&store);
         // The UI language is known before the first view is built.
         crate::i18n::apply(local_settings.language);
         let voice = voice::Voice::with_prefs(App::load_voice_prefs(&store));
         let updater = updates::new_updater(&cfg, &store);
+        let geometry = store
+            .meta(window::KEY_WINDOW)
+            .ok()
+            .flatten()
+            .filter(|_| cfg.screenshot.is_none())
+            .and_then(|s| window::Geometry::decode(&s))
+            .map(|g| g.on_screen(window::virtual_screen()));
         let start_hidden = cfg.minimized || prefs.start_minimized;
         let (win, first_action) = WindowState::boot(cfg.tray, start_hidden, prefs.close_to_tray);
         let mut app = App {
@@ -338,10 +482,23 @@ impl App {
             chat: ChatState::default(),
             view: View::Home(None),
             composer: composer::Composer::new(),
-            drafts: composer::Drafts::default(),
+            compose: Default::default(),
+            last_sent: Default::default(),
+            drafts,
+            draft_generation: 0,
             last_typing_sent: HashMap::new(),
-            collapsed: HashSet::new(),
+            collapsed,
+            nav_back: Vec::new(),
+            nav_forward: Vec::new(),
+            maximized: false,
+            title_press: None,
+            max_button_lit: false,
+            nav_walking: false,
+            hide_muted,
             revealed_spoilers: HashSet::new(),
+            revealed_sensitive: HashSet::new(),
+            access: Default::default(),
+            own_profile: Default::default(),
             images: images::ImageCache::default(),
             md_cache: std::cell::RefCell::new(HashMap::new()),
             qr_cache: std::cell::RefCell::new(None),
@@ -350,10 +507,14 @@ impl App {
             reply: None,
             editing: None,
             pending_delete: None,
+            msg: Default::default(),
+            threads: Default::default(),
             menu: None,
             ctx_menu: None,
             emoji_picker: None,
             recent_emoji,
+            skin_tone,
+            favorites,
             gif_picker: None,
             gif_thumbs: images::ImageCache::new(gifs::THUMB_BUDGET),
             gif_favorites: gifs::Favorites::default(),
@@ -372,6 +533,7 @@ impl App {
             upload_handles: HashMap::new(),
             next_upload_id: 0,
             members_open: true,
+            hover_channel: None,
             members_viewport: (0.0, 800.0),
             reactions: reactions::ReactionsUi::default(),
             status_menu: false,
@@ -380,17 +542,31 @@ impl App {
             server_dialog: None,
             admin: guild_admin::Admin::default(),
             channel_dialog: None,
+            voice_regions: Vec::new(),
             member_dialog: None,
             friends: friends::FriendsState::default(),
+            people: people::PeopleState {
+                ignored,
+                ..Default::default()
+            },
+            dms: dms::DmState {
+                pinned: pinned_dms,
+                dialog: None,
+            },
             discover: None,
             rail: rail::RailUi::default(),
             pending_select: None,
             session_id: String::new(),
             highlight: None,
+            shot_bar: None,
             toast: None,
             toast_generation: 0,
             pending_link: None,
+            pending_deep_link: None,
             lightbox: None,
+            lightbox_zoom: 1.0,
+            previews: Default::default(),
+            cards: Default::default(),
             image_menu: None,
             selecting: None,
             boot_at,
@@ -400,14 +576,17 @@ impl App {
             win,
             window_id: None,
             dnd: None,
-            geometry: None,
+            geometry,
             prefs,
             autostart: false,
+            link_handler: false,
+            start_menu: false,
             settings_open: false,
             settings: settings::SettingsState::new(local_settings),
             anim: anim::AnimState::default(),
             profiles: profile::ProfileState::default(),
             tray_control: None,
+            taskbar_badge: None,
             voice,
             video: None,
             video_session: 0,
@@ -469,6 +648,7 @@ impl App {
                         },
                         (_, c) => View::Home(c.filter(|c| app.chat.channels.contains_key(c))),
                     };
+                    app.restore_draft();
                 }
                 Err(e) => tracing::warn!(error = %e, "could not read cache snapshot"),
             }
@@ -476,6 +656,29 @@ impl App {
             Task::perform(secrets::load_token(s), |r| {
                 Message::Done(Done::TokenRestored(r.map_err(|e| e.user_message())))
             })
+        };
+        let link_handler = if app.cfg.mock || !tray::protocol::SUPPORTED {
+            Task::none()
+        } else {
+            Task::perform(
+                async { tokio::task::spawn_blocking(tray::protocol::current).await },
+                |r| Message::Done(Done::LinkHandlerLoaded(r.unwrap_or(false))),
+            )
+        };
+        let start_menu = if app.cfg.mock || !tray::shortcut::SUPPORTED {
+            Task::none()
+        } else {
+            Task::perform(
+                async { tokio::task::spawn_blocking(tray::shortcut::current).await },
+                |r| Message::Done(Done::StartMenuLoaded(r.unwrap_or(false))),
+            )
+        };
+        app.pending_deep_link = app.cfg.open_link.as_deref().and_then(deeplink::parse);
+        // Mock data is already there; an account waits for READY.
+        let link = if app.cfg.mock {
+            app.follow_pending_link(true)
+        } else {
+            Task::none()
         };
         let sweep = app.sweep_videos();
         let plugins = app.boot_plugins();
@@ -505,7 +708,10 @@ impl App {
                 fonts,
                 restore,
                 autostart,
+                link_handler,
+                start_menu,
                 sweep,
+                link,
                 plugins,
                 updater,
                 hang,
@@ -514,7 +720,7 @@ impl App {
     }
 
     fn boot_mock(&mut self) {
-        let ready = mock::ready();
+        let ready = mock::with_visual(mock::ready());
         self.chat.load_ready(&ready);
         // Game Night members (the mock user owns it): Alice plays.
         self.chat.member_roles.insert(
@@ -751,6 +957,7 @@ impl App {
                             path: "/tmp/design-notes.pdf".into(),
                             name: "design-notes.pdf".into(),
                             size: 482_113,
+                            description: None,
                         },
                         false,
                     ));
@@ -790,6 +997,101 @@ impl App {
                         mn.at = iced::Point::new(640.0, 300.0);
                     }
                 }
+            }
+            Some(
+                s @ (ScreenshotScreen::Visual
+                | ScreenshotScreen::VisualFew
+                | ScreenshotScreen::VisualBar
+                | ScreenshotScreen::VisualMenu
+                | ScreenshotScreen::VisualHover),
+            ) => {
+                let channel = if s == ScreenshotScreen::VisualFew {
+                    mock::CH_VISUAL_FEW
+                } else {
+                    mock::CH_VISUAL_MAIN
+                };
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Guild {
+                    guild: mock::GUILD_VISUAL,
+                    channel: Some(channel),
+                };
+                self.chat.mark_read(channel);
+                let _ = self.request_images();
+                if s == ScreenshotScreen::VisualHover {
+                    // One pointer cannot be everywhere, but the colours are
+                    // what is compared: the channel row (invite and settings
+                    // icons), a member row and a message, all drawn hovered.
+                    self.hover_channel = Some(mock::CH_VISUAL_FEW);
+                    // Bob's row of the member list (the mock's second member).
+                    self.anim.enter(
+                        anim::Hover::row(Snowflake(3), anim::Zone::Members),
+                        Instant::now(),
+                    );
+                    self.shot_bar = self
+                        .chat
+                        .messages
+                        .get(&channel)
+                        .and_then(|w| w.messages.iter().find(|m| m.thread().is_some()))
+                        .map(|m| m.id);
+                }
+                if matches!(
+                    s,
+                    ScreenshotScreen::VisualBar | ScreenshotScreen::VisualMenu
+                ) {
+                    // The bar goes on the message that opens a thread, like the
+                    // captures; the menu on the user's own last message, so it
+                    // has every group (including Delete).
+                    let me = self.chat.me_id();
+                    let msgs = self.chat.messages.get(&channel).map(|w| &w.messages);
+                    let starter = msgs
+                        .and_then(|v| v.iter().find(|m| m.thread().is_some()))
+                        .map(|m| m.id);
+                    let own = msgs
+                        .and_then(|v| v.iter().rev().find(|m| Some(m.author.id) == me))
+                        .map(|m| m.id);
+                    if s == ScreenshotScreen::VisualBar {
+                        self.shot_bar = starter;
+                    } else if let Some(id) = own {
+                        let _ = self.update_ui(Ui::ContextMenu(id));
+                        if let Some(mn) = self.menu.as_mut() {
+                            mn.at = iced::Point::new(640.0, 400.0);
+                        }
+                    }
+                }
+            }
+            Some(ScreenshotScreen::VisualDmHover) => {
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Home(Some(mock::DM_VISUAL));
+                self.chat.mark_read(mock::DM_VISUAL);
+                let _ = self.request_images();
+                // Another DM row and a message under the pointer.
+                if let Some(u) = self
+                    .chat
+                    .channels
+                    .get(&mock::DM_BOB)
+                    .and_then(|c| c.recipients.first().copied())
+                {
+                    self.anim
+                        .enter(anim::Hover::row(u, anim::Zone::DmList), Instant::now());
+                }
+                self.shot_bar = self
+                    .chat
+                    .messages
+                    .get(&mock::DM_VISUAL)
+                    .and_then(|w| w.messages.back())
+                    .map(|m| m.id);
+            }
+            Some(ScreenshotScreen::VisualDm) => {
+                self.auth = AuthState::LoggedIn {
+                    user: mock::user(1),
+                };
+                self.view = View::Home(Some(mock::DM_VISUAL));
+                self.chat.mark_read(mock::DM_VISUAL);
+                let _ = self.request_images();
             }
             Some(s) if s.is_voice() => {
                 self.auth = AuthState::LoggedIn {
@@ -854,6 +1156,9 @@ impl App {
             Some(ScreenshotScreen::Settings | ScreenshotScreen::SettingsPage(_))
         );
         self.mock_settings(screen);
+        if self.own_preview_key().is_some() {
+            let _ = self.request_images();
+        }
         self.mock_update_screen(screen);
         self.mock_plugin_screen(screen);
         let _ = self.sync_members();
@@ -933,6 +1238,21 @@ impl App {
         if screen == Some(ScreenshotScreen::Panel) {
             // After the member list: it carries our own (online) presence.
             self.chat.my_status = Presence::Dnd;
+        }
+    }
+
+    /// `FERROCORD_SHOT_SUB=<n>` opens the n-th submenu (1 is the first) of the
+    /// context menu a screenshot shows.
+    fn shot_open_sub(&mut self) {
+        let nth = std::env::var("FERROCORD_SHOT_SUB")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n > 0);
+        if let Some(n) = nth {
+            let sub = crate::ui::context_menu::nth_sub(self, n - 1);
+            if let Some(m) = self.ctx_menu.as_mut() {
+                m.sub = sub;
+            }
         }
     }
 
@@ -1057,6 +1377,7 @@ impl App {
             S::FolderMenu => {
                 folders(self);
                 self.rail.menu = Some(rail::RailMenu {
+                    sub: None,
                     item: rail::RailItem::Guild(mock::GUILD_LINUX),
                     at: iced::Point::new(76.0, 330.0),
                 });
@@ -1080,6 +1401,7 @@ impl App {
                 match s {
                     S::ServerMenu => {
                         let _ = self.update_admin(AdminUi::ToggleMenu(g));
+                        self.shot_open_sub();
                     }
                     S::ServerInvite => {
                         let _ = self.update_admin(AdminUi::OpenInvite(g));
@@ -1111,9 +1433,11 @@ impl App {
                 match s {
                     S::ChannelMenu => {
                         self.ctx_menu = Some(context::CtxMenu {
+                            sub: None,
                             target: context::CtxTarget::Channel(help),
                             at: iced::Point::new(200.0, 150.0),
                         });
+                        self.shot_open_sub();
                     }
                     S::CreateChannel => {
                         let _ = self.update_channel_admin(ChannelUi::OpenCreate {
@@ -1150,6 +1474,7 @@ impl App {
                     }
                     S::MemberMenu => {
                         self.ctx_menu = Some(context::CtxMenu {
+                            sub: None,
                             target: context::CtxTarget::User {
                                 user: alice,
                                 guild: Some(g),
@@ -1229,6 +1554,10 @@ impl App {
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
         let toast_before = self.toast.clone();
+        // A new or refocused window may have lost its taskbar badge.
+        if matches!(msg, Message::Ui(Ui::WindowOpened | Ui::WindowFocus(_))) {
+            self.taskbar_badge = None;
+        }
         let task = match msg {
             Message::Ui(u) => self.update_ui(u),
             Message::Net(ev) => self.on_net(ev),
@@ -1244,6 +1573,11 @@ impl App {
             None => task,
         };
         self.sync_tray();
+        self.sync_snap_layout();
+        let task = match self.taskbar_badge_change() {
+            Some((id, count)) => Task::batch([task, background::apply_taskbar_badge(id, count)]),
+            None => task,
+        };
         // However the picker closed, its tile frames go with it.
         if self.gif_picker.is_none()
             && (self.gif_anims.scroll_y != 0.0 || !self.gif_anims.cache.is_empty())
@@ -1374,24 +1708,36 @@ impl App {
                 }
                 self.switch_view(view)
             }
+            Ui::NavBack => self.navigate(true),
+            Ui::NavForward => self.navigate(false),
+            Ui::Chrome(c) => self.update_chrome(c),
+            Ui::Hotkey(h) => self.on_hotkey(h),
             Ui::ToggleCategory(c) => {
                 if !self.collapsed.remove(&c) {
                     self.collapsed.insert(c);
                 }
+                self.save_collapsed();
                 Task::none()
             }
             Ui::ComposerChanged(s) => {
                 self.composer.set_text(&s);
-                self.after_composer_edit()
+                self.refresh_suggestions();
+                Task::batch([self.after_composer_edit(), self.schedule_draft_save()])
             }
             Ui::ComposerAction(a) => {
-                if self.composer.perform(a) {
-                    self.after_composer_edit()
+                let edited = self.composer.perform(a);
+                self.refresh_suggestions();
+                if edited {
+                    Task::batch([self.after_composer_edit(), self.schedule_draft_save()])
                 } else {
                     Task::none()
                 }
             }
-            Ui::Send => self.send(),
+            Ui::Send => {
+                let task = self.send();
+                self.persist_drafts();
+                task
+            }
             Ui::Scrolled(vp) => {
                 let from_top = vp.absolute_offset_reversed().y;
                 if from_top < 400.0 {
@@ -1408,17 +1754,30 @@ impl App {
                 self.revealed_spoilers.insert(m);
                 Task::none()
             }
+            Ui::RevealSensitive(m) => {
+                self.revealed_sensitive.insert(m);
+                Task::none()
+            }
             Ui::ConfirmLink(url) => {
                 // Only http(s) ever reaches the dialog, let alone the browser.
                 self.pending_link = embeds::web_url(&url).map(str::to_owned);
                 Task::none()
             }
+            Ui::Msg(m) => self.update_msg(m),
+            Ui::Thread(m) => self.update_thread(m),
+            Ui::Compose(m) => self.update_compose(m),
             Ui::SuppressEmbeds(m) => self.suppress_embeds(m),
             Ui::CancelLink => {
                 self.pending_link = None;
                 Task::none()
             }
+            Ui::LightboxZoom(closer) => {
+                self.lightbox_zoom = lightbox::zoom_step(self.lightbox_zoom, closer);
+                Task::none()
+            }
+            Ui::LightboxStep(delta) => self.lightbox_step(delta),
             Ui::OpenLightbox(lb) => {
+                self.lightbox_zoom = 1.0;
                 self.lightbox = Some(*lb);
                 self.request_images()
             }
@@ -1426,8 +1785,13 @@ impl App {
                 self.lightbox = None;
                 Task::none()
             }
+            Ui::OpenDeepLink(link) => self.open_deep_link(&link),
             Ui::OpenUrl(url) => {
                 self.pending_link = None;
+                // A channel link this account can show stays in the app.
+                if let Some(task) = deeplink::parse(&url).and_then(|t| self.follow_target(t)) {
+                    return task;
+                }
                 if !(url.starts_with("https://") || url.starts_with("http://")) || self.cfg.mock {
                     return Task::none();
                 }
@@ -1436,15 +1800,26 @@ impl App {
             Ui::Logout => self.logout(),
             Ui::Voice(v) => self.update_voice(v),
             Ui::Settings(s) => self.update_settings(s),
+            Ui::Access(a) => self.update_access(a),
+            Ui::OwnProfile(p) => self.update_own_profile(p),
             Ui::Admin(a) => self.update_admin(a),
+            Ui::Server(u) => self.update_server(u),
             Ui::Channel(c) => self.update_channel_admin(c),
             Ui::Roles(r) => self.update_roles(r),
             Ui::Friends(f) => self.update_friends(f),
+            Ui::People(p) => self.update_people(p),
+            Ui::Dms(d) => self.update_dms(d),
             Ui::Media(m) => self.update_media(m),
             Ui::Select(m) => self.update_select(m),
             Ui::WindowFocus(f) => {
                 self.window_focused = f;
-                if f && let Some(c) = self.open_channel() {
+                if !f {
+                    // The key release would never arrive.
+                    self.voice.control.set_ptt_held(false);
+                }
+                if f && let Some(c) = self.open_channel()
+                    && self.chat.held_unread != Some(c)
+                {
                     return self.mark_read(c);
                 }
                 Task::none()
@@ -1459,11 +1834,23 @@ impl App {
             | Ui::HideWindow
             | Ui::Quit
             | Ui::OpenSettings
+            | Ui::OpenVoiceSettings
             | Ui::CloseSettings
             | Ui::ToggleCloseToTray
             | Ui::ToggleStartMinimized
             | Ui::ToggleMuted
-            | Ui::ToggleAutostart => self.update_background(u),
+            | Ui::ToggleAutostart
+            | Ui::ToggleLinkHandler
+            | Ui::ToggleStartMenu
+            | Ui::RememberWindow(_) => self.update_background(u),
+            Ui::HoverChannel(c, on) => {
+                if on {
+                    self.hover_channel = Some(c);
+                } else if self.hover_channel == Some(c) {
+                    self.hover_channel = None;
+                }
+                Task::none()
+            }
             Ui::Tick => {
                 self.chat.prune_typing(now_ms());
                 Task::none()
@@ -1482,6 +1869,33 @@ impl App {
             | Ui::ToggleAutoplayGifs => self.update_cosmetics(u),
             other => self.update_action(other),
         }
+    }
+
+    fn lightbox_step(&mut self, delta: i32) -> Task<Message> {
+        let found = self.lightbox.as_ref().and_then(|lb| {
+            let channel = self.open_channel()?;
+            let w = self.chat.messages.get(&channel)?;
+            // The arrows never uncover filtered media.
+            let covered = self.redaction(Some(channel)) != settings::Redaction::Show;
+            // Growing offsets, not hops from key to key: the same picture
+            // can appear twice, and hopping would never leave it.
+            let mut offset = delta;
+            loop {
+                let a = lightbox::neighbour(&w.messages, &lb.key, offset)?;
+                if !(covered && a.is_explicit()) || delta == 0 {
+                    return Some(a);
+                }
+                offset = offset.checked_add(delta)?;
+            }
+        });
+        let Some(a) = found else {
+            return Task::none();
+        };
+        let animated = self.media_anim(&preview_key(a)).is_some();
+        let next = lightbox::Lightbox::attachment(a, animated);
+        self.lightbox = Some(next);
+        self.lightbox_zoom = 1.0;
+        self.request_images()
     }
 
     /// Typing indicator after the composer text changed.
@@ -1504,24 +1918,76 @@ impl App {
         })
     }
 
+    /// Alt+Left (`back`) / Alt+Right through the visited views; views whose
+    /// channel is gone are skipped.
+    fn navigate(&mut self, back: bool) -> Task<Message> {
+        loop {
+            let next = if back {
+                self.nav_back.pop()
+            } else {
+                self.nav_forward.pop()
+            };
+            let Some(next) = next else {
+                return Task::none();
+            };
+            if !self.view_exists(next) {
+                continue;
+            }
+            if back {
+                self.nav_forward.push(self.view);
+            } else {
+                self.nav_back.push(self.view);
+            }
+            self.nav_walking = true;
+            let task = self.switch_view(next);
+            self.nav_walking = false;
+            return task;
+        }
+    }
+
+    /// Whether Alt+Left would go somewhere (the title bar's back arrow).
+    pub fn can_go_back(&self) -> bool {
+        self.nav_back.iter().any(|v| self.view_exists(*v))
+    }
+
+    /// Whether Alt+Right would go somewhere.
+    pub fn can_go_forward(&self) -> bool {
+        self.nav_forward.iter().any(|v| self.view_exists(*v))
+    }
+
+    /// Whether the guild / channel of `v` is still known.
+    fn view_exists(&self, v: View) -> bool {
+        match v {
+            View::Home(c) => c.is_none_or(|c| self.chat.channels.contains_key(&c)),
+            View::Guild { guild, channel } => {
+                self.chat.guild(guild).is_some()
+                    && channel.is_none_or(|c| self.chat.channels.contains_key(&c))
+            }
+        }
+    }
+
     fn switch_view(&mut self, view: View) -> Task<Message> {
+        if !self.nav_walking && self.view != view {
+            self.nav_back.push(self.view);
+            if self.nav_back.len() > NAV_HISTORY {
+                self.nav_back.remove(0);
+            }
+            self.nav_forward.clear();
+        }
         let prev = self.open_channel();
         if let Some(prev) = prev {
             self.chat.trim_inactive(prev);
             // Keep the unsent text of the channel we leave.
-            self.drafts.save(prev, self.composer.text());
+            self.drafts
+                .save(prev, self.composer.text(), self.compose.picks.clone());
         }
         self.view = view;
         self.composer.clear();
+        self.compose = Default::default();
         self.reactions.dialog = None;
         self.reactions.hovered = None;
-        let next = match view {
-            View::Home(c) => c,
-            View::Guild { channel, .. } => channel,
-        };
-        if let Some(t) = next.and_then(|c| self.drafts.take(c)) {
-            self.composer.set_text(&t);
-        }
+        self.restore_draft();
+        self.persist_drafts();
         self.reset_channel_ui();
         let members = self.sync_members();
         let (g, c) = match view {
@@ -1554,6 +2020,7 @@ impl App {
         let Some(c) = c else {
             return Task::batch([persist, members]);
         };
+        self.chat.note_unread(c);
         Task::batch([
             persist,
             members,
@@ -1672,6 +2139,7 @@ impl App {
     }
 
     fn send(&mut self) -> Task<Message> {
+        self.compose.close();
         let mut content = self.composer.text().trim().to_owned();
         if self
             .settings
@@ -1683,36 +2151,81 @@ impl App {
         let Some(c) = self.open_channel() else {
             return Task::none();
         };
-        if content.chars().count() > 2000 {
-            self.toast = Some(tr("Messages can be at most 2000 characters.").into());
+        let limit = compose::message_limit(self.chat.premium_type);
+        if content.chars().count() > limit {
+            self.toast = Some(trf(
+                tr("Messages can be at most {count} characters."),
+                &[("count", &limit)],
+            ));
             return Task::none();
+        }
+        let wait = self.slowmode_wait(c);
+        if wait > 0 && (!content.is_empty() || !self.draft.is_empty()) {
+            self.toast = Some(trf(
+                tr("Slow mode: wait {seconds} s before writing again."),
+                &[("seconds", &wait)],
+            ));
+            return Task::none();
+        }
+        // Names picked from the autocomplete become mentions and links.
+        content = compose::apply_picks(&content, &self.compose.picks);
+        let mut tts = false;
+        if self.draft.is_empty() {
+            // A transform plugin sees the text as typed and may rewrite
+            // it (or not) itself: text built-ins would preempt it.
+            let running = self.plugins.is_running();
+            let plugin_text = running && self.plugins.has_transform();
+            // A plugin command of the same name wins over the built-in.
+            let plugin_command = running
+                && content
+                    .strip_prefix('/')
+                    .and_then(|s| s.split_whitespace().next())
+                    .is_some_and(|n| self.plugins.command(n).is_some());
+            match compose::command(&content).filter(|_| !plugin_command) {
+                Some(compose::Command::Text(t)) if !plugin_text => content = t,
+                Some(compose::Command::Text(_)) => {}
+                Some(compose::Command::Tts(t)) => {
+                    content = t;
+                    tts = true;
+                }
+                Some(compose::Command::Nick(n)) => return self.change_nick(c, n),
+                None => {}
+            }
         }
         // Emoji written in the message count as used (also in a caption).
         self.note_emoji(emoji::used_in(&content));
         if !self.draft.is_empty() {
+            self.note_sent(c);
             // Files go as a multipart upload; the text is the caption.
             return self.start_upload(c, content);
         }
         if content.is_empty() {
             return Task::none();
         }
-        if let Some(t) = self.plugin_intercept_send(c, &content) {
+        // The transform path cannot carry the TTS flag.
+        if !tts && let Some(t) = self.plugin_intercept_send(c, &content) {
             return t;
         }
         self.composer.clear();
-        self.send_text(c, content)
+        self.compose.picks.clear();
+        self.send_text_tts(c, content, tts)
     }
 
     /// Sends `content` to `c` as a text message (optimistic echo, then
     /// REST), as a reply if one is being composed.
     pub(crate) fn send_text(&mut self, c: ChannelId, content: String) -> Task<Message> {
+        self.send_text_tts(c, content, false)
+    }
+
+    fn send_text_tts(&mut self, c: ChannelId, content: String, tts: bool) -> Task<Message> {
+        self.note_sent(c);
         let now = now_ms();
         let nonce = Snowflake::from_timestamp_ms(now, fastrand::u64(0..4096)).to_string();
         let reply = self.reply_target(c);
         self.reply = None;
         let Some(pending) = self.chat.push_pending(
             c,
-            content.clone(),
+            crate::net::rest::split_silent(&content).0.to_owned(),
             nonce.clone(),
             now,
             reply.map(|r| r.message),
@@ -1736,7 +2249,13 @@ impl App {
         let rest = self.rest.clone();
         let n2 = nonce.clone();
         Task::perform(
-            async move { rest.send_message(c, &content, &nonce, reply).await },
+            async move {
+                if tts {
+                    rest.send_tts_message(c, &content, &nonce, reply).await
+                } else {
+                    rest.send_message(c, &content, &nonce, reply).await
+                }
+            },
             move |r| {
                 Message::Done(Done::Sent {
                     channel: c,
@@ -1772,6 +2291,8 @@ impl App {
         self.settings = settings::SettingsState::new(self.settings.local.clone());
         self.gateway.set_custom_status(None);
         self.apply_settings();
+        self.access = Default::default();
+        self.own_profile = Default::default();
         let me = self.chat.me_id();
         let _ = self.voice.leave(me);
         self.voice = voice::Voice::with_prefs(self.voice.prefs.clone());
@@ -1781,6 +2302,9 @@ impl App {
         self.connection = ConnectionState::Disconnected;
         self.chat = ChatState::default();
         self.view = View::Home(None);
+        self.drafts = Default::default();
+        self.composer.clear();
+        self.compose = Default::default();
         self.qr = None;
         self.web_login = None;
         if self.cfg.mock {
@@ -1814,6 +2338,9 @@ impl App {
             }
             Event::Ready(r) => {
                 self.session_id.clone_from(&r.session_id);
+                self.access
+                    .current_session
+                    .clone_from(&r.auth_session_id_hash);
                 if let Some(me) = &r.me {
                     self.auth = self.auth.apply(AuthEvent::Validated(me.clone()));
                 }
@@ -1901,7 +2428,19 @@ impl App {
         }
         let plugin_before = self.plugin_update_before(&ev);
         let ctx = self.ctx();
-        let effects = self.chat.apply_event(&ev, &ctx);
+        let mut effects = self.chat.apply_event(&ev, &ctx);
+        if let Event::Reaction(r) = &ev
+            && self.settings.local.notify_reactions
+            && let Some(n) = self.chat.reaction_notification(r, &ctx)
+        {
+            effects.push(Effect::Notify(n));
+        }
+        if let Event::ChannelUpsert(c, _) = &ev
+            && self.threads.pending_open == Some(c.id)
+        {
+            self.threads.pending_open = None;
+            tasks.push(self.update_ui(Ui::SelectChannel(c.id)));
+        }
         match &ev {
             Event::Reaction(r) => self.reactions_event(r),
             Event::MessageDelete { id, .. } => self.reactions.cache.forget(*id, None),
@@ -1928,6 +2467,7 @@ impl App {
             tasks.push(self.update_ui(Ui::SelectGuild(guild.id)));
         }
         if matches!(ev, Event::Ready(_)) {
+            tasks.push(self.follow_pending_link(true));
             // Re-sync the open channel after (re)connect.
             if let Some(c) = self.open_channel() {
                 if !self.chat.channels.contains_key(&c) {
@@ -1955,6 +2495,13 @@ impl App {
             match fx {
                 Effect::Notify(_) if self.prefs.muted => {}
                 Effect::Notify(n) => {
+                    if self.settings.local.notify_read_aloud && !self.cfg.mock {
+                        let said = format!("{}. {}", n.title, n.body);
+                        let rate = self.settings.local.tts_rate;
+                        tasks.push(Task::perform(speech::speak(said, rate), |_| {
+                            Message::Done(Done::Ignored)
+                        }));
+                    }
                     tasks.push(notify(n, self.cfg.mock, self.settings.local.notify_sound));
                     tasks.push(self.flash_taskbar());
                 }
@@ -1998,6 +2545,28 @@ impl App {
                 }
                 Task::none()
             }
+            Done::LinkHandlerLoaded(on) => {
+                self.link_handler = on;
+                Task::none()
+            }
+            Done::LinkHandlerChanged(r) => {
+                match r {
+                    Ok(on) => self.link_handler = on,
+                    Err(e) => self.toast = Some(e),
+                }
+                Task::none()
+            }
+            Done::StartMenuLoaded(on) => {
+                self.start_menu = on;
+                Task::none()
+            }
+            Done::StartMenuChanged(r) => {
+                match r {
+                    Ok(on) => self.start_menu = on,
+                    Err(e) => self.toast = Some(e),
+                }
+                Task::none()
+            }
             Done::FontsLoaded => {
                 self.fonts_ready = true;
                 if let Some((screen, _)) = &self.cfg.screenshot {
@@ -2036,7 +2605,11 @@ impl App {
             }
             Done::Voice(d) => self.on_voice_done(d),
             Done::Settings(d) => self.on_settings_done(*d),
+            Done::Access(d) => self.on_access_done(*d),
+            Done::OwnProfile(d) => self.on_own_profile_done(*d),
             Done::Friends(d) => self.on_friends_done(*d),
+            Done::People(d) => self.on_people_done(*d),
+            Done::Dms(d) => self.on_dms_done(*d),
             Done::ScreenshotReady => iced::window::latest()
                 .and_then(iced::window::screenshot)
                 .map(|s| Message::Done(Done::Screenshot(s))),
@@ -2328,11 +2901,24 @@ impl App {
                 message,
                 result,
             } => self.on_unpinned(channel, message, result),
+            Done::Msg(d) => self.on_msg_done(d),
+            Done::Thread(d) => self.on_thread_done(d),
+            Done::Compose(d) => self.on_compose_done(d),
             Done::Invite { generation, result } => self.on_invite(generation, result),
             Done::Joined { generation, result } => self.on_joined(generation, result),
             Done::Created(r) => self.on_created(r),
             Done::Admin(d) => self.on_admin_done(d),
+            Done::Server { guild, done } => self.on_server_done(guild, done),
             Done::Media(d) => self.on_media_done(d),
+            Done::InviteCard(code, found) => self.on_invite_card(code, found),
+            Done::EventCard(event, found) => {
+                self.on_event_card(event, found);
+                Task::none()
+            }
+            Done::Preview(id, bytes) => {
+                self.on_preview(id, bytes);
+                Task::none()
+            }
             Done::Channel(d) => self.on_channel_done(d),
             Done::Roles(d) => self.on_roles_done(d),
             Done::IconPicked(r) => self.on_icon_picked(r),
@@ -2459,7 +3045,13 @@ impl App {
             return;
         };
         let mut fresh = Vec::new();
-        for m in w.messages.iter().rev().take(60) {
+        for m in w
+            .messages
+            .iter()
+            .rev()
+            .take(60)
+            .flat_map(crate::net::model::Message::parts)
+        {
             for c in m.attachments.iter().filter_map(Clip::from_attachment) {
                 if let (Some(key), Some(hash)) = (c.placeholder_key(), &c.placeholder)
                     && self.images.get(&key).is_none()
@@ -2481,7 +3073,8 @@ impl App {
 
     fn request_images(&mut self) -> Task<Message> {
         self.decode_placeholders();
-        let profiles = self.request_profiles();
+        let link_cards = self.request_link_cards();
+        let profiles = Task::batch([self.request_profiles(), link_cards]);
         if self.cfg.mock {
             return profiles;
         }
@@ -2513,6 +3106,12 @@ impl App {
         {
             urls.push(u);
         }
+        for found in self.cards.invites.values() {
+            if let link_cards::Lookup::Ready(p) = found {
+                urls.extend(p.icon_url(&self.cfg.cdn_url));
+                urls.extend(p.banner_url(&self.cfg.cdn_url));
+            }
+        }
         // Authors in the pins / inbox popovers.
         for m in self
             .panels
@@ -2532,33 +3131,47 @@ impl App {
                 if let Some(u) = self.rest.avatar_url(&m.author, 80) {
                     urls.push(u);
                 }
-                for a in m.attachments.iter().filter(|a| a.is_image()) {
-                    urls.push(attachment_preview_url(a));
+                for p in m.parts() {
+                    for a in p.attachments.iter().filter(|a| a.is_image()) {
+                        urls.push(attachment_preview_url(a));
+                    }
+                    urls.extend(
+                        p.stickers
+                            .iter()
+                            .filter_map(|s| s.image_url(&self.cfg.cdn_url)),
+                    );
+                    if p.content.contains("<:") || p.content.contains("<a:") {
+                        let blocks = self.parsed_markdown(p.id, &p.content);
+                        collect_emoji(&blocks, &self.cfg.cdn_url, &mut urls);
+                    }
+                    urls.extend(crate::ui::embeds::media_keys(p));
+                    urls.extend(crate::ui::components::media_keys(p));
+                    let custom = crate::ui::components::emoji_ids(p);
+                    urls.extend(custom.map(|id| emoji_url(&self.cfg.cdn_url, id)));
+                    urls.extend(
+                        p.attachments
+                            .iter()
+                            .filter_map(Clip::from_attachment)
+                            .filter_map(|c| c.poster),
+                    );
                 }
-                urls.extend(
-                    m.stickers
-                        .iter()
-                        .filter_map(|s| s.image_url(&self.cfg.cdn_url)),
-                );
                 if let Some(a) = m.referenced.as_ref().and_then(|r| r.author.as_ref())
                     && let Some(u) = self.rest.avatar_url(a, 80)
+                {
+                    urls.push(u);
+                }
+                if let Some(i) = m.interaction()
+                    && let Some(u) = self.rest.avatar_url(&i.user, 80)
                 {
                     urls.push(u);
                 }
                 for r in m.reactions.iter().filter_map(|r| r.emoji.id) {
                     urls.push(emoji_url(&self.cfg.cdn_url, r));
                 }
-                if m.content.contains("<:") || m.content.contains("<a:") {
-                    let blocks = self.parsed_markdown(m.id, &m.content);
-                    collect_emoji(&blocks, &self.cfg.cdn_url, &mut urls);
+                if let Some(poll) = m.poll() {
+                    let faces = poll.answers.iter().filter_map(|a| a.emoji.as_ref()?.id);
+                    urls.extend(faces.map(|id| emoji_url(&self.cfg.cdn_url, id)));
                 }
-                urls.extend(crate::ui::embeds::media_keys(m));
-                urls.extend(
-                    m.attachments
-                        .iter()
-                        .filter_map(Clip::from_attachment)
-                        .filter_map(|c| c.poster),
-                );
             }
         }
         // Recent custom emoji: the picker's section and the quick reactions
@@ -2568,7 +3181,7 @@ impl App {
             let recent = emoji::recent_shown(&self.recent_emoji, &self.chat.guilds, &access);
             let n = match &self.emoji_picker {
                 Some(o) if o.picker.section == emoji::Section::Recent => recent.len(),
-                _ => emoji::QUICK_REACTIONS,
+                _ => emoji::MENU_REACTIONS,
             };
             for item in recent.into_iter().take(n) {
                 if let emoji::RecentItem::Custom(_, e, _) = item {
@@ -2578,6 +3191,13 @@ impl App {
         }
         if let Some(open) = &self.emoji_picker {
             let access = self.nitro_access();
+            if open.picker.section == emoji::Section::Favorites {
+                for item in self.favorites.shown(&self.chat.guilds, &access) {
+                    if let emoji::RecentItem::Custom(_, e, _) = item {
+                        urls.push(emoji_url(&self.cfg.cdn_url, e.id));
+                    }
+                }
+            }
             for (_, e, _) in emoji::shown_custom(&open.picker, &self.chat.guilds, &access) {
                 urls.push(emoji_url(&self.cfg.cdn_url, e.id));
             }
@@ -2596,6 +3216,20 @@ impl App {
                     urls.push(u);
                 }
             }
+        }
+        // The emoji of the server whose settings list them.
+        if let Some(f) = &self.admin.settings
+            && self.admin.page == role_admin::SettingsPage::Emojis
+            && let Some(g) = self.chat.guild(f.guild)
+        {
+            urls.extend(g.emojis.iter().map(|e| emoji_url(&self.cfg.cdn_url, e.id)));
+        }
+        if let Some(f) = &self.admin.settings
+            && self.admin.page == role_admin::SettingsPage::Stickers
+            && let Some(g) = self.chat.guild(f.guild)
+        {
+            let cdn = &self.cfg.cdn_url;
+            urls.extend(g.stickers.iter().filter_map(|s| s.image_url(cdn)));
         }
         if self.sticker_picker.is_some() {
             for g in &self.chat.guilds {
@@ -2737,14 +3371,28 @@ impl App {
             return Subscription::none();
         }
         let mut subs = vec![iced::event::listen_with(|e, status, _| {
-            input::record(&e);
+            if input::record(&e) {
+                return Some(Message::Ui(message_actions::MsgUi::ShiftChanged.into()));
+            }
             input_message(e, status)
         })];
+        if self.voice.wants_keys() {
+            subs.push(iced::event::listen_with(|e, _, _| voice_key_message(e)));
+        }
+        if cfg!(windows) && self.custom_titlebar() {
+            // The maximize button's hover and press, seen by the subclass.
+            subs.push(
+                Subscription::run(snap::changes)
+                    .map(|()| Message::Ui(Ui::Chrome(chrome::ChromeUi::Native))),
+            );
+        }
         if self.cfg.tray {
             subs.push(Subscription::run(tray::events).map(Message::Tray));
             subs.push(
-                Subscription::run(tray::instance::show_requests)
-                    .map(|()| Message::Ui(Ui::ShowWindow)),
+                Subscription::run(tray::instance::requests).map(|r| match r {
+                    tray::instance::Request::Show => Message::Ui(Ui::ShowWindow),
+                    tray::instance::Request::Open(link) => Message::Ui(Ui::OpenDeepLink(link)),
+                }),
             );
         }
         if let Some(p) = self.plugin_subscription() {
@@ -2808,7 +3456,10 @@ impl App {
                 .map(|e| Message::Done(Done::WebLogin(e))),
             );
         }
-        if !self.chat.typing.is_empty() {
+        let slowed = self
+            .open_channel()
+            .is_some_and(|c| self.slowmode_wait(c) > 0);
+        if !self.chat.typing.is_empty() || slowed {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Ui(Ui::Tick)));
         }
         if let Some(v) = self.voice_subscription() {
@@ -2840,6 +3491,12 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
         iced::Event::Window(iced::window::Event::Opened { .. }) => {
             Some(Message::Ui(Ui::WindowOpened))
         }
+        // The title bar's maximize button shows the window's state.
+        iced::Event::Window(iced::window::Event::Resized(_))
+            if chrome::custom_titlebar_active() =>
+        {
+            Some(Message::Ui(Ui::Chrome(chrome::ChromeUi::Resized)))
+        }
         iced::Event::Window(iced::window::Event::CloseRequested) => {
             Some(Message::Ui(Ui::CloseRequested))
         }
@@ -2854,6 +3511,26 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
             key: K::Named(Named::Escape),
             ..
         }) => Some(Message::Ui(Ui::Escape)),
+        // Alt+Left / Alt+Right: back / forward through the visited channels.
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowLeft),
+            modifiers,
+            ..
+        }) if modifiers.alt() => Some(Message::Ui(Ui::NavBack)),
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowRight),
+            modifiers,
+            ..
+        }) if modifiers.alt() => Some(Message::Ui(Ui::NavForward)),
+        iced::Event::Keyboard(Key::KeyPressed {
+            key,
+            modified_key,
+            modifiers,
+            repeat: false,
+            ..
+        }) if hotkeys::from_key(&key, &modified_key, modifiers).is_some() => {
+            hotkeys::from_key(&key, &modified_key, modifiers).map(|h| Message::Ui(Ui::Hotkey(h)))
+        }
         iced::Event::Keyboard(Key::KeyPressed {
             key: K::Named(Named::ArrowUp),
             ..
@@ -2864,6 +3541,35 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
             ..
         }) if modifiers.command() && c.as_str().eq_ignore_ascii_case("v") => {
             Some(Message::Ui(Ui::Paste))
+        }
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowLeft),
+            ..
+        }) if status == iced::event::Status::Ignored => Some(Message::Ui(Ui::LightboxStep(-1))),
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Named(Named::ArrowRight),
+            ..
+        }) if status == iced::event::Status::Ignored => Some(Message::Ui(Ui::LightboxStep(1))),
+        // Ctrl+Shift+M / Ctrl+Shift+D: mute / deafen.
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Character(c),
+            modifiers,
+            repeat: false,
+            ..
+        }) if modifiers.command() && modifiers.shift() && c.as_str().eq_ignore_ascii_case("m") => {
+            Some(Message::Ui(Ui::Voice(voice::VoiceUi::DefaultShortcut(
+                crate::net::voice::keys::Shortcut::ToggleMute,
+            ))))
+        }
+        iced::Event::Keyboard(Key::KeyPressed {
+            key: K::Character(c),
+            modifiers,
+            repeat: false,
+            ..
+        }) if modifiers.command() && modifiers.shift() && c.as_str().eq_ignore_ascii_case("d") => {
+            Some(Message::Ui(Ui::Voice(voice::VoiceUi::DefaultShortcut(
+                crate::net::voice::keys::Shortcut::ToggleDeafen,
+            ))))
         }
         // Ctrl+K: "Find or start a conversation".
         iced::Event::Keyboard(Key::KeyPressed {
@@ -2883,6 +3589,35 @@ fn input_message(e: iced::Event, status: iced::event::Status) -> Option<Message>
         }
         _ => None,
     }
+}
+
+/// Key and mouse button events for voice shortcuts.
+fn voice_key_message(e: iced::Event) -> Option<Message> {
+    use crate::net::voice::keys::KeyInput;
+    use iced::keyboard::{Event as Key, Key as K, key::Physical};
+    let typed = |k: &K| match k {
+        K::Character(c) => Some(c.to_string()),
+        _ => None,
+    };
+    let input = match e {
+        iced::Event::Keyboard(Key::KeyPressed {
+            key,
+            physical_key: Physical::Code(code),
+            modifiers,
+            repeat,
+            ..
+        }) => KeyInput::key(code, typed(&key).as_deref(), modifiers, true, repeat),
+        iced::Event::Keyboard(Key::KeyReleased {
+            key,
+            physical_key: Physical::Code(code),
+            modifiers,
+            ..
+        }) => KeyInput::key(code, typed(&key).as_deref(), modifiers, false, false),
+        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(b)) => KeyInput::mouse(b, true),
+        iced::Event::Mouse(iced::mouse::Event::ButtonReleased(b)) => KeyInput::mouse(b, false),
+        _ => None,
+    };
+    input.map(|k| Message::Ui(Ui::Voice(voice::VoiceUi::Key(k))))
 }
 
 /// Subscription identity: only the generation counter is hashed, so the
@@ -2951,7 +3686,7 @@ fn attachment_preview_url(a: &Attachment) -> String {
     if base.starts_with("mock://") {
         return base;
     }
-    let (w, h) = crate::ui::fit_size(a.width.unwrap_or(400), a.height.unwrap_or(300), 400, 300);
+    let (w, h) = crate::ui::fit_media(a.width.unwrap_or(400), a.height.unwrap_or(300));
     let sep = if base.contains('?') { '&' } else { '?' };
     format!("{base}{sep}width={w}&height={h}")
 }
@@ -3086,6 +3821,19 @@ mod tests {
     }
 
     #[test]
+    fn the_taskbar_badge_is_redrawn_only_on_change() {
+        let (mut a, _) = App::boot(crate::config::Config::for_tests());
+        a.taskbar_badge = None;
+        let (_, count) = a.taskbar_badge_change().expect("unknown: draw");
+        assert_eq!(a.taskbar_badge_change(), None);
+        a.taskbar_badge = Some(count + 1);
+        assert!(a.taskbar_badge_change().is_some());
+        a.window_id = None;
+        a.taskbar_badge = None;
+        assert_eq!(a.taskbar_badge_change(), None, "hidden: no button");
+    }
+
+    #[test]
     fn ctrl_q_quits() {
         use iced::keyboard::{Event as Key, Key as K, Location, Modifiers};
         let press = |modifiers| {
@@ -3106,6 +3854,53 @@ mod tests {
         assert!(input_message(press(Modifiers::empty()), iced::event::Status::Ignored).is_none());
     }
 
+    #[test]
+    fn the_title_bar_arrows_follow_the_visited_views() {
+        use crate::mock;
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let _ = a.update(Message::Ui(Ui::SelectGuild(mock::GUILD_RUST)));
+        let _ = a.update(Message::Ui(Ui::SelectChannel(mock::CH_GENERAL)));
+        let first = a.view;
+        let _ = a.update(Message::Ui(Ui::SelectChannel(mock::CH_HELP)));
+        let second = a.view;
+        assert_ne!(first, second);
+        assert!(a.can_go_back());
+        assert!(!a.can_go_forward(), "nothing to go forward to yet");
+        let _ = a.update(Message::Ui(Ui::NavBack));
+        assert_eq!(a.view, first);
+        assert!(a.can_go_forward());
+        let _ = a.update(Message::Ui(Ui::NavForward));
+        assert_eq!(a.view, second);
+        assert!(!a.can_go_forward());
+        // Picking a new place forgets what was ahead.
+        let _ = a.update(Message::Ui(Ui::NavBack));
+        let _ = a.update(Message::Ui(Ui::SelectHome));
+        assert!(!a.can_go_forward());
+        // A channel that no longer exists is not somewhere to go back to.
+        let gone = View::Guild {
+            guild: mock::GUILD_RUST,
+            channel: Some(crate::net::model::Snowflake(999_999)),
+        };
+        a.nav_back = vec![gone];
+        assert!(!a.can_go_back());
+    }
+
+    #[test]
+    fn the_bar_makes_room_for_itself_in_the_view() {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        a.settings
+            .local
+            .apply(crate::app::settings::LocalChange::SystemTitlebar(true));
+        assert_eq!(a.titlebar_height(), 0.0);
+        a.settings
+            .local
+            .apply(crate::app::settings::LocalChange::SystemTitlebar(false));
+        assert_eq!(a.titlebar_height(), 32.0);
+        // The bar and the window edges always take their two layer slots.
+        let el = crate::ui::view(&a);
+        let tree = iced::advanced::widget::Tree::new(&el);
+        assert_eq!(tree.children.len(), crate::ui::LAYER_SLOTS);
+    }
     #[test]
     fn notification_text_is_escaped() {
         assert_eq!(

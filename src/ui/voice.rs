@@ -9,12 +9,17 @@ use iced::{Alignment, Color, Length, Padding, Point, Size};
 use super::icons::{Icon, icon};
 use super::theme::{self, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, initials_circle, ui};
+use crate::app::people::PeopleUi;
 use crate::app::voice::{Phase, VoiceUi};
 use crate::app::{App, Ui, input};
 use crate::net::model::*;
 
 const USER_MENU_W: f32 = 220.0;
 const USER_MENU_H: f32 = 132.0;
+const DETAILS_W: f32 = 280.0;
+const DETAILS_H: f32 = 170.0;
+/// Height one server-moderation row adds to the user menu.
+const MOD_ROW_H: f32 = 40.0;
 
 fn vui(v: VoiceUi) -> crate::app::Message {
     ui(Ui::Voice(v))
@@ -77,6 +82,43 @@ fn state_icons<'a>(app: &App, v: &VoiceState) -> El<'a> {
         r = r.push(icon(Icon::VolumeX, 14.0, p.danger));
     }
     r.into()
+}
+
+/// The line under a voice channel with its text status; in the channel we
+/// are in, clicking it edits the status.
+pub fn channel_status<'a>(app: &'a App, channel: ChannelId) -> Option<El<'a>> {
+    let p = app.theme.palette;
+    let status = app.voice.statuses.get(&channel);
+    let editable = app.can_set_voice_status(channel);
+    let indent = Padding::ZERO.left(36).right(8).bottom(2);
+    if let Some((c, draft)) = &app.voice.status_draft
+        && *c == channel
+        && editable
+    {
+        let input = iced::widget::text_input(tr("Set a channel status"), draft)
+            .on_input(|s| vui(VoiceUi::StatusInput(s)))
+            .on_submit(vui(VoiceUi::SubmitStatus))
+            .size(12)
+            .padding(4)
+            .style(theme::input(p, p.bg_app));
+        return Some(container(input).padding(indent).into());
+    }
+    if status.is_none() && !editable {
+        return None;
+    }
+    let shown = status.map_or_else(|| tr("Set a channel status"), String::as_str);
+    let line = text(super::ellipsize(shown, 170.0, 12.0, false))
+        .size(12)
+        .color(p.text_muted)
+        .wrapping(text::Wrapping::None);
+    let mut b = button(line)
+        .padding(Padding::from([2, 4]))
+        .width(Length::Fill)
+        .style(theme::list_row(p, false));
+    if editable {
+        b = b.on_press(vui(VoiceUi::EditStatus(channel)));
+    }
+    Some(container(b).padding(indent).into())
 }
 
 /// Users connected to a voice channel, listed under it in the sidebar.
@@ -202,15 +244,17 @@ pub fn connected_panel(app: &App) -> Option<El<'_>> {
         iced::widget::tooltip::Position::Top,
     )
     .gap(6);
-    Some(
-        container(
-            row![column![status, sub].spacing(2).width(Length::Fill), tip]
-                .align_y(Alignment::Center),
-        )
-        .padding(Padding::from([8, 8]).left(12))
+    let info = button(column![status, sub].spacing(2))
+        .padding(0)
         .width(Length::Fill)
-        .style(theme::bg(p.user_panel))
-        .into(),
+        .on_press(vui(VoiceUi::ToggleDetails))
+        .style(button::text);
+    Some(
+        container(row![info, tip].align_y(Alignment::Center))
+            .padding(Padding::from([8, 8]).left(12))
+            .width(Length::Fill)
+            .style(theme::bg(p.user_panel))
+            .into(),
     )
 }
 
@@ -404,6 +448,7 @@ pub fn user_menu(app: &App) -> Option<El<'_>> {
         .name_in(guild, m.user)
         .unwrap_or(tr("Unknown"))
         .to_owned();
+    let mut menu_h = USER_MENU_H;
     let card: El<'_> = if me == Some(m.user) {
         container(
             text(tr("Your own volume is set in Voice settings."))
@@ -416,56 +461,130 @@ pub fn user_menu(app: &App) -> Option<El<'_>> {
         .into()
     } else {
         let user = m.user;
-        container(
-            column![
-                text(super::ellipsize(&name, USER_MENU_W - 24.0, 14.0, true))
-                    .size(14)
-                    .font(INTER_SEMIBOLD)
-                    .color(p.header_text),
+        let mut col = column![
+            text(super::ellipsize(&name, USER_MENU_W - 24.0, 14.0, true))
+                .size(14)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text),
+            row![
+                text(tr("User Volume"))
+                    .size(12)
+                    .color(p.text_muted)
+                    .width(Length::Fill),
+                text(format!("{vol:.0}%")).size(12).color(p.text_muted),
+            ],
+            slider(0.0..=200.0, vol, move |v| vui(VoiceUi::UserVolume(user, v))).step(1.0_f32),
+            button(
                 row![
-                    text(tr("User Volume"))
-                        .size(12)
-                        .color(p.text_muted)
+                    text(tr("Mute"))
+                        .size(14)
+                        .color(p.text_normal)
                         .width(Length::Fill),
-                    text(format!("{vol:.0}%")).size(12).color(p.text_muted),
-                ],
-                slider(0.0..=200.0, vol, move |v| vui(VoiceUi::UserVolume(user, v))).step(1.0_f32),
-                button(
-                    row![
-                        text(tr("Mute"))
-                            .size(14)
-                            .color(p.text_normal)
-                            .width(Length::Fill),
-                        icon(
-                            if muted { Icon::Check } else { Icon::VolumeX },
-                            16.0,
-                            if muted { p.accent } else { p.text_muted }
-                        ),
-                    ]
-                    .align_y(Alignment::Center),
-                )
-                .padding(Padding::from([6, 8]))
-                .width(Length::Fill)
-                .on_press(vui(VoiceUi::ToggleUserMute(user)))
-                .style(theme::menu_item(p, false)),
-            ]
-            .spacing(8),
-        )
-        .width(USER_MENU_W)
-        .padding(12)
-        .style(theme::popup(p))
-        .into()
+                    icon(
+                        if muted { Icon::Check } else { Icon::VolumeX },
+                        16.0,
+                        if muted { p.accent } else { p.text_muted }
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([6, 8]))
+            .width(Length::Fill)
+            .on_press(vui(VoiceUi::ToggleUserMute(user)))
+            .style(theme::menu_item(p, false)),
+        ]
+        .spacing(8);
+        for change in app.voice_changes_for(user) {
+            menu_h += MOD_ROW_H;
+            let color = if change.danger() {
+                p.danger
+            } else {
+                p.text_normal
+            };
+            col = col.push(
+                button(text(change.label()).size(14).color(color))
+                    .padding(Padding::from([6, 8]))
+                    .width(Length::Fill)
+                    .on_press(ui(Ui::People(PeopleUi::VoiceMod { user, change })))
+                    .style(theme::menu_item(p, change.danger())),
+            );
+        }
+        container(col)
+            .width(USER_MENU_W)
+            .padding(12)
+            .style(theme::popup(p))
+            .into()
     };
-    let at = input::clamp_popup(
-        m.at,
-        Size::new(USER_MENU_W, USER_MENU_H),
-        input::window_size(),
-    );
+    let at = input::clamp_popup(m.at, Size::new(USER_MENU_W, menu_h), input::window_size());
     Some(super::popups::popup_layer(
         app,
         card,
         Point::new(at.x, at.y),
         Ui::Voice(VoiceUi::CloseUserMenu),
+    ))
+}
+
+/// The privacy code in groups of five digits, like the official client.
+fn grouped_code(code: &str) -> String {
+    let chars: Vec<char> = code.chars().collect();
+    chars
+        .chunks(5)
+        .map(|c| c.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Connection details: ping, packet loss and the verification code.
+pub fn details_popup(app: &App) -> Option<El<'_>> {
+    let at = app.voice.details?;
+    let c = app.voice.conn.as_ref()?;
+    let p = app.theme.palette;
+    let line = |label: &'static str, value: String| {
+        row![
+            text(label).size(13).color(p.text_muted).width(Length::Fill),
+            text(value).size(13).color(p.text_normal),
+        ]
+        .spacing(8)
+    };
+    let ms = |v: Option<u64>| v.map_or_else(|| "–".to_owned(), |v| format!("{v} ms"));
+    let mut col = column![
+        text(tr("Connection details"))
+            .size(14)
+            .font(INTER_SEMIBOLD)
+            .color(p.header_text),
+        line(tr("Last ping"), ms(c.ping.map(u64::from))),
+        line(tr("Average ping"), ms(c.average_ping())),
+        line(
+            tr("Incoming packet loss"),
+            format!("{:.1}%", c.stats.loss_percent()),
+        ),
+    ]
+    .spacing(8);
+    match &c.stats.privacy_code {
+        Some(code) if c.e2ee => {
+            col = col
+                .push(text(tr("Voice privacy code")).size(13).color(p.text_muted))
+                .push(text(grouped_code(code)).size(13).color(p.header_text));
+        }
+        _ => {
+            col = col.push(
+                text(tr("This call has no verification code yet."))
+                    .size(13)
+                    .color(p.text_muted),
+            );
+        }
+    }
+    let card: El<'_> = container(col)
+        .width(DETAILS_W)
+        .padding(12)
+        .style(theme::popup(p))
+        .into();
+    let at = input::clamp_popup(at, Size::new(DETAILS_W, DETAILS_H), input::window_size());
+    Some(super::popups::popup_layer(
+        app,
+        card,
+        at,
+        Ui::Voice(VoiceUi::ToggleDetails),
     ))
 }
 
@@ -562,6 +681,11 @@ pub fn panel_buttons(app: &App) -> [(Icon, &'static str, Ui, bool); 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn privacy_code_is_grouped() {
+        assert_eq!(grouped_code("1234567890123"), "12345 67890 123");
+    }
 
     #[test]
     fn quality_thresholds() {

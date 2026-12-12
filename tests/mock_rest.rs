@@ -448,11 +448,13 @@ async fn multipart_upload_streams_files_with_progress() {
             path: a.clone(),
             name: "notes.txt".into(),
             size: a_body.len() as u64,
+            description: None,
         },
         UploadFile {
             path: b.clone(),
             name: "log.json".into(),
             size: 11,
+            description: None,
         },
     ];
     let server = http(Arc::new(|_, _| {
@@ -531,6 +533,7 @@ async fn upload_of_a_missing_file_fails_cleanly() {
         path: "/definitely/not/here.bin".into(),
         name: "here.bin".into(),
         size: 4,
+        description: None,
     }];
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let r = tokio::time::timeout(
@@ -877,4 +880,55 @@ async fn reactors_are_fetched_with_type_and_paging() {
         r[1].path,
         "/channels/10/messages/20/reactions/ferris:99?limit=100&type=1&after=5"
     );
+}
+
+#[tokio::test]
+async fn message_menu_calls_use_their_endpoints() {
+    let server = http(Arc::new(|req, _| {
+        if req.path.ends_with("/threads") {
+            Response::json(201, json!({"id": "20", "type": 11}))
+        } else {
+            Response::json(200, json!({}))
+        }
+    }))
+    .await;
+    let rest = RestClient::new(&server.base(), "http://cdn", Some(Secret::new(TOKEN))).unwrap();
+    let (c, m) = (Snowflake(10), Snowflake(20));
+    let thumbs = Emoji::unicode("👍");
+    rest.pin(c, m).await.unwrap();
+    rest.ack_manual(c, m, 2).await.unwrap();
+    rest.forward_message(Snowflake(30), c, Some(Snowflake(5)), m, "1")
+        .await
+        .unwrap();
+    assert_eq!(rest.create_thread(c, m, "topic", 4320).await.unwrap(), m);
+    rest.remove_all_reactions(c, m).await.unwrap();
+    rest.remove_emoji_reactions(c, m, &thumbs).await.unwrap();
+    rest.remove_user_reaction(c, m, &thumbs, Snowflake(7))
+        .await
+        .unwrap();
+    let r = server.recorded();
+    let calls: Vec<_> = r
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.path))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "PUT /channels/10/pins/20",
+            "POST /channels/10/messages/20/ack",
+            "POST /channels/30/messages",
+            "POST /channels/10/messages/20/threads",
+            "DELETE /channels/10/messages/20/reactions",
+            "DELETE /channels/10/messages/20/reactions/%F0%9F%91%8D",
+            "DELETE /channels/10/messages/20/reactions/%F0%9F%91%8D/7",
+        ]
+    );
+    let body = |i: usize| -> serde_json::Value { serde_json::from_str(&r[i].body).unwrap() };
+    assert_eq!(body(1), json!({"manual": true, "mention_count": 2}));
+    assert_eq!(
+        body(2)["message_reference"],
+        json!({"type": 1, "message_id": "20", "channel_id": "10", "guild_id": "5",
+               "fail_if_not_exists": false})
+    );
+    assert_eq!(body(3)["name"], "topic");
 }

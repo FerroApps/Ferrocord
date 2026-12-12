@@ -98,10 +98,10 @@ impl Class {
             // drawn 1:1 (tiny-skia's fast path for opaque images, no
             // per-redraw scaling). Picker only.
             Self::Picker => Limits::new(600, 150, 6 * MB, super::gif_anim::TILE_W as u32),
-            // Fitted by the helper to 90 % of the 400 x 300 media box (a
-            // 498 x 280 Tenor clip keeps about 34 frames instead of 17):
-            // a clip has many frames to spread over its budget.
-            Self::Gifv => Limits::new(0, 150, 10 * MB, 360),
+            // Fitted by the helper to 90 % of the 400 x 300 media box, and
+            // smaller for long clips (`FrameSpec::frame_size`), so that up
+            // to about 120 frames are all kept.
+            Self::Gifv => Limits::new(0, 150, 16 * MB, 360),
         }
     }
 }

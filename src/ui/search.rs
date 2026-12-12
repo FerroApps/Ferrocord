@@ -8,6 +8,7 @@ use super::emoji_font::emoji_text;
 use super::icons::{Icon, icon};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, avatar, format_timestamp, ui};
+use crate::app::search::SearchTab;
 use crate::app::{App, Ui, now_ms};
 use crate::net::model::{self as model, Message as Msg};
 
@@ -43,6 +44,22 @@ pub fn view(app: &App) -> El<'_> {
     .padding(Padding::from([0, 16]))
     .align_y(Alignment::Center)
     .style(theme::header(p));
+
+    let mut tabs = row![].spacing(4).align_y(Alignment::Center);
+    for t in SearchTab::ALL {
+        tabs = tabs.push(chip(app, tab_label(t), s.tab == t, Ui::SearchTab(t)));
+    }
+    tabs = tabs.push(Space::new().width(Length::Fill)).push(chip(
+        app,
+        if s.oldest_first {
+            tr("Oldest first")
+        } else {
+            tr("Newest first")
+        },
+        false,
+        Ui::SearchSort(!s.oldest_first),
+    ));
+    let tabs = container(tabs).padding(Padding::from([6, 10]));
 
     let now = now_ms();
     let mut col = column![].spacing(8).padding(Padding::from([8, 8]));
@@ -86,6 +103,7 @@ pub fn view(app: &App) -> El<'_> {
 
     container(column![
         header,
+        tabs,
         super::smooth_scroll::smooth(
             scrollable(col)
                 .direction(scrollable::Direction::Vertical(
@@ -104,6 +122,31 @@ pub fn view(app: &App) -> El<'_> {
     .height(Length::Fill)
     .style(theme::bg(p.bg_sidebar))
     .into()
+}
+
+fn tab_label(t: SearchTab) -> &'static str {
+    match t {
+        SearchTab::Messages => tr("Messages"),
+        SearchTab::Media => tr("Media"),
+        SearchTab::Links => tr("Links"),
+        SearchTab::Files => tr("Files"),
+    }
+}
+
+fn chip<'a>(app: &App, label: &'static str, on: bool, msg: Ui) -> El<'a> {
+    let p = app.theme.palette;
+    button(text(label).size(12).font(INTER_SEMIBOLD))
+        .padding(Padding::from([3, 8]))
+        .on_press(ui(msg))
+        .style(move |t, st| {
+            let mut b = theme::icon_button(p)(t, st);
+            if on {
+                b.background = Some(iced::Background::Color(p.bg_selected));
+            }
+            b.text_color = if on { p.text_normal } else { p.text_secondary };
+            b
+        })
+        .into()
 }
 
 fn pager_button<'a>(app: &App, label: &'static str, enabled: bool, msg: Ui) -> El<'a> {

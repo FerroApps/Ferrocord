@@ -49,6 +49,12 @@ pub const RECENT_MAX: usize = 36;
 /// like the official client's.
 pub const QUICK_REACTIONS: usize = 3;
 
+/// The reactions in the message menu's top row, one more than the hover bar.
+pub const MENU_REACTIONS: usize = 4;
+
+/// What the quick reactions offer until the user has used enough emoji.
+pub const DEFAULT_QUICK: [&str; 4] = ["👍", "❤\u{FE0F}", "😂", "😮"];
+
 /// Where a picked emoji goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerTarget {
@@ -66,6 +72,8 @@ pub enum PickerTarget {
 pub enum Section {
     /// The recently used emoji ([`Recent`]).
     Recent,
+    /// The starred emoji ([`Favorites`]).
+    Favorites,
     /// Custom emoji of this server.
     Server(GuildId),
     /// Index into [`CATEGORIES`].
@@ -98,6 +106,80 @@ impl EmojiPicker {
             locked: None,
         }
     }
+}
+
+/// `meta` key of the favourite emoji and stickers (kept on this computer).
+pub const FAVORITES_KEY: &str = "pref.favorites";
+
+/// Most favourites kept of each kind.
+const FAVORITES_MAX: usize = 60;
+
+/// The emoji and stickers the user starred.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Favorites {
+    #[serde(default)]
+    pub emoji: Vec<Emoji>,
+    #[serde(default)]
+    pub stickers: Vec<u64>,
+}
+
+impl Favorites {
+    pub fn load(store: &crate::store::Store) -> Self {
+        store
+            .meta(FAVORITES_KEY)
+            .ok()
+            .flatten()
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn toggle_emoji(&mut self, e: Emoji) {
+        if self.emoji.contains(&e) {
+            self.emoji.retain(|x| x != &e);
+        } else {
+            self.emoji.insert(0, e);
+            self.emoji.truncate(FAVORITES_MAX);
+        }
+    }
+
+    pub fn toggle_sticker(&mut self, id: Snowflake) {
+        if self.stickers.contains(&id.0) {
+            self.stickers.retain(|x| *x != id.0);
+        } else {
+            self.stickers.insert(0, id.0);
+            self.stickers.truncate(FAVORITES_MAX);
+        }
+    }
+
+    /// The favourite emoji as the picker draws them.
+    pub fn shown<'a>(&'a self, guilds: &'a [Guild], access: &Access<'_>) -> Vec<RecentItem<'a>> {
+        shown_list(&self.emoji, guilds, access)
+    }
+}
+
+/// `meta` key of the emoji skin tone.
+pub const TONE_KEY: &str = "pref.skin_tone";
+
+/// Skin tones offered: 0 is the default yellow, then light to dark.
+pub const TONES: u8 = 6;
+
+/// `e` in the chosen skin tone (unchanged when it has none).
+pub fn toned(e: &'static emojis::Emoji, tone: u8) -> &'static emojis::Emoji {
+    use emojis::SkinTone;
+    let tone = match tone {
+        1 => SkinTone::Light,
+        2 => SkinTone::MediumLight,
+        3 => SkinTone::Medium,
+        4 => SkinTone::MediumDark,
+        5 => SkinTone::Dark,
+        _ => return e,
+    };
+    e.with_skin_tone(tone).unwrap_or(e)
+}
+
+/// The raised hand of the tone selector.
+pub fn tone_sample(tone: u8) -> &'static str {
+    emojis::get("\u{270B}").map_or("\u{270B}", |e| toned(e, tone).as_str())
 }
 
 /// Unicode emoji of a category, without skin-tone variants.
@@ -178,7 +260,7 @@ pub fn shown_custom<'a>(
     let sections: Vec<&Guild> = if q.is_empty() {
         match picker.section {
             Section::Server(id) => guilds.iter().filter(|g| g.id == id).collect(),
-            Section::Unicode(_) | Section::Recent => vec![],
+            Section::Unicode(_) | Section::Recent | Section::Favorites => vec![],
         }
     } else {
         server_sections(guilds, access)
@@ -283,9 +365,15 @@ pub fn recent_shown<'a>(
     guilds: &'a [Guild],
     access: &Access<'_>,
 ) -> Vec<RecentItem<'a>> {
-    recent
-        .list()
-        .iter()
+    shown_list(recent.list(), guilds, access)
+}
+
+fn shown_list<'a>(
+    list: &'a [Emoji],
+    guilds: &'a [Guild],
+    access: &Access<'_>,
+) -> Vec<RecentItem<'a>> {
+    list.iter()
         .filter_map(|e| match e.id {
             None => Some(RecentItem::Unicode(e.name.as_str())),
             Some(id) => {
@@ -297,17 +385,38 @@ pub fn recent_shown<'a>(
         .collect()
 }
 
-/// The first [`QUICK_REACTIONS`] recent emoji the user can react with here.
+/// The first `n` recent emoji the user can react with here (the ones used
+/// most lately, like the official client's frequent reactions). With fewer
+/// than `n` in use the rest come from [`DEFAULT_QUICK`], so the bar is never
+/// empty.
 pub fn quick_reactions<'a>(
     recent: &'a Recent,
     guilds: &'a [Guild],
     access: &Access<'_>,
+    n: usize,
 ) -> Vec<RecentItem<'a>> {
-    recent_shown(recent, guilds, access)
+    let mut out: Vec<RecentItem<'a>> = recent_shown(recent, guilds, access)
         .into_iter()
         .filter(|i| !matches!(i, RecentItem::Custom(_, _, u) if *u != Usable::Yes))
-        .take(QUICK_REACTIONS)
-        .collect()
+        .take(n)
+        .collect();
+    for d in DEFAULT_QUICK {
+        if out.len() >= n {
+            break;
+        }
+        let taken = out
+            .iter()
+            .any(|i| matches!(i, RecentItem::Unicode(s) if same_emoji(s, d)));
+        if !taken {
+            out.push(RecentItem::Unicode(d));
+        }
+    }
+    out
+}
+
+/// Same emoji, with or without the variation selector.
+fn same_emoji(a: &str, b: &str) -> bool {
+    a.trim_end_matches('\u{FE0F}') == b.trim_end_matches('\u{FE0F}')
 }
 
 /// The emoji used in a message's text, in order: custom emoji written as
@@ -632,12 +741,34 @@ mod tests {
         );
         // Quick reactions skip the locked one.
         assert_eq!(
-            ids(quick_reactions(&r, &g, &acc)),
+            ids(quick_reactions(&r, &g, &acc, 2)),
             vec![
                 ("10".to_owned(), Usable::Yes),
                 ("🦀".to_owned(), Usable::Yes)
             ]
         );
+        // With fewer than asked, the defaults fill the rest.
+        let all = ids(quick_reactions(&r, &g, &acc, 4));
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[2].0, DEFAULT_QUICK[0]);
+    }
+
+    #[test]
+    fn quick_reactions_without_history_are_the_defaults() {
+        let acc = access(None, 0);
+        let empty = Recent::default();
+        let got = quick_reactions(&empty, &[], &acc, QUICK_REACTIONS);
+        assert_eq!(got.len(), QUICK_REACTIONS);
+        assert!(matches!(got[0], RecentItem::Unicode(s) if s == DEFAULT_QUICK[0]));
+        // A used default is not offered twice.
+        let mut r = Recent::default();
+        r.record(Emoji::unicode("❤"));
+        let got = quick_reactions(&r, &[], &acc, 3);
+        let hearts = got
+            .iter()
+            .filter(|i| matches!(i, RecentItem::Unicode(s) if s.starts_with('❤')))
+            .count();
+        assert_eq!(hearts, 1);
     }
 
     #[test]
@@ -657,5 +788,25 @@ mod tests {
             ]
         );
         assert!(used_in("plain text, 123 #*").is_empty());
+    }
+
+    #[test]
+    fn skin_tones() {
+        let hand = emojis::get("\u{270B}").unwrap();
+        assert_ne!(toned(hand, 3).as_str(), hand.as_str());
+        assert_eq!(toned(hand, 0), hand);
+        let rocket = emojis::get("\u{1F680}").unwrap();
+        assert_eq!(toned(rocket, 3), rocket);
+    }
+
+    #[test]
+    fn favorites_toggle() {
+        let mut f = Favorites::default();
+        f.toggle_emoji(Emoji::unicode("a"));
+        f.toggle_sticker(Snowflake(3));
+        assert_eq!((f.emoji.len(), f.stickers.len()), (1, 1));
+        f.toggle_emoji(Emoji::unicode("a"));
+        f.toggle_sticker(Snowflake(3));
+        assert_eq!(f, Favorites::default());
     }
 }

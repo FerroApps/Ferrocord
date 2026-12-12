@@ -622,6 +622,13 @@ impl App {
                 let intent = self.video.as_mut().and_then(Playback::seek_release);
                 self.run_intent(intent)
             }
+            Ui::VideoSeek(ms) => {
+                let intent = self.video.as_mut().and_then(|v| {
+                    v.seek_drag(ms);
+                    v.seek_release()
+                });
+                self.run_intent(intent)
+            }
             Ui::VideoVolume(vol) => {
                 if let Some(v) = self.video.as_mut() {
                     v.set_volume(vol);
@@ -755,6 +762,7 @@ mod tests {
             height: Some(360),
             poster: None,
             placeholder: None,
+            sound: None,
         }
     }
 

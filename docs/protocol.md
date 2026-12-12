@@ -40,7 +40,7 @@ states or remote auth.
 | 1 | HEARTBEAT | ↔ | Sent every `heartbeat_interval`; answered immediately when the server asks. |
 | 2 | IDENTIFY | → | Token, `capabilities`, `properties` (honest: `browser = "Ferrocord"`; same object as `X-Super-Properties`), presence. |
 | 3 | PRESENCE_UPDATE | → | Own status (`online`/`idle`/`dnd`/`invisible`) plus the custom status as an activity (`{type: 4, name: "Custom Status", state, emoji}`); also saved in the settings proto (§14). IDENTIFY carries the same presence. |
-| 14 | GUILD_SUBSCRIPTIONS | → | Member list ranges `{guild_id, typing, threads, activities, channels: {id: [[0,99], ...]}}` for the open channel, sent while the member sidebar is open (at most three 100-row ranges, see below). |
+| 37 | GUILD_SUBSCRIPTIONS_BULK | → | Member list ranges `{subscriptions: {guild_id: {typing, activities, threads, member_updates: false, channels: {channel_id: [[0,99], ...]}}}}` for the open server and channel, sent while the member sidebar is open (at most three 100-row ranges, see below). Replaces op 14 (GUILD_SUBSCRIPTIONS), which docs.discord.food marks deprecated and newer clients no longer send; Discord may ignore it. Source: https://docs.discord.food/topics/opcodes-and-status-codes (37 "Guild Subscriptions Bulk", 14 "(deprecated)"); the payload shape is the one the official client sends (the free docs list the opcode but not the fields). Opening another channel sends the same payload with the new channel only; no explicit unsubscribe of the old one is sent (not documented, so unverified). |
 | 6 | RESUME | → | `{ token, session_id, seq }` on the `resume_gateway_url`. |
 | 7 | RECONNECT | ← | Close with 4000 and resume. |
 | 9 | INVALID_SESSION | ← | `d = true` → resume; `false` → reset session, wait 1–5 s, identify. |
@@ -50,7 +50,7 @@ states or remote auth.
 ### Commands from the app (`GatewayHandle`)
 
 The app records what it wants (own status, member list ranges) in a shared
-`GatewayHandle`; the runner sends op 3 / op 14 once the session is READY and
+`GatewayHandle`; the runner sends op 3 / op 37 once the session is READY and
 again after every reconnect or resume. Identical requests are not re-sent.
 Presence comes from READY `presences` (friends), `PRESENCE_UPDATE`, and member
 list items.
@@ -63,7 +63,7 @@ Like the official client:
   `[0, 99]` plus the 100-row chunks at the visible window (with a 30-row
   preload margin), three ranges at most: `[[0,99]]` at the top,
   `[[0,99],[2500,2599]]` (and the next chunk near its end) deep in a big list.
-  A scroll that changes the chunks re-sends op 14 for the same channel.
+  A scroll that changes the chunks re-sends op 37 for the same channel.
 * **The list knows its length, not its rows.** Every
   `GUILD_MEMBER_LIST_UPDATE` carries `groups` (`[{id, count}]`: hoisted
   roles, `online`, `offline`); total rows = members + one header per group.
@@ -83,6 +83,14 @@ Like the official client:
   After a channel switch in the same server the rows stay until the first
   SYNC: a SYNC of another list replaces them, and later updates of the old
   list are ignored. Ops for a list that never had a SYNC are ignored.
+* **No answer, no eternal "Loading".** If no SYNC arrives within 4 s of
+  opening a server's list (`members::FALLBACK_AFTER`), the sidebar lists the
+  members the app already knows (`ChatState::known_members`: cached members,
+  the current user, authors of loaded messages; status from READY /
+  GUILD_CREATE presences) in "Online" / "Offline" groups, at most the first
+  100 rows, same fixed row heights. The first real SYNC replaces them;
+  updates of a list that never synced are ignored. In `--mock` (no gateway)
+  the fallback applies at once for servers without a mock list.
 * **Drawing** is virtualised (`ui::members::ROWS`): member rows are 44 px and
   group headers 40 px, so the visible window is computed from the scroll
   offset; rows not loaded yet are grey skeleton rows of the same height.
@@ -468,7 +476,7 @@ never the message or member list.
 
 `GUILD_MEMBER_LIST_UPDATE` member items may carry the member's own
 `avatar_decoration_data`; it replaces the user's. The member-list
-subscription (op 14) now sends `"activities": true`, like the official
+subscription (op 14, now op 37) now sends `"activities": true`, like the official
 client, so presences include activities.
 
 ### Profile popout
@@ -754,11 +762,13 @@ instead of downloading: no network, no disk, no helper. Screenshots:
 short silent MP4; like the official client it loops muted, with no controls,
 and several can play at once. It does not use the viewer above:
 `app::media_anim` treats the MP4 (`gifv_source`) as one more animated
-message asset (class `Gifv`) of the newest 30 messages, at most 6 clips. The
+message asset (class `Gifv`) of the newest 30 messages, at most 4 clips. The
 file is downloaded (16 MB cap, allowlisted hosts) to a scratch file, and the
-helper runs once in *frames mode* (`ferrocord-player --frames <w>x<h>
+helper runs once in *frames mode* (`ferrocord-player --frames <w>x<h>@<pct>
 <frames> <bytes> <file>`, `media::gifv`): picture track only, decoded as fast
-as possible, fitted to 400x300, evenly spaced frames within 48 frames / 6 MB
+as possible, fitted to 360x270 and shrunk further (down to `pct` %, MP4 only,
+`FrameSpec::frame_size`) when that keeps every frame, then evenly spaced
+frames within 150 frames / 16 MB
 (`gifv::Sampler`, at most ~30 fps and the first 30 s), each written as a `P`
 message (time + RGBA), then it exits and the file is deleted. Delays come
 from the frame times; the frames become an `Anim` drawn by
@@ -877,7 +887,7 @@ produced); keybind editing; translating Ferrocord's own UI (English only;
 the Language page sets the account locale); `USER_SETTINGS_PROTO_UPDATE`
 is not handled (the screen re-reads the proto when it opens instead).
 
-## 15. Permissions and server administration (`app/permissions.rs`, `app/guild_admin.rs`, `app/channel_admin.rs`, `app/role_admin.rs`, `net/rest/guild.rs`, `ui/server_settings.rs`, `ui/channel_admin.rs`, `ui/roles.rs`)
+## 15. Permissions and server administration (`app/permissions.rs`, `app/guild_admin.rs`, `app/channel_admin.rs`, `app/channel_settings.rs`, `app/role_admin.rs`, `net/rest/guild.rs`, `ui/server_settings.rs`, `ui/channel_admin.rs`, `ui/roles.rs`)
 
 **Permissions.** Computed like the official client: the owner and
 Administrator get everything; otherwise the server-wide bits are the union of
@@ -948,7 +958,28 @@ the owner). The optional reason goes in `X-Audit-Log-Reason`
 | Kick | Kick Members | `DELETE /guilds/{id}/members/{user}`. |
 | Ban (delete none / 1 h / 24 h / 7 days of messages) | Ban Members | `PUT /guilds/{id}/bans/{user} {delete_message_seconds}`. |
 
-Not implemented yet: channel permission overwrites editing, role
-reordering, hoist/mentionable switches, drag-and-drop channel reordering,
-unban list, emoji/sticker uploads, audit log, ownership transfer.
+Not implemented yet: role icons, drag-and-drop channel reordering, bulk delete
+(the endpoint is bot-only), ownership transfer.
 
+
+### Edit Channel tabs (`net/rest/channel_settings.rs`)
+
+- Permissions: `PUT` / `DELETE /channels/{c}/permissions/{id}` (`type` 0 role, 1 member; `allow` / `deny` as
+  decimal strings). "Sync with category" is `PATCH /channels/{c}` with the category's `permission_overwrites`.
+- Invites: `GET` / `POST /channels/{c}/invites`, `DELETE /invites/{code}`.
+- Integrations: `GET` / `POST /channels/{c}/webhooks`, `PATCH` / `DELETE /webhooks/{id}`. Type 2 entries are
+  followed announcement channels. The token is only used to build the URL the user copies: never log it.
+- Channel fields: `rate_limit_per_user` (slow mode), `default_auto_archive_duration`; new channel types 5
+  (announcement), 13 (stage) and 15 (forum) need a Community server.
+- Lists are fetched when their tab opens; every change needs a press, destructive ones a confirmation.
+
+### Server Settings pages (`app/guild_settings/`, `net/rest/server.rs`, `ui/guild_settings.rs`)
+
+- Roles: `PATCH /guilds/{g}/roles` (positions), `GET /guilds/{g}/roles/{r}/member-ids`.
+- Expressions: `/guilds/{g}/emojis` (JSON with a data URI), `/guilds/{g}/stickers` (multipart).
+- Moderation: `GET` / `DELETE /guilds/{g}/bans`, `GET /guilds/{g}/invites`, `POST /guilds/{g}/members-search`,
+  `GET` / `POST /guilds/{g}/prune`, `GET /guilds/{g}/audit-logs`, `/guilds/{g}/auto-moderation/rules`,
+  `PUT /guilds/{g}/incident-actions`.
+- Integrations: `GET /guilds/{g}/webhooks`, `GET` / `DELETE /guilds/{g}/integrations`.
+- `members-search`, `member-ids` and `incident-actions` are user-client endpoints without public documentation.
+- A page fetches only when opened; destructive changes are sent only from their confirmation.

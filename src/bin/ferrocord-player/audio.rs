@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use matroska_demuxer::{Frame, MatroskaFile, TrackType};
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_AAC, Decoder, DecoderOptions};
+use symphonia::core::codecs::{CODEC_TYPE_AAC, CODEC_TYPE_OPUS, Decoder, DecoderOptions};
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::units::Time;
+use symphonia::core::units::{Time, TimeBase};
 use symphonia::default::codecs::AacDecoder;
 use symphonia::default::formats::IsoMp4Reader;
 
@@ -45,6 +45,11 @@ pub trait AudioSource {
     fn done(&self) -> bool;
     /// End of the audio decoded so far, ms.
     fn decoded_until(&self) -> i64;
+    /// Length of the track in ms when the container says (sound-only
+    /// files need it; videos use the picture's).
+    fn duration_ms(&self) -> u64 {
+        0
+    }
 }
 
 /// Opens the audio track of `path` (container by content). `Ok(None)`:
@@ -57,6 +62,9 @@ pub fn open(
     match container {
         Container::Mp4 => Ok(AacMp4::open(path)?.map(|a| Box::new(a) as Box<dyn AudioSource>)),
         Container::Webm => Ok(MkvAudio::open(path)?.map(|a| Box::new(a) as Box<dyn AudioSource>)),
+        Container::Ogg | Container::Wav | Container::Mp3 => {
+            Ok(Some(Box::new(SoundFile::open(path)?)))
+        }
     }
 }
 
@@ -559,6 +567,195 @@ impl AudioSource for MkvAudio {
 }
 
 // ---------------------------------------------------------------------
+// Sound files: Ogg (Opus, Vorbis), MP3, WAV
+// ---------------------------------------------------------------------
+
+/// Decoder of a sound file: symphonia's, or libopus (symphonia reads Ogg
+/// Opus but does not decode it).
+enum FileDecoder {
+    Symphonia(Box<dyn Decoder>),
+    Opus(Opus),
+}
+
+/// The track of a sound-only file.
+pub struct SoundFile {
+    reader: Box<dyn FormatReader>,
+    decoder: FileDecoder,
+    track: u32,
+    time_base: Option<TimeBase>,
+    duration_ms: u64,
+    channels: u16,
+    rate: u32,
+    /// Samples (per channel) still to drop at the start (Opus pre-skip).
+    skip: usize,
+    pre_skip: usize,
+    primed: Option<(i64, Vec<f32>)>,
+    until: i64,
+    done: bool,
+}
+
+fn time_ms(base: Option<TimeBase>, ts: u64) -> i64 {
+    base.map_or(0, |b| {
+        let t = b.calc_time(ts);
+        (t.seconds as i64).saturating_mul(1000) + (t.frac * 1000.0) as i64
+    })
+}
+
+impl SoundFile {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let f = File::open(path).map_err(|e| format!("open: {e}"))?;
+        let mss = MediaSourceStream::new(Box::new(f), Default::default());
+        let reader = symphonia::default::get_probe()
+            .format(
+                &Default::default(),
+                mss,
+                &FormatOptions::default(),
+                &Default::default(),
+            )
+            .map_err(|e| format!("audio demux: {e}"))?
+            .format;
+        let track = reader.default_track().ok_or("no audio track")?;
+        let params = track.codec_params.clone();
+        let track = track.id;
+        let (decoder, pre_skip) = if params.codec == CODEC_TYPE_OPUS {
+            let head = params
+                .extra_data
+                .as_deref()
+                .and_then(parse_opus_head)
+                .ok_or("unsupported Opus layout")?;
+            (
+                FileDecoder::Opus(Opus::new(head.channels)?),
+                head.pre_skip as usize,
+            )
+        } else {
+            let d = symphonia::default::get_codecs()
+                .make(&params, &DecoderOptions::default())
+                .map_err(|e| format!("audio decoder: {e}"))?;
+            (FileDecoder::Symphonia(d), 0)
+        };
+        let duration_ms = params
+            .n_frames
+            .map_or(0, |n| time_ms(params.time_base, n).max(0) as u64);
+        let mut s = Self {
+            reader,
+            decoder,
+            track,
+            time_base: params.time_base,
+            duration_ms,
+            channels: 0,
+            rate: 0,
+            skip: pre_skip,
+            pre_skip,
+            primed: None,
+            until: 0,
+            done: false,
+        };
+        // The first chunk tells the real format.
+        s.primed = s.decode_next();
+        if s.primed.is_none() {
+            return Err("no audio frame could be decoded".into());
+        }
+        Ok(s)
+    }
+
+    fn decode_next(&mut self) -> Option<(i64, Vec<f32>)> {
+        for _ in 0..64 {
+            let packet = match self.reader.next_packet() {
+                Ok(p) => p,
+                Err(_) => {
+                    self.done = true;
+                    return None;
+                }
+            };
+            if packet.track_id() != self.track {
+                continue;
+            }
+            let start = time_ms(self.time_base, packet.ts());
+            let (channels, rate, mut samples) = match &mut self.decoder {
+                FileDecoder::Opus(d) => {
+                    let mut out = Vec::new();
+                    if d.decode(&packet.data, &mut out).is_err() {
+                        continue;
+                    }
+                    let (c, r) = d.format();
+                    (c, r, out)
+                }
+                FileDecoder::Symphonia(d) => {
+                    let Ok(decoded) = d.decode(&packet) else {
+                        continue;
+                    };
+                    let spec = *decoded.spec();
+                    let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+                    buf.copy_interleaved_ref(decoded);
+                    (
+                        spec.channels.count() as u16,
+                        spec.rate,
+                        buf.samples().to_vec(),
+                    )
+                }
+            };
+            if !(1..=8).contains(&channels) || rate == 0 {
+                continue;
+            }
+            if self.rate != 0 && (channels != self.channels || rate != self.rate) {
+                continue;
+            }
+            (self.channels, self.rate) = (channels, rate);
+            let per = usize::from(channels);
+            let drop = self.skip.min(samples.len() / per);
+            self.skip -= drop;
+            samples.drain(..drop * per);
+            if samples.is_empty() {
+                continue;
+            }
+            self.until = start + (samples.len() / per) as i64 * 1000 / i64::from(rate);
+            return Some((start, samples));
+        }
+        None
+    }
+}
+
+impl AudioSource for SoundFile {
+    fn format(&self) -> (u16, u32) {
+        (self.channels, self.rate)
+    }
+
+    fn next_chunk(&mut self) -> Option<(i64, Vec<f32>)> {
+        self.primed.take().or_else(|| self.decode_next())
+    }
+
+    fn seek(&mut self, ms: u64) {
+        let _ = self.reader.seek(
+            SeekMode::Accurate,
+            SeekTo::Time {
+                time: Time::from(ms as f64 / 1000.0),
+                track_id: Some(self.track),
+            },
+        );
+        match &mut self.decoder {
+            FileDecoder::Opus(d) => d.reset(),
+            FileDecoder::Symphonia(d) => d.reset(),
+        }
+        self.primed = None;
+        self.skip = if ms == 0 { self.pre_skip } else { 0 };
+        self.until = ms as i64;
+        self.done = false;
+    }
+
+    fn done(&self) -> bool {
+        self.done && self.primed.is_none()
+    }
+
+    fn decoded_until(&self) -> i64 {
+        self.until
+    }
+
+    fn duration_ms(&self) -> u64 {
+        self.duration_ms
+    }
+}
+
+// ---------------------------------------------------------------------
 // Output through cpal
 // ---------------------------------------------------------------------
 
@@ -829,6 +1026,29 @@ mod tests {
         a.seek(1000);
         let (t, _) = a.next_chunk().expect("audio after the seek");
         assert!((800..=1100).contains(&t), "{t}");
+    }
+
+    #[test]
+    fn sound_files_decode_and_seek() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio");
+        for name in ["voice.ogg", "tone_vorbis.ogg", "tone.mp3", "tone.wav"] {
+            let mut a = SoundFile::open(&dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(a.format().0, 1, "{name}");
+            let length = a.duration_ms();
+            assert!((1_900..=2_300).contains(&length), "{name}: {length} ms");
+            let (mut loud, mut total) = (0usize, 0usize);
+            while let Some((_, samples)) = a.next_chunk() {
+                total += samples.len();
+                loud += samples.iter().filter(|s| s.abs() > 0.05).count();
+            }
+            assert!(a.done(), "{name}");
+            assert!(loud > total / 4, "{name}: silence");
+            a.seek(1000);
+            let (t, _) = a
+                .next_chunk()
+                .unwrap_or_else(|| panic!("{name}: after seek"));
+            assert!((800..=1_100).contains(&t), "{name}: {t}");
+        }
     }
 
     #[test]

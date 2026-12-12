@@ -88,4 +88,68 @@ impl RestClient {
         .await
         .map(|_| ())
     }
+
+    /// `POST /users/@me/channels` with several recipients — creates a group
+    /// DM. Only called from the "Create Group DM" dialog's own button.
+    pub async fn create_group_dm(&self, users: &[UserId]) -> Result<(Channel, Vec<User>)> {
+        let v = self
+            .request(
+                Method::POST,
+                "/users/@me/channels",
+                Some(json!({ "recipients": users })),
+            )
+            .await?;
+        let c: WireChannel = serde_json::from_value(v)?;
+        if c.kind != 3 {
+            return Err(Error::Protocol("not a group DM channel".into()));
+        }
+        Ok(c.into_domain(None))
+    }
+
+    /// `PUT /channels/{id}/recipients/{user}` — adds a person to a group DM.
+    pub async fn add_group_recipient(&self, channel: ChannelId, user: UserId) -> Result<()> {
+        self.request(
+            Method::PUT,
+            &format!("/channels/{channel}/recipients/{user}"),
+            Some(json!({})),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `DELETE /channels/{id}/recipients/{user}` — removes a person from a
+    /// group DM (the owner only; Discord checks).
+    pub async fn remove_group_recipient(&self, channel: ChannelId, user: UserId) -> Result<()> {
+        self.request(
+            Method::DELETE,
+            &format!("/channels/{channel}/recipients/{user}"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `PATCH /channels/{id}` — renames a group DM (`None`: back to the
+    /// member names).
+    pub async fn rename_group(&self, channel: ChannelId, name: Option<&str>) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/channels/{channel}"),
+            Some(json!({ "name": name })),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `PATCH /channels/{id}` — sets the icon of a group DM from a `data:`
+    /// URI.
+    pub async fn set_group_icon(&self, channel: ChannelId, data_uri: &str) -> Result<()> {
+        self.request(
+            Method::PATCH,
+            &format!("/channels/{channel}"),
+            Some(json!({ "icon": data_uri })),
+        )
+        .await
+        .map(|_| ())
+    }
 }

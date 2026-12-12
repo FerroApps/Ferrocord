@@ -400,13 +400,11 @@ async fn status_and_member_subscription_are_sent_and_resent() {
         let id = recv_op(&mut ws, 2).await;
         assert_eq!(id["d"]["presence"]["status"], "dnd");
         send(&mut ws, ready(1, &ru)).await;
-        // Op 14 with the requested range.
-        let sub = recv_op(&mut ws, 14).await;
-        assert_eq!(sub["d"]["guild_id"], "2000000000000000001");
-        assert_eq!(
-            sub["d"]["channels"]["4000000000000000002"],
-            json!([[0, 99]])
-        );
+        // Op 37 with the requested range.
+        let sub = recv_op(&mut ws, 37).await;
+        let g = &sub["d"]["subscriptions"]["2000000000000000001"];
+        assert_eq!(g["member_updates"], false);
+        assert_eq!(g["channels"]["4000000000000000002"], json!([[0, 99]]));
         // A status change while connected is an op 3.
         let st = recv_op(&mut ws, 3).await;
         assert_eq!(st["d"]["status"], "idle");
@@ -425,15 +423,15 @@ async fn status_and_member_subscription_are_sent_and_resent() {
             }}),
         )
         .await;
-        // Drop the connection: the client resumes and re-sends op 14.
+        // Drop the connection: the client resumes and re-sends op 37.
         send(&mut ws, json!({"op": 7, "d": null})).await;
         let (mut ws2, uri) = accept(&l).await;
         assert!(uri.starts_with("/resume"));
         send(&mut ws2, hello(45_000)).await;
         recv_op(&mut ws2, 6).await;
         send(&mut ws2, json!({"op": 0, "t": "RESUMED", "s": 3, "d": {}})).await;
-        let again = recv_op(&mut ws2, 14).await;
-        assert_eq!(again["d"]["guild_id"], "2000000000000000001");
+        let again = recv_op(&mut ws2, 37).await;
+        assert!(again["d"]["subscriptions"]["2000000000000000001"].is_object());
         let _ = tokio::time::timeout(STEP, ws2.next()).await;
     });
     expect(&mut c, "ready", |e| matches!(e, Event::Ready(_))).await;
@@ -442,7 +440,7 @@ async fn status_and_member_subscription_are_sent_and_resent() {
         channel,
         ranges: vec![(0, 99)],
     });
-    // Let the op 14 go out before changing the status (frames are ordered).
+    // Let the op 37 go out before changing the status (frames are ordered).
     tokio::time::sleep(Duration::from_millis(200)).await;
     handle.set_status(Presence::Idle);
     let ev = expect(&mut c, "member list", |e| matches!(e, Event::MemberList(_))).await;
@@ -476,4 +474,27 @@ fn identical_subscription_is_not_resent() {
     assert_eq!(h.take_pending().len(), 1);
     h.clear_members();
     assert!(h.members().is_none());
+}
+
+#[test]
+fn changing_channel_sends_a_new_op_37_for_only_the_new_channel() {
+    let h = GatewayHandle::default();
+    let sub = MemberSubscription {
+        guild: Snowflake(1),
+        channel: Snowflake(2),
+        ranges: vec![(0, 99)],
+    };
+    h.subscribe_members(sub.clone());
+    let first = h.take_pending();
+    assert_eq!(first.len(), 1);
+    h.subscribe_members(MemberSubscription {
+        channel: Snowflake(3),
+        ..sub
+    });
+    let second = h.take_pending();
+    assert_eq!(second.len(), 1);
+    let v: serde_json::Value = serde_json::from_str(&second[0]).unwrap();
+    assert_eq!(v["op"], 37);
+    let channels = &v["d"]["subscriptions"]["1"]["channels"];
+    assert_eq!(channels, &json!({"3": [[0, 99]]}));
 }

@@ -1,5 +1,7 @@
-//! User Settings: the official full-window layout, a sidebar of categories
-//! on the left and the page on the right, Esc (or the round X) to close.
+//! User Settings: a floating modal over the dimmed app, like the official
+//! client. A navigation column on the left (profile card, search box, icons,
+//! groups, the open page's sections), the page on the right under a header
+//! with its name and a round X; Esc closes it.
 //!
 //! Flicker rules (see `LESSONS.md`): both scrollables have fixed ids, text
 //! fields are bound to `SettingsState::forms` (filled once when the screen
@@ -17,15 +19,16 @@ use super::icons::{Icon, icon};
 use super::theme::{self, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::settings::{
-    self as st, CHAT_FONT_SIZES, Category, Expiry, LOCALES, LocalChange, SettingsUi, Spoilers,
-    StickerAnim, ZOOM_LEVELS,
+    self as st, CHAT_FONT_SIZES, Category, Expiry, LOCALES, LocalChange, Redaction, SettingsUi,
+    Spoilers, StickerAnim, ZOOM_LEVELS, anchor_id, sentence_case,
 };
 use crate::app::voice::VoiceUi;
 use crate::app::window::TrayHost;
 use crate::app::{App, Message, Ui};
 use crate::net::model::Presence;
 use crate::net::user_settings::{self as us, Synced, Theme, Value};
-use crate::tray::autostart;
+use crate::net::voice::keys::Shortcut;
+use crate::tray::{autostart, protocol, shortcut};
 
 fn su(s: SettingsUi) -> Message {
     ui(Ui::Settings(s))
@@ -33,135 +36,346 @@ fn su(s: SettingsUi) -> Message {
 
 pub fn view(app: &App) -> El<'_> {
     let p = app.theme.palette;
-    let sidebar = container(
-        scrollable(
-            container(sidebar(app))
-                .width(Length::Fill)
-                .align_right(Length::Fill)
-                .padding(Padding::from([60, 6]).left(20)),
-        )
-        .id(st::sidebar_id())
-        .style(theme::thin_scrollbar(p, false))
-        .height(Length::Fill),
-    )
-    .width(Length::FillPortion(1))
-    .height(Length::Fill)
-    .style(theme::bg(p.bg_sidebar));
-    let page = container(
-        row![
-            container(page(app))
-                .max_width(theme::SETTINGS_CONTENT_MAX_W)
-                .width(Length::Fill),
-            close_button(app),
-        ]
-        .spacing(20),
-    )
-    .padding(Padding::from([60, 40]).bottom(80));
-    let content = container(
-        scrollable(page)
-            .id(st::content_id())
+    let bar = app.titlebar_height();
+    let size = theme::settings_modal_size(crate::app::input::window_size(), bar);
+    let nav = container(
+        scrollable(sidebar(app))
+            .id(st::sidebar_id())
             .style(theme::thin_scrollbar(p, false))
             .height(Length::Fill),
     )
-    .width(Length::FillPortion(2))
+    .width(theme::SETTINGS_NAV_W)
     .height(Length::Fill)
-    .style(theme::bg(p.bg_panel));
+    .style(theme::settings_nav(p));
+    let header = container(
+        row![
+            text(app.settings.category().label())
+                .size(app.theme.metrics.font_m)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text)
+                .width(Length::Fill),
+            close_button(app),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .center_y(theme::SETTINGS_HEADER_H)
+    .padding(Padding::from([0, 10]).left(24));
+    let page = container(
+        container(page(app))
+            .max_width(theme::SETTINGS_CONTENT_MAX_W)
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .align_x(Alignment::Center)
+    .padding(Padding::from([20, 32]).bottom(48));
+    let content = column![
+        header,
+        rule(app),
+        scrollable(page)
+            .id(st::content_id())
+            .style(theme::thin_scrollbar(p, false))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let mut columns = row![nav, vertical_rule(app), content];
+    // A column of its own: it stays in sight while the fields scroll.
+    if preview_beside(size.width)
+        && let Some(card) = super::own_profile::preview(app)
+    {
+        columns = columns.push(
+            container(
+                scrollable(container(card).padding(Padding::from([24, 16]).bottom(48)))
+                    .style(theme::thin_scrollbar(p, false))
+                    .height(Length::Fill),
+            )
+            .height(Length::Fill),
+        );
+    }
+    let modal = container(columns)
+        .padding(1)
+        .width(size.width)
+        .height(size.height)
+        .clip(true)
+        .style(theme::settings_modal(p));
+    // The scrim covers the whole window; the title bar (a later layer) stays
+    // on top, and the modal sits in the room below it.
     opaque(
-        container(row![sidebar, content])
+        container(modal)
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(theme::bg(p.bg_panel)),
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .padding(Padding::ZERO.top(bar))
+            .style(theme::bg(theme::SETTINGS_SCRIM)),
     )
+}
+
+fn modal_width(app: &App) -> f32 {
+    theme::settings_modal_size(crate::app::input::window_size(), app.titlebar_height()).width
+}
+
+/// Whether a modal `modal_w` wide has room for the profile preview next to
+/// the page.
+fn preview_beside(modal_w: f32) -> bool {
+    modal_w >= theme::SETTINGS_PREVIEW_MIN_MODAL_W
 }
 
 fn close_button(app: &App) -> El<'_> {
     let p = app.theme.palette;
-    column![
-        button(
-            container(icon(Icon::X, 18.0, p.text_secondary))
-                .center_x(36)
-                .center_y(36)
-        )
-        .padding(0)
-        .width(36)
-        .height(36)
-        .on_press(ui(Ui::CloseSettings))
-        .style(theme::swatch(Color::TRANSPARENT, p.text_secondary, false)),
-        text("ESC")
-            .size(app.theme.metrics.font_xs)
-            .font(INTER_SEMIBOLD)
-            .color(p.text_muted),
-    ]
-    .spacing(6)
-    .align_x(Alignment::Center)
+    button(
+        container(icon(Icon::X, 18.0, p.text_secondary))
+            .center_x(32)
+            .center_y(32),
+    )
+    .padding(0)
+    .width(32)
+    .height(32)
+    .on_press(ui(Ui::CloseSettings))
+    .style(theme::swatch(Color::TRANSPARENT, p.text_secondary, false))
     .into()
+}
+
+/// The icon of a category in the navigation column.
+fn category_icon(c: Category) -> Icon {
+    match c {
+        Category::MyAccount => Icon::UserRound,
+        Category::Profiles => Icon::IdCard,
+        Category::Privacy => Icon::ShieldCheck,
+        Category::AuthorizedApps => Icon::LayoutGrid,
+        Category::Devices => Icon::MonitorSmartphone,
+        Category::Notifications => Icon::Bell,
+        Category::Status => Icon::Activity,
+        Category::Appearance => Icon::Palette,
+        Category::Accessibility => Icon::PersonStanding,
+        Category::VoiceVideo => Icon::Mic,
+        Category::Chat => Icon::MessageSquareText,
+        Category::Keybinds => Icon::Keyboard,
+        Category::Language => Icon::Globe,
+        Category::Advanced => Icon::Settings,
+        Category::Updates => Icon::Download,
+        Category::Plugins => Icon::Puzzle,
+    }
 }
 
 fn sidebar(app: &App) -> El<'_> {
     let t = &app.theme;
     let p = t.palette;
     let current = app.settings.category();
-    let mut col = column![].spacing(2).width(theme::SETTINGS_SIDEBAR_W);
-    for c in Category::ALL {
-        if let Some(h) = c.heading() {
-            if c != Category::MyAccount {
-                col = col.push(divider(app));
-            }
-            col = col.push(
+    let mut col = column![profile_card(app), search_box(app)]
+        .spacing(8)
+        .width(Length::Fill);
+    let query = app.settings.search.trim();
+    let mut list = column![].spacing(2).width(Length::Fill);
+    if !query.is_empty() {
+        let hits = st::search(query);
+        if hits.is_empty() {
+            list = list.push(
                 container(
-                    text(h)
-                        .size(t.metrics.font_xs)
-                        .font(INTER_SEMIBOLD)
+                    text(tr("No results"))
+                        .size(t.metrics.font_s)
                         .color(p.text_muted),
                 )
-                .padding(Padding::from([6, 10])),
+                .padding(Padding::from([8, 10])),
             );
         }
-        let selected = c == current;
-        col = col.push(
-            button(text(c.label()).size(t.metrics.font_m).color(if selected {
+        for hit in hits {
+            let msg = match hit.anchor {
+                Some(a) => su(SettingsUi::Jump(hit.category, a)),
+                None => su(SettingsUi::Select(hit.category)),
+            };
+            let mut label = column![text(hit.label).size(t.metrics.font_m).color(p.text_normal)];
+            if hit.anchor.is_some() {
+                label = label.push(
+                    text(hit.category.label())
+                        .size(t.metrics.font_xs)
+                        .color(p.text_muted),
+                );
+            }
+            list = list.push(
+                button(
+                    row![
+                        icon(category_icon(hit.category), 18.0, p.text_secondary),
+                        label.spacing(1)
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding(Padding::from([6, 10]))
+                .on_press(msg)
+                .style(theme::list_row(p, false)),
+            );
+        }
+    } else {
+        let mut last = None;
+        for c in Category::ALL {
+            let group = c.group();
+            if last != Some(group) {
+                if last.is_some() {
+                    list = list.push(divider(app));
+                }
+                if let Some(h) = group.heading() {
+                    list = list.push(
+                        container(
+                            text(h)
+                                .size(t.metrics.font_xs)
+                                .font(INTER_SEMIBOLD)
+                                .color(p.text_muted),
+                        )
+                        .padding(Padding::from([2, 10])),
+                    );
+                }
+                last = Some(group);
+            }
+            let selected = c == current;
+            let tint = if selected {
                 p.header_text
             } else {
                 p.text_secondary
-            }))
+            };
+            list = list.push(
+                container(
+                    button(
+                        row![
+                            icon(category_icon(c), 18.0, tint),
+                            text(c.label()).size(t.metrics.font_m).color(tint),
+                        ]
+                        .spacing(10)
+                        .align_y(Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding(Padding::from([5, 10]))
+                    .on_press(su(SettingsUi::Select(c)))
+                    .style(theme::list_row(p, selected)),
+                )
+                .id(st::nav_id(c)),
+            );
+            if selected {
+                for a in c.sections() {
+                    list = list.push(
+                        button(
+                            text(super::ellipsize(
+                                &sentence_case(a),
+                                theme::SETTINGS_NAV_W - 56.0,
+                                t.metrics.font_s,
+                                false,
+                            ))
+                            .size(t.metrics.font_s)
+                            .color(p.text_secondary),
+                        )
+                        .width(Length::Fill)
+                        .padding(Padding::from([3, 10]).left(38))
+                        .on_press(su(SettingsUi::Jump(c, a)))
+                        .style(theme::list_row(p, false)),
+                    );
+                }
+            }
+        }
+        list = list.push(divider(app));
+        list = list.push(
+            button(
+                row![
+                    icon(Icon::LogOut, 18.0, p.danger),
+                    text(tr("Log Out")).size(t.metrics.font_m).color(p.danger),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
             .width(Length::Fill)
-            .padding(Padding::from([6, 10]))
-            .on_press(su(SettingsUi::Select(c)))
-            .style(theme::list_row(p, selected)),
+            .padding(Padding::from([5, 10]))
+            .on_press(ui(Ui::Logout))
+            .style(theme::list_row(p, false)),
         );
     }
-    col = col.push(divider(app));
-    col = col.push(
-        button(
-            row![
-                text(tr("Log Out"))
+    col = col.push(list);
+    // A little more room on the right: the scrollbar's gutter would cut it.
+    container(col)
+        .padding(Padding::from([16, 8]).right(14))
+        .into()
+}
+
+/// Avatar, name and "Edit profiles": opens the Profiles page.
+fn profile_card(app: &App) -> El<'_> {
+    let t = &app.theme;
+    let p = t.palette;
+    let Some(me) = app.chat.me.as_ref() else {
+        return Space::new().height(0).into();
+    };
+    let name = me
+        .global_name
+        .clone()
+        .unwrap_or_else(|| me.username.clone());
+    button(
+        row![
+            super::avatar(app, me, 36.0),
+            column![
+                text(name)
                     .size(t.metrics.font_m)
-                    .color(p.danger)
-                    .width(Length::Fill),
-                icon(Icon::LogOut, 16.0, p.danger),
+                    .font(INTER_SEMIBOLD)
+                    .color(p.header_text),
+                row![
+                    text(tr("Edit profiles"))
+                        .size(t.metrics.font_xs)
+                        .color(p.text_secondary),
+                    icon(Icon::Pencil, 11.0, p.text_secondary),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
             ]
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .padding(Padding::from([6, 10]))
-        .on_press(ui(Ui::Logout))
-        .style(theme::list_row(p, false)),
-    );
-    col.into()
+            .spacing(2),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding(Padding::from([6, 8]))
+    .on_press(su(SettingsUi::Select(Category::Profiles)))
+    .style(theme::list_row(p, false))
+    .into()
+}
+
+/// The search box that filters pages, sections and options.
+fn search_box(app: &App) -> El<'_> {
+    let t = &app.theme;
+    let p = t.palette;
+    container(
+        row![
+            text_input(tr("Search"), &app.settings.search)
+                .on_input(|s| su(SettingsUi::Search(s)))
+                .padding(Padding::from([6, 0]).left(8))
+                .size(t.metrics.font_s)
+                .style(theme::input(p, Color::TRANSPARENT))
+                .width(Length::Fill),
+            icon(Icon::Search, 14.0, p.text_muted),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding(Padding::ZERO.right(10))
+    .style(theme::settings_search(p))
+    .into()
 }
 
 fn divider(app: &App) -> El<'_> {
-    container(Space::new().height(1).width(Length::Fill))
-        .padding(Padding::from([8, 10]))
-        .style(theme::bg(Color {
-            a: 0.0,
-            ..app.theme.palette.border
-        }))
-        .into()
+    container(
+        container(Space::new().height(1).width(Length::Fill))
+            .style(theme::bg(app.theme.palette.border)),
+    )
+    .padding(Padding::from([6, 10]))
+    .into()
 }
 
 pub(crate) fn rule(app: &App) -> El<'_> {
     container(Space::new().height(1).width(Length::Fill))
+        .style(theme::bg(app.theme.palette.border))
+        .into()
+}
+
+fn vertical_rule(app: &App) -> El<'_> {
+    container(Space::new().width(1).height(Length::Fill))
         .style(theme::bg(app.theme.palette.border))
         .into()
 }
@@ -171,6 +385,8 @@ fn page(app: &App) -> El<'_> {
         Category::MyAccount => my_account(app),
         Category::Profiles => profiles(app),
         Category::Privacy => privacy(app),
+        Category::AuthorizedApps => super::access::apps(app),
+        Category::Devices => super::access::devices(app),
         Category::Status => status(app),
         Category::Appearance => appearance(app),
         Category::Accessibility => accessibility(app),
@@ -187,14 +403,26 @@ fn page(app: &App) -> El<'_> {
 
 // -- building blocks -----------------------------------------------------------
 
-pub(crate) fn title<'a>(app: &'a App, s: &'a str) -> El<'a> {
-    text(s)
-        .size(app.theme.metrics.font_l)
-        .font(INTER_SEMIBOLD)
-        .color(app.theme.palette.header_text)
-        .into()
+/// The page's name sits in the modal header, so a page's own title takes no
+/// room.
+pub(crate) fn title<'a>(_app: &'a App, _s: &'a str) -> El<'a> {
+    Space::new().height(0).into()
 }
 
+/// A large title of a block of a page, a scroll anchor (Discord's
+/// "Account Information").
+pub(crate) fn block_title<'a>(app: &'a App, s: &'a str) -> El<'a> {
+    container(
+        text(s)
+            .size(app.theme.metrics.font_l)
+            .font(INTER_SEMIBOLD)
+            .color(app.theme.palette.header_text),
+    )
+    .id(anchor_id(s))
+    .into()
+}
+
+/// A small caption over a group of options, a scroll anchor.
 pub(crate) fn heading<'a>(app: &'a App, s: &'a str) -> El<'a> {
     container(
         text(s)
@@ -202,6 +430,7 @@ pub(crate) fn heading<'a>(app: &'a App, s: &'a str) -> El<'a> {
             .font(INTER_SEMIBOLD)
             .color(app.theme.palette.text_secondary),
     )
+    .id(anchor_id(s))
     .padding(Padding::ZERO.top(8))
     .into()
 }
@@ -226,19 +455,22 @@ pub(crate) fn toggle<'a>(
     if !hint.is_empty() {
         text_col = text_col.push(text(hint).size(t.metrics.font_s).color(p.text_muted));
     }
-    column![
-        row![
-            text_col.width(Length::Fill),
-            toggler(on)
-                .on_toggle(move |_| msg.clone())
-                .size(24.0)
-                .style(theme::switch(p)),
+    container(
+        column![
+            row![
+                text_col.width(Length::Fill),
+                toggler(on)
+                    .on_toggle(move |_| msg.clone())
+                    .size(24.0)
+                    .style(theme::switch(p)),
+            ]
+            .spacing(16)
+            .align_y(Alignment::Center),
+            rule(app),
         ]
-        .spacing(16)
-        .align_y(Alignment::Center),
-        rule(app),
-    ]
-    .spacing(16)
+        .spacing(16),
+    )
+    .id(anchor_id(title))
     .into()
 }
 
@@ -319,20 +551,18 @@ pub(crate) fn page_col<'a>() -> iced::widget::Column<'a, Message> {
 fn my_account(app: &App) -> El<'_> {
     let t = &app.theme;
     let p = t.palette;
-    let mut col = page_col().push(title(app, tr("My Account")));
+    let mut col = page_col().push(block_title(app, tr("Account Information")));
     if let Some(me) = app.chat.me.as_ref() {
-        let field = |label: &'static str, value: String, edit: bool| -> El<'_> {
+        // "label ... value [Edit]", like the official page.
+        let line = |label: &'static str, value: String, edit: bool| -> El<'_> {
             let mut r = row![
-                column![
-                    text(label)
-                        .size(t.metrics.font_xs)
-                        .font(INTER_SEMIBOLD)
-                        .color(p.text_secondary),
-                    text(value).size(t.metrics.font_m).color(p.text_normal),
-                ]
-                .spacing(4)
-                .width(Length::Fill),
+                text(sentence_case(label))
+                    .size(t.metrics.font_m)
+                    .color(p.header_text)
+                    .width(Length::Fill),
+                text(value).size(t.metrics.font_m).color(p.text_secondary),
             ]
+            .spacing(16)
             .align_y(Alignment::Center);
             if edit {
                 r = r.push(
@@ -342,59 +572,25 @@ fn my_account(app: &App) -> El<'_> {
                         .style(theme::secondary_button(p)),
                 );
             }
-            r.into()
+            container(r).height(36).center_y(36).into()
         };
         let display = me
             .global_name
             .clone()
             .unwrap_or_else(|| me.username.clone());
-        let card = container(
-            column![
-                container(Space::new().height(100).width(Length::Fill))
-                    .style(theme::rounded_bg(p.accent, t.metrics.radius_large)),
-                row![
-                    super::avatar(app, me, 80.0),
-                    column![
-                        text(display.clone())
-                            .size(t.metrics.font_l)
-                            .font(INTER_SEMIBOLD)
-                            .color(p.header_text),
-                        text(me.username.clone())
-                            .size(t.metrics.font_s)
-                            .color(p.text_secondary),
-                    ]
-                    .spacing(2),
-                ]
-                .spacing(16)
-                .align_y(Alignment::Center)
-                .padding(Padding::from([0, 16])),
-                container(
-                    container(
-                        column![
-                            field(tr("DISPLAY NAME"), display, true),
-                            field(tr("USERNAME"), me.username.clone(), false),
-                        ]
-                        .spacing(20)
-                    )
-                    .padding(16)
-                    .width(Length::Fill)
-                    .style(theme::rounded_bg(p.bg_app, t.metrics.radius_large))
-                )
-                .padding(Padding::from([0, 16])),
-            ]
-            .spacing(12),
-        )
-        .padding(Padding::ZERO.bottom(16))
-        .style(theme::settings_card(p));
-        col = col.push(card);
+        col = col.push(line(tr("DISPLAY NAME"), display, true)).push(line(
+            tr("USERNAME"),
+            me.username.clone(),
+            false,
+        ));
     }
-    col = col
-        .push(heading(app, tr("PASSWORD AND AUTHENTICATION")))
+    col.push(rule(app))
+        .push(block_title(app, tr("Password & Security")))
         .push(note(
             app,
             tr("Email, phone number, password, two-factor authentication, username changes and disabling or deleting the account are managed on discord.com or in the official app: Ferrocord does not change them."),
-        ));
-    col.into()
+        ))
+        .into()
 }
 
 fn profiles(app: &App) -> El<'_> {
@@ -410,8 +606,14 @@ fn profiles(app: &App) -> El<'_> {
     };
     let username = app.chat.me.as_ref().map_or("", |u| u.username.as_str());
     let bio_len = f.bio.text().trim_end_matches('\n').chars().count();
-    let mut col = page_col()
-        .push(title(app, tr("Profiles")))
+    let mut col = page_col().push(title(app, tr("Profiles")));
+    // A narrow window has no room beside the page.
+    if !preview_beside(modal_width(app))
+        && let Some(card) = super::own_profile::preview(app)
+    {
+        col = col.push(card);
+    }
+    col = col
         .push(heading(app, tr("DISPLAY NAME")))
         .push(
             text_input(username, &f.name)
@@ -488,11 +690,13 @@ fn profiles(app: &App) -> El<'_> {
             .style(theme::rounded_bg(p.bg_elevated, t.metrics.radius_large)),
         );
     }
-    col.push(note(
-        app,
-        tr("Avatar, banner, profile theme, decorations and effects are not edited here."),
-    ))
-    .into()
+    col.push(super::own_profile::pictures(app))
+        .push(super::own_profile::server_profile(app))
+        .push(note(
+            app,
+            tr("Avatar decorations and profile effects are not edited here."),
+        ))
+        .into()
 }
 
 fn privacy(app: &App) -> El<'_> {
@@ -512,7 +716,7 @@ fn privacy(app: &App) -> El<'_> {
     };
     page_col()
         .push(title(app, tr("Privacy & Safety")))
-        .push(heading(app, "DIRECT MESSAGE SPAM"))
+        .push(heading(app, tr("DIRECT MESSAGE SPAM")))
         .push(note(
             app,
             tr("Discord moves messages it thinks are spam into a separate Spam inbox."),
@@ -527,6 +731,26 @@ fn privacy(app: &App) -> El<'_> {
             // Unset: Discord's default filters non-friends.
             if spam == 0 { 2 } else { spam },
             |v| su(SettingsUi::Set(Synced::DmSpamFilter, Value::U32(v))),
+        ))
+        .push(heading(app, tr("SENSITIVE MEDIA FILTERS")))
+        .push(note(
+            app,
+            tr("What to do with images and videos Discord marks as sensitive."),
+        ))
+        .push(redaction_choice(
+            app,
+            Synced::ExplicitFriendDm,
+            tr("Direct messages from friends"),
+        ))
+        .push(redaction_choice(
+            app,
+            Synced::ExplicitNonFriendDm,
+            tr("Direct messages from others"),
+        ))
+        .push(redaction_choice(
+            app,
+            Synced::ExplicitGuilds,
+            tr("Messages in servers"),
         ))
         .push(heading(app, tr("SERVER PRIVACY DEFAULTS")))
         .push(toggle(
@@ -548,6 +772,28 @@ fn privacy(app: &App) -> El<'_> {
         ))
         .push(friend(us::FRIENDS_MUTUAL_GUILDS, tr("Server Members"), ""))
         .into()
+}
+
+/// One of the sensitive media filters: show, blur or block.
+fn redaction_choice<'a>(app: &'a App, s: Synced, title: &'a str) -> El<'a> {
+    let t = &app.theme;
+    column![
+        text(title)
+            .size(t.metrics.font_m)
+            .color(t.palette.text_normal),
+        radios(
+            app,
+            &[
+                (Redaction::Show, tr("Show")),
+                (Redaction::Blur, tr("Blur")),
+                (Redaction::Block, tr("Block")),
+            ],
+            app.redaction_setting(s),
+            move |v| su(SettingsUi::Set(s, Value::U32(v.wire()))),
+        ),
+    ]
+    .spacing(8)
+    .into()
 }
 
 fn status(app: &App) -> El<'_> {
@@ -614,7 +860,7 @@ fn status(app: &App) -> El<'_> {
             app,
             tr("Saved to your account, so every client and the tray show the same status."),
         ))
-        .push(heading(app, "CUSTOM STATUS"))
+        .push(heading(app, tr("CUSTOM STATUS")))
         .push(current_custom)
         .push(
             row![
@@ -705,6 +951,8 @@ fn appearance(app: &App) -> El<'_> {
         .push(title(app, tr("Appearance")))
         .push(heading(app, tr("THEME")))
         .push(swatches)
+        .push(heading(app, tr("ACCENT COLOR")))
+        .push(accent_swatches(app))
         .push(heading(app, tr("MESSAGE DISPLAY")))
         .push(radios(
             app,
@@ -745,6 +993,16 @@ fn appearance(app: &App) -> El<'_> {
             })
             .on_release(su(SettingsUi::SaveLocal)),
         ))
+        .push(labelled_slider(
+            app,
+            tr("SPACE BETWEEN MESSAGE GROUPS"),
+            format!("{}px", local.group_spacing),
+            slider(0..=24u8, local.group_spacing, |v| {
+                su(SettingsUi::LocalPreview(LocalChange::GroupSpacing(v)))
+            })
+            .step(4u8)
+            .on_release(su(SettingsUi::SaveLocal)),
+        ))
         .push(heading(app, tr("TIME FORMAT")))
         .push(radios(
             app,
@@ -756,7 +1014,38 @@ fn appearance(app: &App) -> El<'_> {
             hour,
             |v| su(SettingsUi::Set(Synced::HourCycle, Value::U32(v))),
         ))
+        .push(heading(app, tr("WINDOW")))
+        .push(toggle(
+            app,
+            tr("Use the system title bar"),
+            tr("Off: Ferrocord draws its own title bar, like Discord. On: the one your desktop provides."),
+            local.system_titlebar,
+            su(SettingsUi::Local(LocalChange::SystemTitlebar(
+                !local.system_titlebar,
+            ))),
+        ))
         .into()
+}
+
+/// Discord's blurple (the default) and the folder colours.
+fn accent_swatches(app: &App) -> El<'_> {
+    let p = app.theme.palette;
+    let mut r = row![].spacing(12);
+    for (i, rgb) in crate::app::folders::FOLDER_COLORS.iter().enumerate() {
+        let choice = (i > 0).then_some(*rgb);
+        r = r.push(
+            button(Space::new())
+                .width(theme::SETTINGS_SWATCH / 2.0)
+                .height(theme::SETTINGS_SWATCH / 2.0)
+                .on_press(su(SettingsUi::Local(LocalChange::Accent(choice))))
+                .style(theme::swatch(
+                    theme::from_int(*rgb),
+                    p.header_text,
+                    app.settings.local.accent == choice,
+                )),
+        );
+    }
+    r.into()
 }
 
 fn accessibility(app: &App) -> El<'_> {
@@ -773,6 +1062,32 @@ fn accessibility(app: &App) -> El<'_> {
                 su(SettingsUi::LocalPreview(LocalChange::Saturation(v)))
             })
             .step(5u8)
+            .on_release(su(SettingsUi::SaveLocal)),
+        ))
+        .push(toggle(
+            app,
+            tr("Show role colors in names"),
+            "",
+            local.role_colors,
+            su(SettingsUi::Local(LocalChange::RoleColors(!local.role_colors))),
+        ))
+        .push(toggle(
+            app,
+            tr("Always underline links"),
+            "",
+            local.underline_links,
+            su(SettingsUi::Local(LocalChange::UnderlineLinks(
+                !local.underline_links,
+            ))),
+        ))
+        .push(labelled_slider(
+            app,
+            tr("TEXT-TO-SPEECH SPEED"),
+            format!("{}%", local.tts_rate),
+            slider(50..=200u8, local.tts_rate, |v| {
+                su(SettingsUi::LocalPreview(LocalChange::TtsRate(v)))
+            })
+            .step(10u8)
             .on_release(su(SettingsUi::SaveLocal)),
         ))
         .push(heading(app, tr("MOTION")))
@@ -841,7 +1156,12 @@ fn voice(app: &App) -> El<'_> {
     let threshold = v.prefs.threshold_db;
     let frac = ((level + 100.0) / 100.0).clamp(0.0, 1.0);
     let filled = ((frac * 1000.0) as u16).max(1);
-    let meter_color = if level >= threshold {
+    let active_threshold = if v.prefs.auto_sensitivity {
+        v.control.active_threshold()
+    } else {
+        threshold
+    };
+    let meter_color = if level >= active_threshold {
         p.success
     } else {
         p.status_idle
@@ -940,18 +1260,118 @@ fn voice(app: &App) -> El<'_> {
                 .spacing(16)
                 .align_y(Alignment::Center),
         )
-        .push(labelled_slider(
+        .push(heading(app, tr("INPUT MODE")))
+        .push(radios(
             app,
-            tr("INPUT SENSITIVITY"),
-            format!("{threshold:.0} dB"),
-            slider(-100.0..=0.0, threshold, move |x| vui(VoiceUi::Threshold(x))).step(1.0_f32),
+            &[(false, tr("Voice Activity")), (true, tr("Push to Talk"))],
+            v.prefs.push_to_talk,
+            |on| ui(Ui::Voice(VoiceUi::PushToTalk(on))),
         ))
-        .push(note(app, tr("Your voice is sent when the bar is green.")))
-        .push(note(
+        .push(input_mode(app, threshold))
+        .push(heading(app, tr("VOICE PROCESSING")))
+        .push(toggle(
             app,
-            tr("Push to Talk needs a global keyboard shortcut, which Ferrocord does not have yet: voice activity is used."),
+            tr("Noise Suppression"),
+            tr("Removes background noise from your microphone."),
+            v.prefs.noise_suppression,
+            vui(VoiceUi::NoiseSuppression(!v.prefs.noise_suppression)),
+        ))
+        .push(toggle(
+            app,
+            tr("Automatic Gain Control"),
+            tr("Raises a quiet voice and lowers a loud one."),
+            v.prefs.auto_gain,
+            vui(VoiceUi::AutoGain(!v.prefs.auto_gain)),
         ))
         .into()
+}
+
+/// The settings of the chosen input mode.
+fn input_mode(app: &App, threshold: f32) -> El<'_> {
+    let v = &app.voice;
+    let vui = |x: VoiceUi| ui(Ui::Voice(x));
+    if !v.prefs.push_to_talk {
+        let auto = v.prefs.auto_sensitivity;
+        let mut col = column![toggle(
+            app,
+            tr("Automatically determine input sensitivity"),
+            "",
+            auto,
+            vui(VoiceUi::AutoSensitivity(!auto)),
+        )]
+        .spacing(20);
+        if !auto {
+            col = col.push(labelled_slider(
+                app,
+                tr("INPUT SENSITIVITY"),
+                format!("{threshold:.0} dB"),
+                slider(-100.0..=0.0, threshold, move |x| vui(VoiceUi::Threshold(x))).step(1.0_f32),
+            ));
+        }
+        return col
+            .push(note(app, tr("Your voice is sent when the bar is green.")))
+            .into();
+    }
+    let release = v.prefs.ptt_release_ms;
+    column![
+        shortcut_row(app, tr("Push to Talk shortcut"), Shortcut::PushToTalk),
+        note(
+            app,
+            if crate::net::voice::keys::GLOBAL_KEYS {
+                tr("Hold it to talk, also while another window is focused.")
+            } else {
+                tr("On this system it only works while the Ferrocord window is focused.")
+            },
+        ),
+        labelled_slider(
+            app,
+            tr("PUSH TO TALK RELEASE DELAY"),
+            format!("{release} ms"),
+            slider(0..=2000, release, move |x| vui(VoiceUi::ReleaseDelay(x))).step(20_u32),
+        ),
+    ]
+    .spacing(20)
+    .into()
+}
+
+/// A shortcut: its keys, a button to record them and one to clear them.
+fn shortcut_row<'a>(app: &'a App, label: &'a str, which: Shortcut) -> El<'a> {
+    let t = &app.theme;
+    let p = t.palette;
+    let v = &app.voice;
+    let bound = v.prefs.keys(which);
+    let current = if v.recording == Some(which) {
+        tr("Press a key… (Escape cancels)").to_owned()
+    } else {
+        bound.map_or_else(|| tr("Not set").to_owned(), |c| c.label())
+    };
+    let small = |s: &'static str, msg: VoiceUi| {
+        button(text(s).size(t.metrics.font_s).color(p.accent_text))
+            .padding(Padding::from([6, 12]))
+            .style(theme::primary_button(p))
+            .on_press(ui(Ui::Voice(msg)))
+    };
+    let mut r = row![
+        text(label)
+            .size(t.metrics.font_m)
+            .color(p.text_normal)
+            .width(Length::Fill),
+        container(
+            text(current)
+                .size(t.metrics.font_s)
+                .font(INTER_SEMIBOLD)
+                .color(p.header_text)
+        )
+        .padding(Padding::from([4, 8]))
+        .style(theme::rounded_bg(p.bg_app, t.metrics.radius)),
+        small(tr("Record"), VoiceUi::Record(which)),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    if bound.is_some() {
+        r = r.push(small(tr("Clear"), VoiceUi::ClearShortcut(which)));
+    }
+    r.into()
 }
 
 fn chat(app: &App) -> El<'_> {
@@ -970,6 +1390,25 @@ fn chat(app: &App) -> El<'_> {
             Synced::InlineAttachmentMedia,
             tr("When uploaded directly to Discord"),
             tr("Off: attachments show as files you can open."),
+        ))
+        .push(heading(app, tr("MESSAGE BOX")))
+        .push(toggle(
+            app,
+            tr("Show suggestions while typing"),
+            tr("Mentions, channels, emoji and commands."),
+            app.settings.local.typing_suggestions,
+            su(SettingsUi::Local(LocalChange::TypingSuggestions(
+                !app.settings.local.typing_suggestions,
+            ))),
+        ))
+        .push(toggle(
+            app,
+            tr("Preview formatting as you type"),
+            "",
+            app.settings.local.markdown_preview,
+            su(SettingsUi::Local(LocalChange::MarkdownPreview(
+                !app.settings.local.markdown_preview,
+            ))),
         ))
         .push(heading(app, tr("EMBEDS AND LINK PREVIEWS")))
         .push(synced_toggle(
@@ -1048,6 +1487,20 @@ fn notifications(app: &App) -> El<'_> {
             tr("Flash the taskbar entry when you get a mention while Ferrocord is in the background."),
             local.taskbar_flash,
             su(SettingsUi::Local(LocalChange::TaskbarFlash(!local.taskbar_flash))),
+        ))
+        .push(toggle(
+            app,
+            tr("Reactions in direct messages"),
+            tr("Notify when somebody reacts to your message."),
+            local.notify_reactions,
+            su(SettingsUi::Local(LocalChange::NotifyReactions(!local.notify_reactions))),
+        ))
+        .push(toggle(
+            app,
+            tr("Read notifications aloud"),
+            tr("Uses your system's voice."),
+            local.notify_read_aloud,
+            su(SettingsUi::Local(LocalChange::NotifyReadAloud(!local.notify_read_aloud))),
         ));
     if !app.cfg.notification_preview {
         col = col.push(note(
@@ -1063,7 +1516,7 @@ fn notifications(app: &App) -> El<'_> {
 }
 
 /// The shortcuts Ferrocord handles (not editable).
-fn keybinds_list() -> [(&'static str, &'static str); 7] {
+fn keybinds_list() -> [(&'static str, &'static str); 19] {
     [
         ("Enter", tr("Send the message")),
         ("Shift + Enter", tr("New line in the message")),
@@ -1074,6 +1527,21 @@ fn keybinds_list() -> [(&'static str, &'static str); 7] {
         ),
         ("Ctrl + V", tr("Paste text, images or files")),
         ("Ctrl + K", tr("Find or start a conversation")),
+        ("Alt + Up / Down", tr("Previous or next channel")),
+        (
+            "Alt + Shift + Up / Down",
+            tr("Previous or next unread channel"),
+        ),
+        ("Ctrl + Alt + Up / Down", tr("Previous or next server")),
+        ("Ctrl + E", tr("Open the emoji picker")),
+        ("Ctrl + G", tr("Open the GIF picker")),
+        ("Ctrl + P", tr("Pinned messages")),
+        ("Ctrl + I", tr("Open the inbox")),
+        ("Ctrl + F", tr("Search")),
+        ("Ctrl + /", tr("Show these shortcuts")),
+        ("Escape", tr("Mark the channel as read (nothing else open)")),
+        ("Ctrl + Shift + M", tr("Mute or unmute your microphone")),
+        ("Ctrl + Shift + D", tr("Deafen or undeafen")),
         (
             tr("Right click"),
             tr("Context menu of a message, user, channel or server"),
@@ -1108,7 +1576,7 @@ fn keybinds(app: &App) -> El<'_> {
         .push(title(app, tr("Keybinds")))
         .push(note(
             app,
-            tr("Shortcuts work while the Ferrocord window is focused. They cannot be changed yet."),
+            tr("These shortcuts work while the Ferrocord window is focused and cannot be changed."),
         ))
         .push(
             container(table)
@@ -1116,6 +1584,25 @@ fn keybinds(app: &App) -> El<'_> {
                 .width(Length::Fill)
                 .style(theme::settings_card(p)),
         )
+        .push(heading(app, tr("VOICE SHORTCUTS")))
+        .push(note(
+            app,
+            if crate::net::voice::keys::GLOBAL_KEYS {
+                tr("Your own shortcuts also work while another window is focused, during a call.")
+            } else {
+                tr("On this system they only work while the Ferrocord window is focused.")
+            },
+        ))
+        .push(shortcut_row(
+            app,
+            tr("Mute or unmute your microphone"),
+            Shortcut::ToggleMute,
+        ))
+        .push(shortcut_row(
+            app,
+            tr("Deafen or undeafen"),
+            Shortcut::ToggleDeafen,
+        ))
         .into()
 }
 
@@ -1201,13 +1688,37 @@ fn advanced(app: &App) -> El<'_> {
         col = col.push(toggle(
             app,
             open_at_login(),
-            tr("Adds an autostart entry that starts minimized to the tray."),
+            if cfg!(windows) {
+                tr("Starts Ferrocord when you sign in to Windows.")
+            } else {
+                tr("Adds an autostart entry that starts minimized to the tray.")
+            },
             app.autostart,
             ui(Ui::ToggleAutostart),
         ));
     }
+    if shortcut::SUPPORTED {
+        col = col.push(toggle(
+            app,
+            tr("Add Ferrocord to the Start menu"),
+            tr("Creates a shortcut for your Windows user; turning this off removes it."),
+            app.start_menu,
+            ui(Ui::ToggleStartMenu),
+        ));
+    }
     if let Some(n) = tray_note {
         col = col.push(note(app, n));
+    }
+    if protocol::SUPPORTED {
+        col = col
+            .push(heading(app, tr("LINKS")))
+            .push(toggle(
+                app,
+                tr("Open discord:// links with Ferrocord"),
+                tr("Registers Ferrocord for your Windows user; turning this off restores what was there before. The official Discord app takes these links back when it starts."),
+                app.link_handler,
+                ui(Ui::ToggleLinkHandler),
+            ));
     }
     col.into()
 }

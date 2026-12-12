@@ -27,8 +27,12 @@ fn member(id: u64) -> MemberItem {
 }
 
 fn update(list: &str, ops: Vec<MemberOp>, online: u32) -> Event {
+    update_for(mock::GUILD_RUST, list, ops, online)
+}
+
+fn update_for(guild: GuildId, list: &str, ops: Vec<MemberOp>, online: u32) -> Event {
     Event::MemberList(Box::new(MemberListUpdate {
-        guild_id: mock::GUILD_RUST,
+        guild_id: guild,
         list_id: list.into(),
         member_count: online,
         online_count: online,
@@ -214,4 +218,49 @@ fn reactions_dialog_has_a_tab_per_emoji_and_pages() {
     assert!(a.menu.is_none());
     let _ = a.update(Message::Ui(Ui::Escape));
     assert!(a.reactions.dialog.is_none());
+}
+
+#[test]
+fn a_server_that_never_answers_shows_the_known_members() {
+    let mut a = app();
+    // A server with no mock list: the mock shows the known members at once.
+    let _ = a.update(Message::Ui(Ui::SelectChannel(mock::CH_HELP)));
+    let _ = a.update(Message::Ui(Ui::SelectGuild(mock::GUILD_GAMES)));
+    let l = a.chat.member_list.as_ref().expect("list");
+    assert!(
+        l.is_synced() && l.is_fallback(),
+        "no more 'Loading members'"
+    );
+    assert!(!l.is_empty());
+    let _ = crate::ui::view(&a);
+    // The timeout does nothing once a real SYNC arrived.
+    let _ = a.update(Message::Net(update_for(
+        mock::GUILD_GAMES,
+        "everyone",
+        vec![sync(0, 2, 40_000)],
+        1,
+    )));
+    let _ = a.update(Message::Ui(Ui::MembersTimeout(
+        mock::GUILD_GAMES,
+        mock::CH_HELP,
+    )));
+    let l = a.chat.member_list.as_ref().expect("list");
+    assert!(!l.is_fallback());
+}
+
+#[test]
+fn the_timeout_fills_a_list_that_got_no_sync() {
+    let mut a = app();
+    let _ = a.update(Message::Ui(Ui::SelectGuild(mock::GUILD_GAMES)));
+    // Pretend the list never answered.
+    a.chat.member_list = Some(super::members::MemberListState::new(
+        mock::GUILD_GAMES,
+        mock::CH_HELP,
+    ));
+    assert!(!a.chat.member_list.as_ref().expect("list").is_synced());
+    let _ = a.update(Message::Ui(Ui::MembersTimeout(
+        mock::GUILD_GAMES,
+        mock::CH_HELP,
+    )));
+    assert!(a.chat.member_list.as_ref().expect("list").is_fallback());
 }

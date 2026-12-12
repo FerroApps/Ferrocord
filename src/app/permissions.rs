@@ -11,11 +11,28 @@ pub const BAN_MEMBERS: u64 = 1 << 2;
 pub const ADMINISTRATOR: u64 = 1 << 3;
 pub const MANAGE_CHANNELS: u64 = 1 << 4;
 pub const MANAGE_GUILD: u64 = 1 << 5;
+pub const VIEW_AUDIT_LOG: u64 = 1 << 7;
+pub const MUTE_MEMBERS: u64 = 1 << 22;
+pub const DEAFEN_MEMBERS: u64 = 1 << 23;
+pub const MOVE_MEMBERS: u64 = 1 << 24;
 pub const VIEW_CHANNEL: u64 = 1 << 10;
 pub const SEND_MESSAGES: u64 = 1 << 11;
 pub const MANAGE_MESSAGES: u64 = 1 << 13;
+pub const MENTION_EVERYONE: u64 = 1 << 17;
+pub const CHANGE_NICKNAME: u64 = 1 << 26;
+pub const MANAGE_NICKNAMES: u64 = 1 << 27;
 pub const MANAGE_ROLES: u64 = 1 << 28;
+pub const MANAGE_WEBHOOKS: u64 = 1 << 29;
+/// Emoji, stickers and sounds.
+pub const MANAGE_EXPRESSIONS: u64 = 1 << 30;
+pub const MANAGE_THREADS: u64 = 1 << 34;
+pub const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
+pub const CREATE_PRIVATE_THREADS: u64 = 1 << 36;
+pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
 pub const MODERATE_MEMBERS: u64 = 1 << 40;
+pub const SET_VOICE_CHANNEL_STATUS: u64 = 1 << 48;
+pub const SEND_POLLS: u64 = 1 << 49;
+pub const PIN_MESSAGES: u64 = 1 << 51;
 
 /// One editable permission: (bit, name, description).
 pub type PermissionInfo = (u64, &'static str, &'static str);
@@ -168,6 +185,61 @@ pub fn editable() -> Vec<(&'static str, Vec<PermissionInfo>)> {
     ]
 }
 
+/// A heading and its (bit, name) permissions.
+pub type OverwriteGroup = (&'static str, Vec<(u64, &'static str)>);
+
+/// The permissions a channel overwrite offers, grouped, for a channel of
+/// `kind` (a category offers both the text and the voice ones).
+pub fn overwrite_groups(kind: ChannelKind) -> Vec<OverwriteGroup> {
+    let general = (
+        tr("General"),
+        vec![
+            (VIEW_CHANNEL, tr("View Channel")),
+            (MANAGE_CHANNELS, tr("Manage Channel")),
+            (MANAGE_ROLES, tr("Manage Permissions")),
+            (MANAGE_WEBHOOKS, tr("Manage Webhooks")),
+            (CREATE_INSTANT_INVITE, tr("Create Invite")),
+        ],
+    );
+    let messages = (
+        tr("Messages"),
+        vec![
+            (SEND_MESSAGES, tr("Send Messages")),
+            (SEND_MESSAGES_IN_THREADS, tr("Send Messages in Threads")),
+            (CREATE_PUBLIC_THREADS, tr("Create Public Threads")),
+            (CREATE_PRIVATE_THREADS, tr("Create Private Threads")),
+            (1 << 14, tr("Embed Links")),
+            (1 << 15, tr("Attach Files")),
+            (1 << 6, tr("Add Reactions")),
+            (1 << 18, tr("Use External Emoji")),
+            (
+                MENTION_EVERYONE,
+                tr("Mention @everyone, @here, and All Roles"),
+            ),
+            (MANAGE_MESSAGES, tr("Manage Messages")),
+            (MANAGE_THREADS, tr("Manage Threads")),
+            (1 << 16, tr("Read Message History")),
+            (SEND_POLLS, tr("Create Polls")),
+        ],
+    );
+    let voice = (
+        tr("Voice"),
+        vec![
+            (1 << 20, tr("Connect")),
+            (1 << 21, tr("Speak")),
+            (1 << 9, tr("Video")),
+            (MUTE_MEMBERS, tr("Mute Members")),
+            (DEAFEN_MEMBERS, tr("Deafen Members")),
+            (MOVE_MEMBERS, tr("Move Members")),
+        ],
+    );
+    match kind {
+        ChannelKind::Category => vec![general, messages, voice],
+        ChannelKind::Voice | ChannelKind::Stage => vec![general, voice],
+        _ => vec![general, messages],
+    }
+}
+
 /// Highest role position of a member: `None` for the owner (above every
 /// role), else the top position among `roles` (0 without any).
 pub fn top_position(guild: &Guild, user: UserId, roles: &[RoleId]) -> Option<i32> {
@@ -263,6 +335,8 @@ mod tests {
             color: 0,
             position: 0,
             permissions,
+            hoist: false,
+            mentionable: false,
         }
     }
 

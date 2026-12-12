@@ -18,25 +18,34 @@ impl App {
                 if self.window_id.is_some() {
                     return Task::none();
                 }
-                let settings =
-                    window::window_settings(self.cfg.screenshot.is_none(), self.geometry);
+                let settings = window::window_settings(
+                    self.cfg.screenshot.is_none(),
+                    !self.custom_titlebar(),
+                    self.geometry,
+                );
                 let (id, open) = iced::window::open(settings);
                 self.window_id = Some(id);
                 if self.window_opened {
                     // A re-opened window: the Focused event follows.
                     self.window_focused = false;
                 }
-                // Once it exists: file drops on native Wayland (no-op elsewhere).
-                open.then(super::dnd::attach_task)
+                // Once it exists: file drops on native Wayland and, with our
+                // own title bar, the native hit test on Windows (no-ops
+                // elsewhere).
+                let custom = self.custom_titlebar() && self.cfg.screenshot.is_none();
+                open.then(move |w| {
+                    let hit_test = if custom {
+                        super::snap::install_task(w)
+                    } else {
+                        Task::none()
+                    };
+                    Task::batch([super::dnd::attach_task(w), hit_test])
+                })
             }
             Action::Close => {
                 let Some(id) = self.window_id.take() else {
                     return Task::none();
                 };
-                self.geometry = Some(Geometry {
-                    size: input::window_size(),
-                    position: input::window_position(),
-                });
                 // No Unfocused event arrives for a closed window; without
                 // this, notifications for the open chat would stay muted.
                 self.window_focused = false;
@@ -47,7 +56,7 @@ impl App {
                 self.release_view_caches();
                 // Stops the drop target while its surface still exists.
                 self.dnd = None;
-                iced::window::close(id)
+                remember_and_close(id)
             }
             Action::Raise => match self.window_id {
                 Some(id) => Task::batch([
@@ -82,9 +91,10 @@ impl App {
         self.settings.mic_test = None;
         self.dnd = None;
         let close = match self.window_id.take() {
-            Some(id) => iced::window::close(id),
+            Some(id) => remember_and_close(id),
             None => Task::none(),
         };
+        self.persist_drafts();
         let flush = self.settings_flush_for_quit();
         let hang = self.cfg.mock_hang;
         let last_work = Task::perform(
@@ -107,7 +117,8 @@ impl App {
             },
             |()| Message::Done(Done::QuitReady),
         );
-        Task::batch([close, last_work])
+        // In order: the window's geometry is saved before the app exits.
+        close.chain(last_work)
     }
 
     /// Drops state that only exists to speed up drawing; it is rebuilt on
@@ -176,6 +187,18 @@ impl App {
         self.settings.local.taskbar_flash && !self.window_focused
     }
 
+    /// The mention count to put on the Windows taskbar button, when it
+    /// differs from what is there (`None` in `taskbar_badge`: unknown).
+    pub(super) fn taskbar_badge_change(&mut self) -> Option<(iced::window::Id, u32)> {
+        let id = self.window_id?;
+        let count = self.tray_model().mentions;
+        if self.taskbar_badge == Some(count) {
+            return None;
+        }
+        self.taskbar_badge = Some(count);
+        Some((id, count))
+    }
+
     /// Pushes the current state to the tray (a no-op when unchanged).
     pub(super) fn sync_tray(&self) {
         if let Some(control) = &self.tray_control {
@@ -226,6 +249,12 @@ impl App {
                     self.update_voice(super::voice::VoiceUi::RefreshDevices),
                 ])
             }
+            Ui::OpenVoiceSettings => Task::batch([
+                self.update_background(Ui::OpenSettings),
+                self.update_settings(super::settings::SettingsUi::Select(
+                    super::settings::Category::VoiceVideo,
+                )),
+            ]),
             Ui::CloseSettings => {
                 self.settings_open = false;
                 self.close_settings_screen()
@@ -259,7 +288,110 @@ impl App {
                     |r| Message::Done(Done::AutostartChanged(r)),
                 )
             }
+            Ui::RememberWindow(now) => {
+                let geometry = Geometry::remember(self.geometry, now);
+                self.geometry = Some(geometry);
+                if self.cfg.screenshot.is_none()
+                    && let Err(e) = self.store.set_meta(window::KEY_WINDOW, &geometry.encode())
+                {
+                    tracing::warn!(error = %e, "window geometry not saved");
+                }
+                Task::none()
+            }
+            Ui::ToggleStartMenu => {
+                let want = !self.start_menu;
+                if self.cfg.mock {
+                    // Mock mode never writes to disk.
+                    self.start_menu = want;
+                    return Task::none();
+                }
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || tray::shortcut::set_enabled(want))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    |r| Message::Done(Done::StartMenuChanged(r)),
+                )
+            }
+            Ui::ToggleLinkHandler => {
+                let want = !self.link_handler;
+                if self.cfg.mock {
+                    // Mock mode never writes to the registry.
+                    self.link_handler = want;
+                    return Task::none();
+                }
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || tray::protocol::set_enabled(want))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    |r| Message::Done(Done::LinkHandlerChanged(r)),
+                )
+            }
             _ => Task::none(),
         }
+    }
+}
+
+/// Draws the badge on the window's taskbar button.
+#[cfg(windows)]
+pub(super) fn apply_taskbar_badge(id: iced::window::Id, count: u32) -> Task<Message> {
+    use raw_window_handle::RawWindowHandle;
+    iced::window::run(id, move |w| {
+        if let Ok(handle) = w.window_handle()
+            && let RawWindowHandle::Win32(h) = handle.as_raw()
+        {
+            tray::set_overlay(h.hwnd.get(), count);
+        }
+    })
+    .map(|()| Message::Done(Done::Ignored))
+}
+
+/// Only Windows has a taskbar overlay.
+#[cfg(not(windows))]
+pub(super) fn apply_taskbar_badge(_id: iced::window::Id, _count: u32) -> Task<Message> {
+    Task::none()
+}
+
+/// Closes the window after noting its size, position and maximized state.
+fn remember_and_close(id: iced::window::Id) -> Task<Message> {
+    let (size, position) = (input::window_size(), input::window_position());
+    iced::window::is_maximized(id).then(move |maximized| {
+        let geometry = Geometry {
+            size,
+            position,
+            maximized,
+        };
+        Task::done(Message::Ui(Ui::RememberWindow(geometry))).chain(iced::window::close(id))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::settings::Category;
+
+    #[test]
+    fn the_device_arrows_open_voice_and_video_settings() {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let _ = a.update(Message::Ui(Ui::OpenVoiceSettings));
+        assert!(a.settings_open);
+        assert_eq!(a.settings.category, Some(Category::VoiceVideo));
+    }
+
+    #[test]
+    fn hovering_a_channel_row_is_tracked_and_cleared() {
+        let mut a = App::boot(crate::config::Config::for_tests()).0;
+        let c = crate::net::model::Snowflake(5);
+        let d = crate::net::model::Snowflake(6);
+        let _ = a.update(Message::Ui(Ui::HoverChannel(c, true)));
+        assert_eq!(a.hover_channel, Some(c));
+        // Leaving another row does not clear it.
+        let _ = a.update(Message::Ui(Ui::HoverChannel(d, false)));
+        assert_eq!(a.hover_channel, Some(c));
+        let _ = a.update(Message::Ui(Ui::HoverChannel(c, false)));
+        assert_eq!(a.hover_channel, None);
     }
 }

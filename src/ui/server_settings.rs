@@ -16,6 +16,7 @@ use super::settings::{note, rule, title};
 use super::theme::{self, INTER, INTER_MEDIUM, INTER_SEMIBOLD};
 use super::{El, ui};
 use crate::app::guild_admin::{AdminDialog, AdminUi, DeleteForm, IconChange, SettingsForm};
+use crate::app::guild_settings::ServerUi;
 use crate::app::role_admin::{RoleUi, SettingsPage};
 use crate::app::{App, Message, Ui};
 use crate::i18n::{tr, trf};
@@ -56,6 +57,15 @@ pub fn screen(app: &App) -> Option<El<'_>> {
             container(match app.admin.page {
                 SettingsPage::Overview => overview(app, f),
                 SettingsPage::Roles => super::roles::page(app, f.guild),
+                SettingsPage::Emojis => super::guild_settings::emojis_page(app, f.guild),
+                SettingsPage::Stickers => super::guild_settings::stickers_page(app, f.guild),
+                SettingsPage::Integrations => super::guild_settings::integrations_page(app),
+                SettingsPage::Members => super::guild_settings::members_page(app, f.guild),
+                SettingsPage::Invites => super::guild_settings::invites_page(app),
+                SettingsPage::Bans => super::guild_settings::bans_page(app),
+                SettingsPage::Safety => super::guild_settings::safety_page(app, f),
+                SettingsPage::AutoMod => super::guild_settings::automod_page(app),
+                SettingsPage::AuditLog => super::guild_settings::audit_page(app, f.guild),
             })
             .max_width(theme::SETTINGS_CONTENT_MAX_W)
             .width(Length::Fill),
@@ -71,7 +81,9 @@ pub fn screen(app: &App) -> Option<El<'_>> {
             .height(Length::Fill),
     ];
     match app.admin.page {
-        SettingsPage::Overview if f.dirty() => body = body.push(unsaved_bar(app, f)),
+        SettingsPage::Overview | SettingsPage::Safety if f.dirty() => {
+            body = body.push(unsaved_bar(app, f));
+        }
         SettingsPage::Roles => {
             if let Some(bar) = super::roles::unsaved_bar(app) {
                 body = body.push(bar);
@@ -127,11 +139,10 @@ fn sidebar<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
         .on_press(ui(Ui::Roles(RoleUi::Page(page))))
         .style(theme::list_row(p, selected))
     };
-    if app.can_manage_guild(f.guild) {
-        col = col.push(entry(tr("Overview"), SettingsPage::Overview));
-    }
-    if app.can_manage_roles(f.guild) {
-        col = col.push(entry(tr("Roles"), SettingsPage::Roles));
+    for page in SettingsPage::ALL {
+        if app.can_open_page(f.guild, page) {
+            col = col.push(entry(page.label(), page));
+        }
     }
     if app.chat.owns_guild(f.guild) {
         col = col.push(Space::new().height(16));
@@ -262,6 +273,7 @@ fn overview<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
             .spacing(24)
             .align_y(Alignment::Center),
         column![label(app, tr("Server Name")), name].spacing(8),
+        super::guild_settings::overview_extras(app, f),
         error_line(app, &f.error),
         rule(app),
         note(
@@ -317,6 +329,13 @@ fn unsaved_bar<'a>(app: &'a App, f: &'a SettingsForm) -> El<'a> {
 // -- dialogs -------------------------------------------------------------------
 
 pub fn dialog(app: &App) -> Option<El<'_>> {
+    if app.admin.settings.is_some()
+        && app.admin.dialog.is_none()
+        && let Some(c) = &app.admin.server.confirm
+    {
+        let body = super::guild_settings::confirm(app, c);
+        return Some(modal(body, Ui::Server(ServerUi::Cancel)));
+    }
     let d = app.admin.dialog.as_ref()?;
     let body = match d {
         AdminDialog::Invite(i) => invite(app, i),
@@ -394,7 +413,7 @@ fn invite<'a>(app: &'a App, i: &'a crate::app::guild_admin::InviteState) -> El<'
                 .padding(Padding::from([6, 6]).left(12))
                 .style(theme::rounded_bg(p.bg_app, 4.0)),
             error_line(app, &i.error),
-            note(app, tr("Your invite link expires in 7 days.")),
+            super::guild_settings::invite_options(app, i),
         ],
         460.0,
     )

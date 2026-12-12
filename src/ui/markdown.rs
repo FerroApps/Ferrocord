@@ -5,7 +5,8 @@ use iced::widget::{column, container, rich_text, row, span, text};
 use iced::{Background, Border, Color, Font, Length, Padding, font};
 
 use super::El;
-use super::theme::{self, INTER, MONO};
+use super::theme::{self, INTER, MONO, Palette};
+use crate::app::highlight;
 use crate::app::markdown::{Block, Inline, is_emoji_only};
 use crate::app::{App, Message, Ui};
 use crate::net::model::MessageId;
@@ -27,6 +28,31 @@ struct Ctx<'a> {
     revealed: bool,
     /// Guild of the open channel: user mentions show server nicknames.
     guild: Option<crate::net::model::GuildId>,
+}
+
+/// Code in the monospace face, coloured when the language is known.
+pub fn code_text<'a>(p: Palette, code: &str, lang: Option<&str>, size: f32) -> El<'a> {
+    match highlight::highlight(code, lang) {
+        Some(pieces) => {
+            let spans: Vec<_> = pieces
+                .into_iter()
+                .map(|(kind, piece)| {
+                    span::<Ui, Font>(piece.to_owned())
+                        .color(theme::syntax(p, kind))
+                        .font(MONO)
+                })
+                .collect();
+            rich_text(spans)
+                .size(size)
+                .on_link_click(Message::Ui)
+                .into()
+        }
+        None => text(code.to_owned())
+            .font(MONO)
+            .size(size)
+            .color(p.text_normal)
+            .into(),
+    }
 }
 
 /// Renders a message body. `base` is the normal text colour.
@@ -51,11 +77,74 @@ pub fn render<'a>(app: &'a App, msg: MessageId, content: &str, base: Color, size
         italic: false,
         underline: false,
         strike: false,
-        size,
+        size: super::theme::text_px(size),
         color: base,
         spoiler_hidden: false,
     };
     blocks_view(&ctx, blocks, style)
+}
+
+/// [`render`] with `mark` (the "(edited)" note) at the end of the last line,
+/// small and muted, like the official client. When the message does not end
+/// in a plain paragraph, the mark goes on a line of its own.
+pub fn render_marked<'a>(
+    app: &'a App,
+    msg: MessageId,
+    content: &str,
+    base: Color,
+    size: f32,
+    mark: &str,
+) -> El<'a> {
+    let p = app.theme.palette;
+    let blocks = app.parsed_markdown(msg, content);
+    let blocks: &[Block] = &blocks;
+    let own_line = |body: El<'a>| -> El<'a> {
+        column![body, text(mark.to_owned()).size(10).color(p.text_muted)].into()
+    };
+    let Some((Block::Paragraph(v), rest)) = blocks.split_last() else {
+        return own_line(render(app, msg, content, base, size));
+    };
+    let has_emoji_image = v.iter().any(|i| {
+        matches!(i, Inline::Emoji { id, .. }
+            if app.image(&crate::app::emoji_url(&app.cfg.cdn_url, *id)).is_some())
+    });
+    if has_emoji_image || is_emoji_only(blocks) {
+        return own_line(render(app, msg, content, base, size));
+    }
+    let ctx = Ctx {
+        app,
+        msg,
+        guild: app
+            .open_channel()
+            .and_then(|c| app.chat.channels.get(&c))
+            .and_then(|c| c.guild_id),
+        revealed: app.revealed_spoilers.contains(&msg) || app.spoilers_revealed(app.open_channel()),
+    };
+    let style = Style {
+        bold: false,
+        italic: false,
+        underline: false,
+        strike: false,
+        size: super::theme::text_px(size),
+        color: base,
+        spoiler_hidden: false,
+    };
+    let mut spans: Vec<Span<'a, Ui, Font>> = Vec::new();
+    inline(&ctx, v, style, None, &mut spans);
+    spans.push(span(format!(" {mark}")).size(10.0).color(p.text_muted));
+    let last: El<'a> = rich_text(spans)
+        .size(size)
+        .on_link_click(Message::Ui)
+        .width(Length::Fill)
+        .into();
+    if rest.is_empty() {
+        last
+    } else {
+        column![blocks_view(&ctx, rest, style), last]
+            .spacing(4)
+            .width(Length::Fill)
+            .into()
+    }
 }
 
 fn blocks_view<'a>(ctx: &Ctx<'a>, blocks: &[Block], style: Style) -> El<'a> {
@@ -90,21 +179,19 @@ fn blocks_view<'a>(ctx: &Ctx<'a>, blocks: &[Block], style: Style) -> El<'a> {
                     ..style
                 },
             ),
-            Block::CodeBlock { code, .. } => {
-                container(text(code.clone()).font(MONO).size(14).color(p.text_normal))
-                    .width(Length::Fill)
-                    .padding(8)
-                    .style(move |_| container::Style {
-                        background: Some(Background::Color(p.code_bg)),
-                        border: Border {
-                            radius: 4.0.into(),
-                            width: 1.0,
-                            color: p.border,
-                        },
-                        ..Default::default()
-                    })
-                    .into()
-            }
+            Block::CodeBlock { lang, code } => container(code_text(p, code, lang.as_deref(), 14.0))
+                .width(Length::Fill)
+                .padding(8)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(p.code_bg)),
+                    border: Border {
+                        radius: 4.0.into(),
+                        width: 1.0,
+                        color: p.border,
+                    },
+                    ..Default::default()
+                })
+                .into(),
             Block::Quote(inner) => row![
                 container(text(""))
                     .width(4)
@@ -349,6 +436,7 @@ fn inline<'a>(
             Inline::Link { url, label } => {
                 let lst = Style {
                     color: p.link,
+                    underline: st.underline || ctx.app.settings.local.underline_links,
                     ..st
                 };
                 // Masked links whose text is not the URL itself go through

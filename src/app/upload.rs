@@ -61,6 +61,7 @@ pub fn file_from_path(path: &Path) -> Result<UploadFile, String> {
         path: path.to_path_buf(),
         name,
         size: meta.len(),
+        description: None,
     })
 }
 
@@ -228,6 +229,7 @@ mod tests {
                 path: PathBuf::from(format!("/tmp/{name}")),
                 name: name.into(),
                 size,
+                description: None,
             },
             false,
         )

@@ -37,6 +37,18 @@ pub const DM_EVE: ChannelId = Snowflake(603);
 pub const DM_REQUEST: ChannelId = Snowflake(604);
 pub const DM_SPAM: ChannelId = Snowflake(605);
 
+/// "Visual Parity" server and DM: the cases of the visual comparison with
+/// the official client (see `VISUAL.md`). Only added by [`with_visual`], so
+/// the plain [`ready`] (and the tests built on it) stay as they were.
+/// Id built from 2026-12-01, so the invite card reads "Est. dic 2026".
+pub const GUILD_VISUAL: GuildId = Snowflake(1577293185024000000);
+pub const CAT_VISUAL: ChannelId = Snowflake(710);
+pub const CH_VISUAL_MAIN: ChannelId = Snowflake(711);
+/// Almost empty channel (two messages).
+pub const CH_VISUAL_FEW: ChannelId = Snowflake(712);
+pub const CH_VISUAL_THREAD: ChannelId = Snowflake(713);
+pub const DM_VISUAL: ChannelId = Snowflake(606);
+
 pub const ROLE_MOD: RoleId = Snowflake(900);
 pub const ROLE_MEMBER: RoleId = Snowflake(901);
 pub const ROLE_CORE: RoleId = Snowflake(902);
@@ -127,6 +139,10 @@ fn ch(
         overwrites: vec![],
         message_request: false,
         spam: false,
+        slowmode: 0,
+        voice: Default::default(),
+        default_auto_archive: 0,
+        thread: None,
     }
 }
 
@@ -229,6 +245,8 @@ fn role(id: RoleId, name: &str, color: u32, position: i32) -> Role {
         color,
         position,
         permissions: 0,
+        hoist: false,
+        mentionable: false,
     }
 }
 
@@ -291,6 +309,21 @@ pub fn ready() -> ReadyData {
                 Some(Snowflake(base)),
             ));
         }
+    }
+    // Threads under #general: one joined, one archived and locked.
+    for (id, name, archived, locked, joined) in [
+        (150, "release-planning", false, false, true),
+        (151, "old-roadmap", true, true, false),
+    ] {
+        let mut t = ch(Snowflake(id), Thread, g, name, 0, Some(CH_GENERAL));
+        t.thread = Some(ThreadMeta {
+            archived,
+            locked,
+            joined,
+            owner_id: Some(ME),
+            ..Default::default()
+        });
+        channels.push(t);
     }
     channels
         .iter_mut()
@@ -361,6 +394,7 @@ pub fn ready() -> ReadyData {
         voice_states: voice_states(),
         me: Some(user(1)),
         session_id: "mock-session".into(),
+        auth_session_id_hash: "this".into(),
         resume_gateway_url: None,
         guilds: vec![
             custom_emoji(guild(
@@ -559,6 +593,40 @@ pub fn member_list() -> MemberListUpdate {
     }
 }
 
+/// Member list of the "Visual Parity" server: two online, one offline.
+pub fn visual_member_list() -> MemberListUpdate {
+    let member = |n: u64, presence: Presence| {
+        MemberItem::Member(Box::new(MemberEntry {
+            user: user(n),
+            nick: None,
+            roles: vec![],
+            presence,
+            activities: cosmetics::activities(n),
+        }))
+    };
+    let group = |id: &str, count: u32| MemberItem::Group {
+        id: id.into(),
+        count,
+    };
+    MemberListUpdate {
+        guild_id: GUILD_VISUAL,
+        list_id: "everyone".into(),
+        member_count: 3,
+        online_count: 2,
+        groups: vec![("online".to_string(), 2), ("offline".to_string(), 1)],
+        ops: vec![MemberOp::Sync {
+            start: 0,
+            items: vec![
+                group("online", 2),
+                member(2, Presence::Online),
+                member(3, Presence::Idle),
+                group("offline", 1),
+                member(7, Presence::Offline),
+            ],
+        }],
+    }
+}
+
 /// A plain text message.
 pub fn text_message(channel: ChannelId, id: MessageId, author: User, content: &str) -> Message {
     Message {
@@ -586,6 +654,7 @@ pub fn text_message(channel: ChannelId, id: MessageId, author: User, content: &s
         pending: false,
         failed: false,
         call: None,
+        extra: None,
     }
 }
 
@@ -631,6 +700,20 @@ pub fn history(channel: ChannelId) -> Vec<Message> {
         CH_EMBED_MEDIA => embed_media_demo(),
         CH_EMBED_RICH => embed_rich_demo(),
         CH_EMBED_GRID => embed_grid_demo(),
+        CH_VISUAL_MAIN => visual_cases(CH_VISUAL_MAIN, true),
+        DM_VISUAL => visual_cases(DM_VISUAL, false),
+        CH_VISUAL_FEW => vec![
+            gm(CH_VISUAL_FEW, 40, 0, 2, &[], "hello? anyone here?"),
+            gm(CH_VISUAL_FEW, 35, 0, 3, &[], "welcome, this channel is new"),
+        ],
+        CH_VISUAL_THREAD => vec![gm(
+            CH_VISUAL_THREAD,
+            80,
+            0,
+            3,
+            &[],
+            "how about a board game night?",
+        )],
         DM_ALICE => vec![
             gm(
                 DM_ALICE,
@@ -705,6 +788,7 @@ pub fn history(channel: ChannelId) -> Vec<Message> {
                         count,
                         me,
                         burst_count: 0,
+                        burst_colors: Vec::new(),
                     })
                     .collect();
                 m
@@ -735,6 +819,166 @@ pub fn history(channel: ChannelId) -> Vec<Message> {
         DM_SPAM => vec![gm(DM_SPAM, 12, 0, 10, &[], "FREE NITRO click here!!!")],
         _ => general(channel),
     }
+}
+
+/// [`ready`] plus the "Visual Parity" server and DM of the visual comparison
+/// (`--mock`, `--screenshot visual*`). Appended last, so every existing id,
+/// order and count of [`ready`] is unchanged.
+pub fn with_visual(mut r: ReadyData) -> ReadyData {
+    use ChannelKind::*;
+    let g = Some(GUILD_VISUAL);
+    let mut main = ch(CH_VISUAL_MAIN, Text, g, "general", 0, Some(CAT_VISUAL));
+    main.topic = Some("Cases for the visual comparison".into());
+    let mut thread = ch(
+        CH_VISUAL_THREAD,
+        Thread,
+        g,
+        "ideas",
+        0,
+        Some(CH_VISUAL_MAIN),
+    );
+    thread.thread = Some(ThreadMeta {
+        joined: true,
+        owner_id: Some(Snowflake(2)),
+        ..Default::default()
+    });
+    let mut dm = ch(DM_VISUAL, Dm, None, "", 0, None);
+    dm.recipients = vec![Snowflake(7)];
+    let mut added = vec![
+        ch(CAT_VISUAL, Category, g, "Text Channels", 0, None),
+        main,
+        ch(CH_VISUAL_FEW, Text, g, "4", 1, Some(CAT_VISUAL)),
+        thread,
+        dm,
+    ];
+    for c in added.iter_mut().filter(|c| c.kind.is_textual()) {
+        let last = ago(2, 0);
+        c.last_message_id = Some(last);
+        r.read_states.push((
+            c.id,
+            ReadState {
+                last_read: Some(last),
+                mention_count: 0,
+            },
+        ));
+    }
+    r.channels.append(&mut added);
+    r.guilds.push(Guild {
+        owner_id: Some(Snowflake(2)),
+        ..guild(
+            GUILD_VISUAL,
+            "Visual Parity",
+            vec![Role {
+                // Invite and Manage Channels too, like the captures' admin.
+                permissions: EVERYONE_PERMISSIONS | 1 << 4,
+                ..role(GUILD_VISUAL, "@everyone", 0, 0)
+            }],
+        )
+    });
+    r.guild_order.push(GUILD_VISUAL);
+    r
+}
+
+/// The cases of the captures in `capturas-ui`, oldest first: GIF that is
+/// only a link, landscape picture, invitation card, edited message and, in a
+/// server, a member join, a message that opens a thread, the thread notice
+/// and a pin notice. `server` false gives the DM version (no join or thread).
+fn visual_cases(channel: ChannelId, server: bool) -> Vec<Message> {
+    let (a, b) = if server { (2, 3) } else { (7, 1) };
+    let mut v = vec![gm(channel, 300, 0, a, &[], "anyone up for game night?")];
+    if server {
+        let mut join = gm(channel, 290, 0, b, &[], "");
+        join.kind = 7;
+        v.push(join);
+    }
+    // A message that is only a GIF link: just the GIF should show.
+    let gif_url = "https://tenor.example/view/celebrate-456";
+    let mut gif = gm(channel, 200, 0, b, &[], gif_url);
+    gif.embeds = vec![Embed {
+        kind: Some("gifv".into()),
+        url: Some(gif_url.into()),
+        provider_name: Some("Tenor".into()),
+        video: Some(EmbedVideo {
+            url: MOCK_GIFV.into(),
+            proxy_url: None,
+            width: Some(MOCK_GIFV_SIZE.0),
+            height: Some(MOCK_GIFV_SIZE.1),
+        }),
+        thumbnail: Some(EmbedMedia {
+            url: "mock://gif/1".into(),
+            proxy_url: None,
+            width: Some(MOCK_GIFV_SIZE.0),
+            height: Some(MOCK_GIFV_SIZE.1),
+        }),
+        ..Default::default()
+    }];
+    v.push(gif);
+    // A landscape picture linked directly.
+    let img_url = "https://images.example/landscape.png";
+    let mut img = gm(channel, 180, 0, a, &[], img_url);
+    img.embeds = vec![Embed {
+        kind: Some("image".into()),
+        url: Some(img_url.into()),
+        image: Some(proxied("mock://embed/wide", 640, 270)),
+        ..Default::default()
+    }];
+    v.push(img);
+    // A video file: the poster must not carry a size tag.
+    let mut clip = gm(channel, 165, 0, b, &[], "");
+    clip.attachments = vec![Attachment {
+        id: Snowflake(7900 + channel.0),
+        filename: "clip.mp4".into(),
+        size: 9_340_000,
+        url: "mock://video/1".into(),
+        proxy_url: Some("mock://image/1".into()),
+        content_type: Some("video/mp4".into()),
+        width: Some(1280),
+        height: Some(720),
+        placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
+    }];
+    v.push(clip);
+    // An invitation card (resolved by `invite_preview`).
+    v.push(gm(
+        channel,
+        150,
+        0,
+        b,
+        &[],
+        "join us: https://discord.gg/visualparity",
+    ));
+    let mut edited = gm(channel, 120, 0, a, &[], "test");
+    edited.edited = true;
+    v.push(edited);
+    if server {
+        // The message that opens a thread, then the thread notice.
+        let mut start = gm(channel, 90, 0, a, &[], "who has ideas for the next event?");
+        start.extra = Some(Box::new(MessageExtra {
+            thread: Some(crate::net::content::ThreadInfo {
+                id: CH_VISUAL_THREAD,
+                name: "ideas".into(),
+                message_count: 1,
+            }),
+            ..Default::default()
+        }));
+        v.push(start);
+        let mut notice = gm(channel, 89, 0, a, &[], "ideas");
+        notice.kind = 18;
+        v.push(notice);
+    }
+    // A pinned message and the system notice that points at it.
+    let pinned = gm(channel, 70, 0, b, &[], "remember: game night is on friday");
+    let mut pin = gm(channel, 60, 0, a, &[], "");
+    pin.kind = 6;
+    pin.reply_to = Some(pinned.id);
+    v.push(pinned);
+    v.push(pin);
+    // In the server the last one is the user's own (it has "Delete" in its menu).
+    let last = if server { 1 } else { b };
+    v.push(gm(channel, 30, 0, last, &[], "see you all tonight"));
+    v
 }
 
 /// Avatar hash given to the users of the long mock DM, so their avatars are
@@ -784,6 +1028,9 @@ and an answer below it with `inline code` and a [link](https://example.com)",
                 width: Some(400),
                 height: Some(225),
                 placeholder: None,
+                duration_ms: None,
+                waveform: None,
+                flags: 0,
             }];
         }
         out.push(m);
@@ -865,6 +1112,7 @@ fn general(channel: ChannelId) -> Vec<Message> {
         count,
         me,
         burst_count: 0,
+        burst_colors: Vec::new(),
     };
     v[3].reactions = vec![
         react(Emoji::unicode("👍"), 3, true),
@@ -956,6 +1204,9 @@ fn showcase() -> Vec<Message> {
         width: Some(400),
         height: Some(225),
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     let mut c = gm(
         CH_SHOWCASE,
@@ -975,6 +1226,9 @@ fn showcase() -> Vec<Message> {
         width: None,
         height: None,
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     let mut d = gm(CH_SHOWCASE, 95, 0, 5, &[ROLE_BOT], "");
     d.embeds = vec![Embed {
@@ -1056,6 +1310,9 @@ fn showcase() -> Vec<Message> {
         width: Some(1280),
         height: Some(720),
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     // A video whose poster is not loaded (the mock has no media proxy):
     // its ThumbHash placeholder is drawn blurred instead.
@@ -1070,6 +1327,9 @@ fn showcase() -> Vec<Message> {
         width: Some(1280),
         height: Some(720),
         placeholder: Some(MOCK_THUMBHASH.into()),
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     // An animated GIF attachment (plays by itself, see `app::media_anim`).
     let mut i = gm(CH_SHOWCASE, 0, 1, 5, &[], "");
@@ -1083,6 +1343,9 @@ fn showcase() -> Vec<Message> {
         width: Some(MOCK_ANIM_SIZE.0),
         height: Some(MOCK_ANIM_SIZE.1),
         placeholder: None,
+        duration_ms: None,
+        waveform: None,
+        flags: 0,
     }];
     vec![
         d,
@@ -1234,7 +1497,7 @@ pub fn mock_anim_frames() -> Vec<(u32, u32, Vec<u8>, std::time::Duration)> {
 }
 
 /// Images behind the embed demo channels: (key, width, height, hue shift).
-pub const MOCK_EMBED_IMAGES: [(&str, u32, u32, u8); 8] = [
+pub const MOCK_EMBED_IMAGES: [(&str, u32, u32, u8); 9] = [
     ("mock://embed/yt", 480, 270, 1),
     ("mock://embed/icon", 48, 48, 2),
     ("mock://embed/thumb", 128, 128, 0),
@@ -1243,6 +1506,8 @@ pub const MOCK_EMBED_IMAGES: [(&str, u32, u32, u8); 8] = [
     ("mock://embed/tw3", 400, 267, 2),
     ("mock://embed/tw4", 400, 267, 3),
     ("mock://embed/link", 96, 96, 2),
+    // Landscape picture of the visual-comparison cases.
+    ("mock://embed/wide", 640, 270, 3),
 ];
 
 /// Pixels for one of [`MOCK_EMBED_IMAGES`]: the mock landscape with its
@@ -1551,11 +1816,30 @@ pub fn invite_preview(code: &str) -> Option<crate::net::extras::InvitePreview> {
     if code.eq_ignore_ascii_case("invalid") {
         return None;
     }
+    if code == "visualparity" {
+        // The invite of the visual-comparison cases: a small server with no
+        // icon, like the one in the official client's capture.
+        return Some(crate::net::extras::InvitePreview {
+            code: code.into(),
+            guild_id: GUILD_VISUAL,
+            name: "Visual Parity".into(),
+            icon: None,
+            banner: Some("mock://embed/wide".into()),
+            description: None,
+            members: Some(2),
+            online: Some(1),
+            inviter: Some("Ayra".into()),
+            channel: Some("general".into()),
+            verified: false,
+            partnered: false,
+        });
+    }
     Some(crate::net::extras::InvitePreview {
         code: code.into(),
         guild_id: Snowflake(910_001),
         name: "Rustaceans".into(),
         icon: None,
+        banner: None,
         description: Some("Crabs, compilers and friendly help.".into()),
         members: Some(48_213),
         online: Some(9_870),
@@ -1698,6 +1982,39 @@ pub fn discover_page(query: &str, category: Option<u32>) -> crate::net::extras::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_cases_cover_the_captures() {
+        let r = with_visual(ready());
+        assert!(r.guilds.iter().any(|g| g.id == GUILD_VISUAL));
+        assert_eq!(r.guild_order.last(), Some(&GUILD_VISUAL));
+        for c in &r.channels {
+            if let Some(g) = c.guild_id {
+                assert!(r.guilds.iter().any(|x| x.id == g), "{} orphan", c.id);
+            }
+        }
+        // The plain ready is untouched.
+        assert!(ready().guilds.iter().all(|g| g.id != GUILD_VISUAL));
+        for (ch, server) in [(CH_VISUAL_MAIN, true), (DM_VISUAL, false)] {
+            let h = history(ch);
+            assert!(h.iter().any(Message::content_is_media_link));
+            assert!(h.iter().any(|m| m.edited));
+            assert!(h.iter().any(|m| m.kind == 6 && m.reply_to.is_some()));
+            assert!(
+                h.iter()
+                    .any(|m| !m.embeds.is_empty() && m.content.contains("landscape"))
+            );
+            assert!(h.iter().any(|m| m.content.contains("discord.gg/")));
+            assert_eq!(h.iter().any(|m| m.kind == 7), server);
+            assert_eq!(
+                h.iter()
+                    .any(|m| m.extra.as_ref().is_some_and(|e| e.thread.is_some())),
+                server
+            );
+            assert!(h.windows(2).all(|w| w[0].id < w[1].id));
+        }
+        assert_eq!(history(CH_VISUAL_FEW).len(), 2);
+    }
 
     #[test]
     fn mock_data_is_consistent() {
@@ -1855,7 +2172,7 @@ pub mod cosmetics {
     /// The popout profile of mock user `n`.
     pub fn profile(user: UserId, guild: Option<GuildId>) -> Option<Profile> {
         let u = super::user(user.0);
-        if user.0 == 0 || user.0 > 6 {
+        if user.0 == 0 || user.0 as usize >= NAMES.len() {
             return None;
         }
         let rich = user.0 == 2;
@@ -1888,6 +2205,15 @@ pub mod cosmetics {
                         icon: "mockicon2".into(),
                     },
                 ]
+            } else {
+                vec![]
+            },
+            connections: if rich {
+                vec![cosmetics::Connection {
+                    kind: "github".into(),
+                    name: "alice-rs".into(),
+                    verified: true,
+                }]
             } else {
                 vec![]
             },

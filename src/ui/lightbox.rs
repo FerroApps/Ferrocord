@@ -2,8 +2,10 @@
 //! fits, centred over a dark margin that closes it when clicked.
 
 use crate::i18n::tr;
-use iced::widget::{Space, button, column, container, mouse_area, opaque, row, stack};
-use iced::{ContentFit, Length, mouse};
+use iced::widget::{
+    Space, button, column, container, mouse_area, opaque, row, scrollable, stack, text,
+};
+use iced::{ContentFit, Length, Padding, mouse};
 
 use super::anim_image::message_anim;
 use super::icons::{Icon, icon};
@@ -36,6 +38,9 @@ pub fn view(app: &App) -> Option<El<'_>> {
         win.width - 2.0 * MARGIN,
         win.height - 2.0 * MARGIN,
     );
+    let zoom = app.lightbox_zoom;
+    let (view_w, view_h) = (w, h);
+    let (w, h) = (w * zoom, h * zoom);
     let picture: El<'_> = if let Some(a) = app.media_anim(&lb.key) {
         message_anim(app, a, w, h)
             .content_fit(ContentFit::Contain)
@@ -59,12 +64,43 @@ pub fn view(app: &App) -> Option<El<'_>> {
     };
     // The picture swallows its clicks; only the margin closes. A
     // right-click on it opens the image menu.
-    let mut framed = mouse_area(container(picture).width(w).height(h));
+    let mut framed = mouse_area(container(picture).width(w).height(h)).on_scroll(|delta| {
+        let y = match delta {
+            mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. } => y,
+        };
+        ui(Ui::LightboxZoom(y > 0.0))
+    });
     if let Some(img) = &lb.image {
         framed = framed.on_right_press(ui(Ui::Media(MediaUi::OpenMenu(img.clone()))));
     }
+    // Zoomed in, the picture scrolls inside the room it had.
+    let framed: El<'_> = if zoom > 1.0 {
+        let room_w = (win.width - 2.0 * MARGIN).max(1.0).min(w);
+        let room_h = (win.height - 2.0 * MARGIN).max(1.0).min(h);
+        scrollable(framed)
+            .direction(scrollable::Direction::Both {
+                vertical: scrollable::Scrollbar::new(),
+                horizontal: scrollable::Scrollbar::new(),
+            })
+            .width(room_w.max(view_w))
+            .height(room_h.max(view_h))
+            .into()
+    } else {
+        framed.into()
+    };
     let centred = container(opaque(framed)).center(Length::Fill);
-    let mut buttons = row![Space::new().width(Length::Fill)].spacing(4);
+    let zoom_button = |label: &'static str, closer: bool| {
+        button(text(label).size(20).color(theme::video_fg()))
+            .padding(Padding::from([4, 12]))
+            .style(theme::video_control(p))
+            .on_press(ui(Ui::LightboxZoom(closer)))
+    };
+    let mut buttons = row![
+        Space::new().width(Length::Fill),
+        zoom_button("\u{2212}", false),
+        zoom_button("+", true),
+    ]
+    .spacing(4);
     if let Some(img) = &lb.image {
         let control = |glyph, action| {
             button(icon(glyph, 22.0, theme::video_fg()))
@@ -83,8 +119,32 @@ pub fn view(app: &App) -> Option<El<'_>> {
             .style(theme::video_control(p))
             .on_press(ui(Ui::CloseLightbox)),
     );
+    let neighbour = |delta| {
+        let w = app.chat.messages.get(&app.open_channel()?)?;
+        crate::app::lightbox::neighbour(&w.messages, &lb.key, delta)
+    };
+    let arrow = |glyph, delta: i32| -> El<'_> {
+        if neighbour(delta).is_none() {
+            return Space::new().into();
+        }
+        button(icon(glyph, 26.0, theme::video_fg()))
+            .padding(10)
+            .style(theme::video_control(p))
+            .on_press(ui(Ui::LightboxStep(delta)))
+            .into()
+    };
+    let arrows = container(
+        row![
+            arrow(Icon::ChevronLeft, -1),
+            Space::new().width(Length::Fill),
+            arrow(Icon::ChevronRight, 1),
+        ]
+        .padding(4),
+    )
+    .center_y(Length::Fill);
     let body = stack![
         centred,
+        arrows,
         column![buttons.padding(8), Space::new().height(Length::Fill)],
     ];
     Some(opaque(

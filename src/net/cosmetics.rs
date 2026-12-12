@@ -271,6 +271,18 @@ pub struct Badge {
     pub icon: String,
 }
 
+/// Most linked accounts drawn on a profile.
+pub const MAX_CONNECTIONS: usize = 12;
+
+/// An account the user linked to their profile (Steam, GitHub, ...).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connection {
+    /// Service key as Discord names it (`github`, `steam`, ...).
+    pub kind: String,
+    pub name: String,
+    pub verified: bool,
+}
+
 /// A user's profile as shown in the popout, with the guild profile already
 /// layered over the global one.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -285,6 +297,7 @@ pub struct Profile {
     pub theme_colors: Option<(u32, u32)>,
     pub effect: Option<Snowflake>,
     pub badges: Vec<Badge>,
+    pub connections: Vec<Connection>,
     pub premium_since: Option<String>,
     pub nick: Option<String>,
     pub roles: Vec<RoleId>,
@@ -396,6 +409,30 @@ pub fn parse_profile(v: &Value, guild: Option<GuildId>) -> Option<Profile> {
                         icon: b.get("icon")?.as_str()?.to_owned(),
                     })
                 })
+                .collect()
+        })
+        .unwrap_or_default();
+    p.connections = v
+        .get("connected_accounts")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| {
+                    let name = c.get("name")?.as_str()?.trim();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    Some(Connection {
+                        kind: c
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        name: name.to_owned(),
+                        verified: c.get("verified").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .take(MAX_CONNECTIONS)
                 .collect()
         })
         .unwrap_or_default();
@@ -962,6 +999,36 @@ mod tests {
             p.premium_since.as_deref(),
             Some("2016-01-01T00:00:00.00+00:00")
         );
+    }
+
+    #[test]
+    fn profile_reads_the_connected_accounts() {
+        let mut v = profile_fixture();
+        v["connected_accounts"] = serde_json::json!([
+            {"type": "github", "name": "alien", "verified": true},
+            {"type": "steam", "name": "  ", "verified": true},
+            {"type": "twitch", "name": "alien_tv"},
+            {"id": "no-name"}
+        ]);
+        let p = parse_profile(&v, None).unwrap();
+        assert_eq!(
+            p.connections,
+            vec![
+                Connection {
+                    kind: "github".into(),
+                    name: "alien".into(),
+                    verified: true
+                },
+                Connection {
+                    kind: "twitch".into(),
+                    name: "alien_tv".into(),
+                    verified: false
+                },
+            ]
+        );
+        // The fixture has none.
+        let none = parse_profile(&profile_fixture(), None).unwrap();
+        assert!(none.connections.is_empty());
     }
 
     #[test]

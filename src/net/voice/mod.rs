@@ -7,7 +7,9 @@
 pub mod audio;
 pub mod conn;
 pub mod dave;
+pub mod dsp;
 pub mod jitter;
+pub mod keys;
 pub mod media;
 pub mod mic_test;
 pub mod mixer;
@@ -25,8 +27,12 @@ pub enum VoiceEvent {
     Connected { e2ee: bool },
     /// Voice gateway round trip in ms.
     Ping(u32),
+    /// Periodic numbers for the connection details popup.
+    Stats(Stats),
     /// A user (possibly ourselves) started or stopped speaking.
     Speaking { user: u64, speaking: bool },
+    /// A global shortcut was pressed (Windows).
+    Shortcut(keys::Shortcut),
     /// DAVE state changed (privacy code available when E2EE).
     Encryption { e2ee: bool },
     /// Reconnecting to the voice server (resume).
@@ -34,6 +40,29 @@ pub enum VoiceEvent {
     /// The connection ended. `rejoin`: the session is gone and the app
     /// should ask the main gateway for a new voice server.
     Ended { reason: String, rejoin: bool },
+}
+
+/// What the media engine measured since it connected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Audio frames played from other people.
+    pub received: u64,
+    /// Frames that never arrived and were concealed.
+    pub lost: u64,
+    /// DAVE voice privacy code, while the call is end-to-end encrypted.
+    pub privacy_code: Option<String>,
+}
+
+impl Stats {
+    /// Share of the incoming audio that was lost, in percent.
+    pub fn loss_percent(&self) -> f32 {
+        let total = self.received + self.lost;
+        if total == 0 {
+            0.0
+        } else {
+            self.lost as f32 * 100.0 / total as f32
+        }
+    }
 }
 
 /// Settings shared between the app and the running engine (lock-free
@@ -60,6 +89,16 @@ struct ControlInner {
     /// Bumped when the device choice changes: the engine reopens audio.
     device_generation: AtomicU64,
     devices: Mutex<audio::DeviceChoice>,
+    shortcuts: Mutex<keys::Shortcuts>,
+    noise_suppression: AtomicBool,
+    auto_gain: AtomicBool,
+    /// Channel bitrate in bits per second (0: the default).
+    bitrate: AtomicI32,
+    auto_sensitivity: AtomicBool,
+    /// Threshold in use (dB * 100), for the settings meter.
+    active_threshold: AtomicI32,
+    /// The Push to Talk key is down in our own window.
+    ptt_held: AtomicBool,
 }
 
 impl std::fmt::Debug for VoiceControl {
@@ -73,6 +112,7 @@ impl VoiceControl {
         let c = Self::default();
         c.set_threshold_db(-60.0);
         c.set_input_level(mixer::FLOOR_DB);
+        c.set_active_threshold(-60.0);
         c
     }
 
@@ -149,6 +189,61 @@ impl VoiceControl {
             None => 1.0,
         }
     }
+    pub fn set_shortcuts(&self, s: keys::Shortcuts) {
+        if let Ok(mut cur) = self.inner.shortcuts.lock() {
+            *cur = s;
+        }
+    }
+    pub fn shortcuts(&self) -> keys::Shortcuts {
+        self.inner.shortcuts.lock().map(|s| *s).unwrap_or_default()
+    }
+    pub fn set_ptt_held(&self, v: bool) {
+        self.inner.ptt_held.store(v, Ordering::Relaxed);
+    }
+    pub fn ptt_held(&self) -> bool {
+        self.inner.ptt_held.load(Ordering::Relaxed)
+    }
+    pub fn set_noise_suppression(&self, v: bool) {
+        self.inner.noise_suppression.store(v, Ordering::Relaxed);
+    }
+    pub fn noise_suppression(&self) -> bool {
+        self.inner.noise_suppression.load(Ordering::Relaxed)
+    }
+    pub fn set_auto_gain(&self, v: bool) {
+        self.inner.auto_gain.store(v, Ordering::Relaxed);
+    }
+    pub fn auto_gain(&self) -> bool {
+        self.inner.auto_gain.load(Ordering::Relaxed)
+    }
+    pub fn set_auto_sensitivity(&self, v: bool) {
+        self.inner.auto_sensitivity.store(v, Ordering::Relaxed);
+    }
+    pub fn auto_sensitivity(&self) -> bool {
+        self.inner.auto_sensitivity.load(Ordering::Relaxed)
+    }
+    pub fn set_active_threshold(&self, db: f32) {
+        self.inner
+            .active_threshold
+            .store((db * 100.0) as i32, Ordering::Relaxed);
+    }
+    pub fn active_threshold(&self) -> f32 {
+        self.inner.active_threshold.load(Ordering::Relaxed) as f32 / 100.0
+    }
+    /// The joined channel's bitrate; 0 or unknown means 64 kb/s.
+    pub fn set_bitrate(&self, bits: u32) {
+        let bits = if bits == 0 {
+            64_000
+        } else {
+            bits.clamp(8_000, 384_000)
+        };
+        self.inner.bitrate.store(bits as i32, Ordering::Relaxed);
+    }
+    pub fn bitrate(&self) -> i32 {
+        match self.inner.bitrate.load(Ordering::Relaxed) {
+            0 => 64_000,
+            b => b,
+        }
+    }
     pub fn set_devices(&self, d: audio::DeviceChoice) {
         if let Ok(mut cur) = self.inner.devices.lock()
             && *cur != d
@@ -188,6 +283,13 @@ mod tests {
         assert_eq!(c.gain(5), 2.0);
         c.set_user(5, 1.0, false);
         assert_eq!(c.gain(5), 1.0);
+        assert_eq!(c.bitrate(), 64_000);
+        c.set_bitrate(96_000);
+        assert_eq!(c.bitrate(), 96_000);
+        c.set_bitrate(1_000_000);
+        assert_eq!(c.bitrate(), 384_000);
+        c.set_bitrate(0);
+        assert_eq!(c.bitrate(), 64_000);
         let g = c.device_generation();
         c.set_devices(audio::DeviceChoice {
             input: Some("USB".into()),

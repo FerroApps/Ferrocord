@@ -50,6 +50,11 @@ impl App {
         self.prefs.reduce_motion
     }
 
+    /// Whether the pointer is over this list row (its hover background).
+    pub fn row_hovered(&self, row: super::anim::Hover) -> bool {
+        self.anim.hover == Some(row)
+    }
+
     /// The phase of an avatar and decoration drawn in the list row or
     /// message `row`. Like the official client (lists, chat, DM list, the
     /// user panel), they are stills and animate only while that row is
@@ -256,20 +261,27 @@ impl App {
         v
     }
 
-    /// Animations of the open popout (avatar, decoration, banner, effect).
+    /// Animations of the open popout and of the settings preview (avatar,
+    /// decoration, banner, effect).
     fn popout_assets(&self) -> Vec<(String, Class)> {
+        let popout = self.profiles.popout.map(|p| (p.user, p.guild));
+        popout
+            .into_iter()
+            .chain(self.own_preview_key())
+            .flat_map(|k| self.card_assets(k))
+            .collect()
+    }
+
+    fn card_assets(&self, key: profile::Key) -> Vec<(String, Class)> {
         let mut v = Vec::new();
-        let Some(po) = self.profiles.popout else {
-            return v;
-        };
         if self.prefs.reduce_motion {
             return v;
         }
         let cdn = self.cdn();
-        let profile = self.profiles.get((po.user, po.guild));
+        let profile = self.profiles.get(key);
         let user = profile
             .map(|p| p.user.clone())
-            .or_else(|| self.chat.users.get(&po.user).cloned());
+            .or_else(|| self.chat.users.get(&key.0).cloned());
         if let Some(u) = &user {
             if let Some(url) = cosmetics::avatar_anim_url(cdn, u, AV_POP) {
                 v.push((url, Class::Avatar));
@@ -320,6 +332,25 @@ impl App {
             for c in self.chat.dm_list().into_iter().take(40) {
                 if let Some(u) = c.recipients.first().and_then(|u| self.chat.users.get(u)) {
                     user_urls(cdn, &mut urls, u, true, false);
+                }
+            }
+        }
+        // The "Active Now" panel of the Friends page.
+        if matches!(self.view, super::View::Home(None))
+            && self.friends.page == super::friends::HomePage::Friends
+        {
+            for a in super::friends::active_now(&self.chat, &self.voice.members)
+                .iter()
+                .take(30)
+            {
+                if let Some(u) = self.chat.users.get(&a.user) {
+                    user_urls(cdn, &mut urls, u, true, false);
+                }
+                let Some(act) = &a.activity else { continue };
+                for img in [&act.large_image, &act.small_image].into_iter().flatten() {
+                    if let Some(u) = cosmetics::activity_image_url(cdn, act.application_id, img) {
+                        urls.push(u);
+                    }
                 }
             }
         }
@@ -376,7 +407,8 @@ impl App {
         urls
     }
 
-    /// The profiles currently on screen: the popout and the DM panel.
+    /// The profiles currently on screen: the popout, the DM panel and the
+    /// preview in the settings.
     pub fn profile_keys(&self) -> Vec<profile::Key> {
         let mut keys = Vec::new();
         if let Some(p) = &self.profiles.popout {
@@ -385,6 +417,7 @@ impl App {
         if let Some(k) = self.dm_panel_key() {
             keys.push(k);
         }
+        keys.extend(self.own_preview_key());
         keys
     }
 
@@ -593,9 +626,14 @@ impl App {
     /// Effect layer frames for the popout card: `(layer, frame)` bottom to
     /// top. Layers outside their timeline are skipped.
     pub fn effect_layers(&self) -> Vec<EffectDraw<'_>> {
-        let Some((_, Some(p))) = self.open_profile() else {
-            return vec![];
-        };
+        match self.open_profile() {
+            Some((_, Some(p))) => self.effect_layers_of(p),
+            _ => vec![],
+        }
+    }
+
+    /// The effect layers of `p`'s card.
+    pub fn effect_layers_of(&self, p: &cosmetics::Profile) -> Vec<EffectDraw<'_>> {
         let Some(e) = p.effect.and_then(|id| self.profiles.effect(id)) else {
             return vec![];
         };
@@ -640,10 +678,7 @@ impl App {
 
     /// Canvas size the effect layers are placed in (for scaling to the
     /// card): the union of every layer's rectangle.
-    pub fn effect_canvas(&self) -> (f32, f32) {
-        let Some((_, Some(p))) = self.open_profile() else {
-            return (1.0, 1.0);
-        };
+    pub fn effect_canvas(&self, p: &cosmetics::Profile) -> (f32, f32) {
         let Some(e) = p.effect.and_then(|id| self.profiles.effect(id)) else {
             return (1.0, 1.0);
         };
@@ -657,7 +692,7 @@ impl App {
 
     /// Mock mode: inserts the popout-only animations (banner, effect).
     fn mock_fill_popout(&mut self) {
-        if self.profiles.popout.is_none() {
+        if self.profiles.popout.is_none() && self.own_preview_key().is_none() {
             return;
         }
         for (key, class, a) in crate::mock::cosmetics::popout_anims(&self.cfg.cdn_url) {

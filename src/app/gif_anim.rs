@@ -432,6 +432,8 @@ pub fn picker_spec() -> FrameSpec {
         max_h: 400,
         max_frames: lim.max_frames as u32,
         max_bytes: lim.max_bytes as u64,
+        // Tiles are drawn 1:1 (see `Class::Picker`).
+        min_scale: 100,
     }
 }
 

@@ -30,6 +30,11 @@ pub fn sidebar_id() -> iced::advanced::widget::Id {
     iced::advanced::widget::Id::new("settings-sidebar")
 }
 
+/// Scroll anchor of a page's entry in the navigation column.
+pub fn nav_id(c: Category) -> iced::advanced::widget::Id {
+    iced::advanced::widget::Id::from(format!("settings-nav:{c:?}"))
+}
+
 pub fn content_id() -> iced::advanced::widget::Id {
     iced::advanced::widget::Id::new("settings-content")
 }
@@ -45,6 +50,10 @@ pub enum Category {
     MyAccount,
     Profiles,
     Privacy,
+    /// Applications with access to the account (`ui::access`).
+    AuthorizedApps,
+    /// Logged-in devices (`ui::access`).
+    Devices,
     Status,
     Appearance,
     Accessibility,
@@ -60,17 +69,104 @@ pub enum Category {
     Plugins,
 }
 
+/// A block of categories in the sidebar, as in the official client; the
+/// first has no heading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Account,
+    Activity,
+    Experience,
+    /// Ferrocord's own pages (updates, plugins).
+    Ferrocord,
+}
+
+impl Group {
+    pub fn heading(self) -> Option<&'static str> {
+        match self {
+            Self::Account => None,
+            Self::Activity => Some(tr("Activity")),
+            Self::Experience => Some(tr("Experience")),
+            Self::Ferrocord => Some(tr("Ferrocord")),
+        }
+    }
+}
+
+/// Scroll anchor of a block or option titled `title` on a settings page.
+pub fn anchor_id(title: &str) -> iced::advanced::widget::Id {
+    iced::advanced::widget::Id::from(format!("settings-anchor:{title}"))
+}
+
+/// Text of a block title as the sidebar shows it: the uppercase labels the
+/// pages use become sentence case ("ACCENT COLOR" -> "Accent color").
+pub fn sentence_case(s: &str) -> String {
+    if s.chars().any(char::is_lowercase) {
+        return s.to_owned();
+    }
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first
+            .to_uppercase()
+            .chain(chars.flat_map(char::to_lowercase))
+            .collect(),
+        None => String::new(),
+    }
+}
+
+/// One search result: a page, or a section or option of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    pub category: Category,
+    /// The anchor to scroll to (`None`: the page itself).
+    pub anchor: Option<&'static str>,
+    pub label: String,
+}
+
+/// Pages, sections and options whose title contains `query` (case
+/// insensitive), pages first. An empty query finds nothing.
+pub fn search(query: &str) -> Vec<Hit> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let matches = |s: &str| s.to_lowercase().contains(&q);
+    let mut pages = Vec::new();
+    let mut inner = Vec::new();
+    for c in Category::ALL {
+        if matches(c.label()) {
+            pages.push(Hit {
+                category: c,
+                anchor: None,
+                label: c.label().to_owned(),
+            });
+        }
+        for a in c.sections().into_iter().chain(c.options()) {
+            if matches(a) && !pages.iter().any(|h| h.category == c && h.label == a) {
+                inner.push(Hit {
+                    category: c,
+                    anchor: Some(a),
+                    label: sentence_case(a),
+                });
+            }
+        }
+    }
+    pages.extend(inner);
+    pages
+}
+
 impl Category {
-    pub const ALL: [Category; 14] = [
+    /// In sidebar order: the groups of [`Group`] follow each other.
+    pub const ALL: [Category; 16] = [
         Self::MyAccount,
         Self::Profiles,
         Self::Privacy,
+        Self::AuthorizedApps,
+        Self::Devices,
+        Self::Notifications,
         Self::Status,
         Self::Appearance,
         Self::Accessibility,
         Self::VoiceVideo,
         Self::Chat,
-        Self::Notifications,
         Self::Keybinds,
         Self::Language,
         Self::Advanced,
@@ -83,6 +179,8 @@ impl Category {
             Self::MyAccount => tr("My Account"),
             Self::Profiles => tr("Profiles"),
             Self::Privacy => tr("Privacy & Safety"),
+            Self::AuthorizedApps => tr("Authorized Apps"),
+            Self::Devices => tr("Devices"),
             Self::Status => tr("Activity & Status"),
             Self::Appearance => tr("Appearance"),
             Self::Accessibility => tr("Accessibility"),
@@ -97,14 +195,110 @@ impl Category {
         }
     }
 
-    /// Sidebar heading the category sits under (`None`: same as above).
-    pub fn heading(self) -> Option<&'static str> {
+    /// The sidebar group the category sits in.
+    pub fn group(self) -> Group {
         match self {
-            Self::MyAccount => Some(tr("USER SETTINGS")),
-            Self::Status => Some(tr("ACTIVITY SETTINGS")),
-            Self::Appearance => Some(tr("APP SETTINGS")),
-            Self::Plugins => Some(tr("PLUGINS")),
-            _ => None,
+            Self::MyAccount
+            | Self::Profiles
+            | Self::Privacy
+            | Self::AuthorizedApps
+            | Self::Devices
+            | Self::Notifications => Group::Account,
+            Self::Status => Group::Activity,
+            Self::Appearance
+            | Self::Accessibility
+            | Self::VoiceVideo
+            | Self::Chat
+            | Self::Keybinds
+            | Self::Language
+            | Self::Advanced => Group::Experience,
+            Self::Updates | Self::Plugins => Group::Ferrocord,
+        }
+    }
+
+    /// The sections of the page (the titles of its blocks), listed under the
+    /// category while it is open; each is also the anchor the page scrolls to.
+    pub fn sections(self) -> Vec<&'static str> {
+        match self {
+            Self::MyAccount => vec![tr("Account Information"), tr("Password & Security")],
+            Self::Profiles => vec![tr("DISPLAY NAME"), tr("PRONOUNS"), tr("ABOUT ME")],
+            Self::Privacy => vec![
+                tr("DIRECT MESSAGE SPAM"),
+                tr("SENSITIVE MEDIA FILTERS"),
+                tr("SERVER PRIVACY DEFAULTS"),
+                tr("WHO CAN SEND YOU A FRIEND REQUEST"),
+            ],
+            Self::Status => vec![tr("ONLINE STATUS"), tr("CUSTOM STATUS")],
+            Self::Appearance => vec![
+                tr("THEME"),
+                tr("ACCENT COLOR"),
+                tr("MESSAGE DISPLAY"),
+                tr("TIME FORMAT"),
+                tr("WINDOW"),
+            ],
+            Self::Accessibility => vec![tr("SATURATION"), tr("MOTION"), tr("STICKERS")],
+            Self::VoiceVideo => vec![
+                tr("INPUT DEVICE"),
+                tr("OUTPUT DEVICE"),
+                tr("MIC TEST"),
+                tr("INPUT MODE"),
+                tr("VOICE PROCESSING"),
+            ],
+            Self::Chat => vec![
+                tr("DISPLAY IMAGES, VIDEOS, AND LOLCATS"),
+                tr("MESSAGE BOX"),
+                tr("EMBEDS AND LINK PREVIEWS"),
+                tr("EMOJI"),
+                tr("SHOW SPOILER CONTENT"),
+            ],
+            Self::Language => vec![tr("APP LANGUAGE"), tr("DISCORD ACCOUNT LANGUAGE")],
+            Self::Advanced => vec![tr("SYSTEM TRAY AND STARTUP")],
+            Self::AuthorizedApps
+            | Self::Devices
+            | Self::Notifications
+            | Self::Keybinds
+            | Self::Updates
+            | Self::Plugins => Vec::new(),
+        }
+    }
+
+    /// Individual options a search can jump to: `(title, page)`. A title is
+    /// the one the page gives the option, which is also its scroll anchor.
+    fn options(self) -> Vec<&'static str> {
+        match self {
+            Self::Notifications => vec![
+                tr("Enable Desktop Notifications"),
+                tr("Show message content"),
+                tr("Enable Notification Sounds"),
+                tr("Enable Unread Message Badge"),
+                tr("Enable Taskbar Flashing"),
+                tr("Reactions in direct messages"),
+                tr("Read notifications aloud"),
+            ],
+            Self::Appearance => vec![tr("Use the system title bar")],
+            Self::Accessibility => vec![
+                tr("Show role colors in names"),
+                tr("Always underline links"),
+                tr("Enable Reduced Motion"),
+                tr("Play animated emoji"),
+            ],
+            Self::VoiceVideo => vec![
+                tr("Noise Suppression"),
+                tr("Automatic Gain Control"),
+                tr("Automatically determine input sensitivity"),
+            ],
+            Self::Chat => vec![
+                tr("Show suggestions while typing"),
+                tr("Preview formatting as you type"),
+                tr("Show embeds and preview website links pasted into chat"),
+                tr("Show emoji reactions on messages"),
+            ],
+            Self::Advanced => vec![
+                tr("Developer Mode"),
+                tr("Minimize to Tray"),
+                tr("Start Minimized"),
+            ],
+            _ => Vec::new(),
         }
     }
 
@@ -114,6 +308,8 @@ impl Category {
             Self::MyAccount => "account",
             Self::Profiles => "profiles",
             Self::Privacy => "privacy",
+            Self::AuthorizedApps => "apps",
+            Self::Devices => "devices",
             Self::Status => "status",
             Self::Appearance => "appearance",
             Self::Accessibility => "accessibility",
@@ -155,6 +351,32 @@ pub struct LocalSettings {
     /// the operating system.
     #[serde(default)]
     pub language: crate::i18n::LangPref,
+    /// Accent colour (RGB); `None` is Discord's blurple.
+    pub accent: Option<u32>,
+    /// Space above a new message group in the cozy layout, px (0..=24).
+    pub group_spacing: u8,
+    /// Names take their role's colour.
+    pub role_colors: bool,
+    /// Underline links in messages.
+    pub underline_links: bool,
+    /// Text-to-speech speed in percent (50..=200).
+    pub tts_rate: u8,
+    /// Offer mentions, channels, emoji and commands while typing.
+    pub typing_suggestions: bool,
+    /// Show markdown formatting in the message box.
+    pub markdown_preview: bool,
+    /// Notify reactions to your messages in direct messages.
+    pub notify_reactions: bool,
+    /// Read desktop notifications aloud.
+    pub notify_read_aloud: bool,
+    /// Use the system's title bar instead of Ferrocord's own (on by
+    /// default in Linux, off in Windows).
+    pub system_titlebar: bool,
+    /// Width of the channel / DM sidebar in px, dragged from its edge
+    /// (240..=420).
+    pub sidebar_width: u16,
+    /// Width of the member list in px, dragged from its edge (240..=360).
+    pub members_width: u16,
 }
 
 impl Default for LocalSettings {
@@ -168,10 +390,26 @@ impl Default for LocalSettings {
             taskbar_flash: true,
             notify_preview: true,
             language: crate::i18n::LangPref::System,
+            accent: None,
+            group_spacing: 16,
+            role_colors: true,
+            underline_links: false,
+            tts_rate: 100,
+            typing_suggestions: true,
+            markdown_preview: true,
+            notify_reactions: false,
+            notify_read_aloud: false,
+            system_titlebar: super::chrome::system_titlebar_default(),
+            sidebar_width: crate::ui::theme::SIDEBAR_W_DEFAULT as u16,
+            members_width: crate::ui::theme::MEMBERS_W_DEFAULT as u16,
         }
     }
 }
 
+const SIDEBAR_MIN: u16 = crate::ui::theme::SIDEBAR_W_MIN as u16;
+const SIDEBAR_MAX: u16 = crate::ui::theme::SIDEBAR_W_MAX as u16;
+const MEMBERS_MIN: u16 = crate::ui::theme::MEMBERS_W_MIN as u16;
+const MEMBERS_MAX: u16 = crate::ui::theme::MEMBERS_W_MAX as u16;
 pub const CHAT_FONT_SIZES: [u8; 7] = [12, 14, 15, 16, 18, 20, 24];
 pub const ZOOM_LEVELS: [u16; 9] = [50, 67, 75, 80, 90, 100, 110, 125, 150];
 
@@ -191,6 +429,11 @@ impl LocalSettings {
         self.chat_font = self.chat_font.clamp(12, 24);
         self.zoom = self.zoom.clamp(50, 200);
         self.saturation = self.saturation.min(100);
+        self.accent = self.accent.map(|c| c.min(0xFF_FFFF));
+        self.group_spacing = self.group_spacing.min(24);
+        self.tts_rate = self.tts_rate.clamp(50, 200);
+        self.sidebar_width = self.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.members_width = self.members_width.clamp(MEMBERS_MIN, MEMBERS_MAX);
         self
     }
 }
@@ -206,6 +449,18 @@ pub enum LocalChange {
     TaskbarFlash(bool),
     NotifyPreview(bool),
     Language(crate::i18n::LangPref),
+    Accent(Option<u32>),
+    GroupSpacing(u8),
+    RoleColors(bool),
+    UnderlineLinks(bool),
+    TtsRate(u8),
+    TypingSuggestions(bool),
+    MarkdownPreview(bool),
+    NotifyReactions(bool),
+    NotifyReadAloud(bool),
+    SystemTitlebar(bool),
+    SidebarWidth(u16),
+    MembersWidth(u16),
 }
 
 impl LocalSettings {
@@ -219,6 +474,22 @@ impl LocalSettings {
             LocalChange::TaskbarFlash(v) => self.taskbar_flash = v,
             LocalChange::NotifyPreview(v) => self.notify_preview = v,
             LocalChange::Language(v) => self.language = v,
+            LocalChange::Accent(v) => self.accent = v,
+            LocalChange::GroupSpacing(v) => self.group_spacing = v,
+            LocalChange::RoleColors(v) => self.role_colors = v,
+            LocalChange::UnderlineLinks(v) => self.underline_links = v,
+            LocalChange::TtsRate(v) => self.tts_rate = v,
+            LocalChange::TypingSuggestions(v) => self.typing_suggestions = v,
+            LocalChange::MarkdownPreview(v) => self.markdown_preview = v,
+            LocalChange::NotifyReactions(v) => self.notify_reactions = v,
+            LocalChange::NotifyReadAloud(v) => self.notify_read_aloud = v,
+            LocalChange::SystemTitlebar(v) => self.system_titlebar = v,
+            LocalChange::SidebarWidth(v) => {
+                self.sidebar_width = v.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+            }
+            LocalChange::MembersWidth(v) => {
+                self.members_width = v.clamp(MEMBERS_MIN, MEMBERS_MAX);
+            }
         }
         *self = self.clone().clamped();
     }
@@ -448,7 +719,7 @@ impl Forms {
         self.profile_loaded = true;
     }
 
-    fn bio_text(&self) -> String {
+    pub fn bio_text(&self) -> String {
         // `text()` adds a trailing newline to the last line.
         let t = self.bio.text();
         t.strip_suffix('\n').map(str::to_owned).unwrap_or(t)
@@ -507,6 +778,8 @@ pub struct SettingsState {
     pub synced: SyncedState,
     pub local: LocalSettings,
     pub forms: Forms,
+    /// Text of the sidebar's search box.
+    pub search: String,
     /// Running microphone test (Voice & Video).
     pub mic_test: Option<crate::net::voice::mic_test::MicTest>,
     /// Serialises proto writes (each is a read-modify-write).
@@ -530,6 +803,12 @@ impl SettingsState {
 #[derive(Debug, Clone)]
 pub enum SettingsUi {
     Select(Category),
+    /// The sidebar search box changed.
+    Search(String),
+    /// Open a page and scroll to one of its sections or options.
+    Jump(Category, &'static str),
+    /// Scroll the open page to an anchor.
+    ScrollTo(&'static str),
     /// Set a synced setting.
     Set(Synced, Value),
     Local(LocalChange),
@@ -689,6 +968,35 @@ impl Spoilers {
     }
 }
 
+/// What happens to media Discord marked as sensitive
+/// (`ExplicitContentRedaction`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Redaction {
+    Show,
+    Blur,
+    Block,
+}
+
+impl Redaction {
+    /// `unset` is the official client's default for that kind of place.
+    pub fn from_wire(v: u32, unset: Self) -> Self {
+        match v {
+            1 => Self::Show,
+            2 => Self::Blur,
+            3 => Self::Block,
+            _ => unset,
+        }
+    }
+
+    pub fn wire(self) -> u32 {
+        match self {
+            Self::Show => 1,
+            Self::Blur => 2,
+            Self::Block => 3,
+        }
+    }
+}
+
 /// When stickers animate (`animate_stickers`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StickerAnim {
@@ -782,9 +1090,66 @@ impl App {
             Spoilers::IfModerator => channel.is_some_and(|c| self.chat.can_manage_messages(c)),
         }
     }
+    /// The sensitive media filter of one of the three places.
+    pub fn redaction_setting(&self, s: Synced) -> Redaction {
+        let unset = match s {
+            Synced::ExplicitNonFriendDm => Redaction::Blur,
+            _ => Redaction::Show,
+        };
+        Redaction::from_wire(self.settings.synced.u32(s), unset)
+    }
+    /// The filter that applies to media posted in `channel`.
+    pub fn redaction(&self, channel: Option<crate::net::model::ChannelId>) -> Redaction {
+        use crate::net::model::{ChannelKind, RelationshipKind};
+        let Some(c) = channel.and_then(|c| self.chat.channels.get(&c)) else {
+            return self.redaction_setting(Synced::ExplicitNonFriendDm);
+        };
+        let setting = if c.guild_id.is_some() {
+            Synced::ExplicitGuilds
+        } else if c.kind == ChannelKind::Dm
+            && c.recipients
+                .iter()
+                .any(|u| self.chat.relationship(*u) == Some(RelationshipKind::Friend))
+        {
+            Synced::ExplicitFriendDm
+        } else {
+            Synced::ExplicitNonFriendDm
+        };
+        self.redaction_setting(setting)
+    }
     /// Message text size in px ("Chat font scaling").
     pub fn chat_font(&self) -> f32 {
         f32::from(self.settings.local.chat_font)
+    }
+    /// The widths the sidebar and the member list are drawn at: the chosen
+    /// ones (dragged from their edges), shrunk in a narrow window so the chat
+    /// keeps its room. The member width is 0 while that list is closed.
+    pub fn column_widths(&self) -> (f32, f32) {
+        let l = &self.settings.local;
+        crate::ui::theme::fit_widths(
+            f32::from(l.sidebar_width),
+            if self.members_open {
+                f32::from(l.members_width)
+            } else {
+                0.0
+            },
+            super::input::window_size().width,
+            self.theme.metrics.rail_width,
+        )
+    }
+    pub fn sidebar_width(&self) -> f32 {
+        self.column_widths().0
+    }
+    /// Width of the member list as chosen (also while it is closed).
+    pub fn members_width(&self) -> f32 {
+        let l = &self.settings.local;
+        let (_, m) = crate::ui::theme::fit_widths(
+            f32::from(l.sidebar_width),
+            f32::from(l.members_width),
+            super::input::window_size().width,
+            self.theme.metrics.rail_width,
+        );
+        m
     }
     /// Window scale factor ("Zoom level").
     pub fn zoom(&self) -> f32 {
@@ -801,15 +1166,18 @@ impl App {
         } else {
             s.synced.theme()
         };
-        self.theme = crate::ui::theme::FerroTheme::from_settings(
+        self.theme = crate::ui::theme::FerroTheme::with_accent(
             theme,
             f32::from(s.local.saturation) / 100.0,
+            s.local.accent,
         );
         crate::ui::clock::set_24h(uses_24h(
             s.synced.u32(Synced::HourCycle),
             crate::net::identity::locale(),
         ));
+        crate::ui::clock::set_auto(!matches!(s.synced.u32(Synced::HourCycle), 1 | 2));
         self.prefs.autoplay_gifs = s.synced.bool(Synced::GifAutoPlay);
+        self.sync_chrome_flag();
     }
 
     // -- tasks ------------------------------------------------------------------
@@ -818,10 +1186,24 @@ impl App {
     /// `--screenshot settings-<page>` asks for.
     pub(super) fn mock_settings(&mut self, screen: Option<crate::config::ScreenshotScreen>) {
         use crate::config::ScreenshotScreen as S;
+        // `FERROCORD_SHOT_LANG=es` draws the screenshots in Spanish.
+        if std::env::var("FERROCORD_SHOT_LANG").is_ok_and(|v| v == "es") {
+            crate::i18n::set_lang(crate::i18n::Lang::Es);
+        }
         let raw = us::apply(
             &[],
             &[
-                Edit::Set(Synced::Theme, Value::U32(Theme::Dark.wire())),
+                // `FERROCORD_SHOT_THEME=light|dark|ash|midnight` themes the screenshots.
+                Edit::Set(
+                    Synced::Theme,
+                    Value::U32(
+                        std::env::var("FERROCORD_SHOT_THEME")
+                            .ok()
+                            .and_then(|v| super::shot_theme(&v))
+                            .unwrap_or(Theme::Dark)
+                            .wire(),
+                    ),
+                ),
                 Edit::Set(Synced::DmSpamFilter, Value::U32(2)),
                 Edit::Set(Synced::FriendSourceFlags, Value::U32(us::FRIENDS_ALL)),
                 Edit::CustomStatus(Some(CustomStatus {
@@ -848,6 +1230,9 @@ impl App {
         self.settings.forms.fill_custom(custom.as_ref());
         if let Some(S::SettingsPage(c)) = screen {
             self.settings.category = Some(c);
+            if matches!(c, Category::AuthorizedApps | Category::Devices) {
+                self.mock_access();
+            }
             if c == Category::VoiceVideo {
                 let _ = self.update_voice(super::voice::VoiceUi::RefreshDevices);
                 self.voice.control.set_input_level(-32.0);
@@ -999,20 +1384,77 @@ impl App {
         } else {
             Task::none()
         };
-        Task::batch([self.load_user_settings(), self.load_own_profile(), plugins])
+        let category = self.settings.category();
+        let access = self.open_access_page(category);
+        let preview = self.request_images();
+        Task::batch([
+            preview,
+            self.load_user_settings(),
+            self.load_own_profile(),
+            plugins,
+            access,
+        ])
     }
 
     /// Leaves the screen: pending writes go now, the mic test stops.
     pub(super) fn close_settings_screen(&mut self) -> Task<Message> {
+        // No page is waiting for a key any more.
+        self.voice.recording = None;
         self.settings.mic_test = None;
+        self.access.confirm = None;
+        self.own_profile.crop = None;
         self.flush_settings()
     }
 
     pub(super) fn update_settings(&mut self, u: SettingsUi) -> Task<Message> {
+        // The navigation column scrolls by itself to the page that opens
+        // (once the new page and its sections are in the view tree).
+        if let SettingsUi::Select(c) = &u {
+            let c = *c;
+            let nav = Task::perform(
+                async {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                },
+                |()| (),
+            )
+            .then(move |()| super::jump::scroll_to_anchor(sidebar_id(), nav_id(c)));
+            return Task::batch([self.update_settings_inner(u), nav]);
+        }
+        self.update_settings_inner(u)
+    }
+
+    fn update_settings_inner(&mut self, u: SettingsUi) -> Task<Message> {
         let forms = &mut self.settings.forms;
         match u {
+            SettingsUi::Search(q) => {
+                self.settings.search = q;
+                Task::none()
+            }
+            SettingsUi::Jump(c, anchor) => {
+                self.settings.search.clear();
+                let scroll = |wait: Duration| {
+                    Task::perform(
+                        async move {
+                            tokio::time::sleep(wait).await;
+                        },
+                        move |()| Message::Ui(Ui::Settings(SettingsUi::ScrollTo(anchor))),
+                    )
+                };
+                if self.settings.category() == c {
+                    return scroll(Duration::ZERO);
+                }
+                // The page of another category is not in the view tree until
+                // the next frame: scroll once it is.
+                let open = self.update_settings(SettingsUi::Select(c));
+                Task::batch([open, scroll(Duration::from_millis(80))])
+            }
+            SettingsUi::ScrollTo(anchor) => {
+                super::jump::scroll_to_anchor(content_id(), anchor_id(anchor))
+            }
             SettingsUi::Select(c) => {
                 self.settings.category = Some(c);
+                self.settings.search.clear();
+                self.voice.recording = None;
                 let top = iced::widget::operation::scroll_to(
                     content_id(),
                     iced::widget::scrollable::AbsoluteOffset {
@@ -1026,10 +1468,20 @@ impl App {
                     let scan = self.on_plugin(super::plugins::PluginMsg::OpenPage);
                     return Task::batch([top, scan]);
                 }
+                if c == Category::Profiles {
+                    self.settings.mic_test = None;
+                    self.access.confirm = None;
+                    return Task::batch([top, self.request_images()]);
+                }
                 if c == Category::Updates {
                     self.settings.mic_test = None;
                     return Task::batch([top, self.updates_page_opened()]);
                 }
+                if matches!(c, Category::AuthorizedApps | Category::Devices) {
+                    self.settings.mic_test = None;
+                    return Task::batch([top, self.open_access_page(c)]);
+                }
+                self.access.confirm = None;
                 if c != Category::VoiceVideo {
                     self.settings.mic_test = None;
                     return top;
@@ -1044,12 +1496,15 @@ impl App {
                 self.edit_synced(Edit::Set(Synced::Status, Value::Str(p.wire().into())))
             }
             SettingsUi::Local(c) => {
+                let was_custom = self.custom_titlebar();
                 self.settings.local.apply(c);
                 if let LocalChange::Language(pref) = c {
                     crate::i18n::apply(pref);
                 }
                 self.apply_settings();
-                self.save_local_settings()
+                // The window gets or loses its system title bar at once.
+                let bar = self.apply_titlebar_change(was_custom);
+                Task::batch([bar, self.save_local_settings()])
             }
             SettingsUi::LocalPreview(c) => {
                 self.settings.local.apply(c);
@@ -1059,11 +1514,11 @@ impl App {
             SettingsUi::SaveLocal => self.save_local_settings(),
             SettingsUi::ProfileName(s) => {
                 forms.name = s.chars().take(NAME_MAX).collect();
-                Task::none()
+                self.show_preview(false)
             }
             SettingsUi::ProfilePronouns(s) => {
                 forms.pronouns = s.chars().take(PRONOUNS_MAX).collect();
-                Task::none()
+                self.show_preview(false)
             }
             SettingsUi::BioAction(a) => {
                 let edit = a.is_edit();
@@ -1072,7 +1527,11 @@ impl App {
                     let cut: String = forms.bio_text().chars().take(BIO_MAX).collect();
                     forms.bio = text_editor::Content::with_text(&cut);
                 }
-                Task::none()
+                if edit {
+                    self.show_preview(false)
+                } else {
+                    Task::none()
+                }
             }
             SettingsUi::ResetProfile => {
                 forms.reset_profile();
@@ -1292,7 +1751,8 @@ impl App {
                             Some(trf(tr("Could not save your profile: {e}"), &[("e", &e)]));
                     }
                 }
-                Task::none()
+                // The preview card needs the forgotten profile again.
+                self.request_images()
             }
         }
     }
@@ -1313,6 +1773,47 @@ fn profile_error(e: &crate::error::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_are_contiguous_and_the_first_has_no_heading() {
+        let mut seen: Vec<Group> = Vec::new();
+        for c in Category::ALL {
+            let g = c.group();
+            if seen.last() != Some(&g) {
+                assert!(!seen.contains(&g), "{g:?} is split in the sidebar");
+                seen.push(g);
+            }
+        }
+        assert_eq!(seen[0], Group::Account);
+        assert_eq!(Group::Account.heading(), None);
+        assert!(Group::Ferrocord.heading().is_some());
+    }
+
+    #[test]
+    fn search_finds_pages_sections_and_options() {
+        assert!(search("   ").is_empty());
+        let pages = search("voice");
+        assert_eq!(pages[0].category, Category::VoiceVideo);
+        assert_eq!(pages[0].anchor, None);
+        let option = search("reduced motion");
+        assert_eq!(option.len(), 1);
+        assert_eq!(option[0].category, Category::Accessibility);
+        assert_eq!(option[0].anchor, Some("Enable Reduced Motion"));
+        let section = search("accent");
+        assert!(
+            section
+                .iter()
+                .any(|h| h.category == Category::Appearance && h.label == "Accent color")
+        );
+        assert!(search("zzzz-nothing").is_empty());
+    }
+
+    #[test]
+    fn titles_become_sentence_case_only_when_shouted() {
+        assert_eq!(sentence_case("ACCENT COLOR"), "Accent color");
+        assert_eq!(sentence_case("Account Information"), "Account Information");
+        assert_eq!(sentence_case(""), "");
+    }
 
     fn raw(edits: &[Edit]) -> Vec<u8> {
         us::apply(&[], edits).unwrap()
@@ -1422,6 +1923,48 @@ mod tests {
     }
 
     #[test]
+    fn the_system_title_bar_choice_is_kept_in_the_local_preferences() {
+        // Older saves have no such key: the platform's default applies.
+        let old: LocalSettings = serde_json::from_str(r#"{"zoom": 110}"#).unwrap();
+        assert_eq!(
+            old.system_titlebar,
+            super::super::chrome::system_titlebar_default()
+        );
+        let store = crate::store::Store::open(None).unwrap();
+        let mut l = LocalSettings::default();
+        l.apply(LocalChange::SystemTitlebar(!l.system_titlebar));
+        let want = l.system_titlebar;
+        store
+            .set_meta(LOCAL_KEY, &serde_json::to_string(&l).unwrap())
+            .unwrap();
+        assert_eq!(LocalSettings::load(&store).system_titlebar, want);
+    }
+
+    #[test]
+    fn column_widths_are_kept_in_range_and_in_the_local_preferences() {
+        // Older saves have no such keys: the defaults of the official client.
+        let old: LocalSettings = serde_json::from_str(r#"{"zoom": 110}"#).unwrap();
+        assert_eq!((old.sidebar_width, old.members_width), (300, 264));
+        let mut l = LocalSettings::default();
+        l.apply(LocalChange::SidebarWidth(5000));
+        l.apply(LocalChange::MembersWidth(10));
+        assert_eq!((l.sidebar_width, l.members_width), (420, 240));
+        l.apply(LocalChange::SidebarWidth(330));
+        l.apply(LocalChange::MembersWidth(300));
+        let store = crate::store::Store::open(None).unwrap();
+        store
+            .set_meta(LOCAL_KEY, &serde_json::to_string(&l).unwrap())
+            .unwrap();
+        let back = LocalSettings::load(&store);
+        assert_eq!((back.sidebar_width, back.members_width), (330, 300));
+        // Hand-edited values on disk are clamped on load.
+        let wild: LocalSettings =
+            serde_json::from_str(r#"{"sidebar_width": 1, "members_width": 9999}"#).unwrap();
+        let wild = wild.clamped();
+        assert_eq!((wild.sidebar_width, wild.members_width), (240, 360));
+    }
+
+    #[test]
     fn profile_form_tracks_changes() {
         let mut f = Forms::default();
         f.fill_profile("Ferris", "", "old bio");
@@ -1505,6 +2048,23 @@ mod app_tests {
         ))));
         assert_eq!(a.chat.me.as_ref().unwrap().global_name, old);
         assert!(a.toast.as_deref().unwrap().contains("not allowed"));
+    }
+
+    #[test]
+    fn sensitive_media_filters_follow_the_place() {
+        let mut a = app();
+        let channel = a
+            .chat
+            .channels
+            .values()
+            .find(|c| c.guild_id.is_some())
+            .map(|c| c.id);
+        assert_eq!(a.redaction(channel), Redaction::Show);
+        assert_eq!(a.redaction(None), Redaction::Blur);
+        let block = Value::U32(Redaction::Block.wire());
+        set(&mut a, Synced::ExplicitGuilds, block);
+        assert_eq!(a.redaction(channel), Redaction::Block);
+        assert_eq!(a.redaction(None), Redaction::Blur);
     }
 
     #[test]

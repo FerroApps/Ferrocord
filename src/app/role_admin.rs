@@ -34,6 +34,48 @@ pub enum SettingsPage {
     #[default]
     Overview,
     Roles,
+    Emojis,
+    Stickers,
+    Integrations,
+    Members,
+    Invites,
+    Bans,
+    AuditLog,
+    AutoMod,
+    Safety,
+}
+
+impl SettingsPage {
+    /// Every page, in the order of the sidebar.
+    pub const ALL: [Self; 11] = [
+        Self::Overview,
+        Self::Roles,
+        Self::Emojis,
+        Self::Stickers,
+        Self::Integrations,
+        Self::Members,
+        Self::Invites,
+        Self::Bans,
+        Self::AuditLog,
+        Self::AutoMod,
+        Self::Safety,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Overview => tr("Overview"),
+            Self::Roles => tr("Roles"),
+            Self::Emojis => tr("Emoji"),
+            Self::Stickers => tr("Stickers"),
+            Self::Integrations => tr("Integrations"),
+            Self::Members => tr("Members"),
+            Self::Invites => tr("Invites"),
+            Self::Bans => tr("Bans"),
+            Self::AuditLog => tr("Audit Log"),
+            Self::AutoMod => tr("AutoMod"),
+            Self::Safety => tr("Safety Setup"),
+        }
+    }
 }
 
 /// What a moderation dialog does.
@@ -52,6 +94,15 @@ pub enum RoleUi {
     Name(String),
     Color(u32),
     Permission(u64, bool),
+    /// "Display role members separately".
+    Hoist(bool),
+    Mentionable(bool),
+    /// Moves the role one place up (`true`) or down.
+    Move(bool),
+    /// Lists who has the role.
+    ShowMembers,
+    /// Gives the edited role to a member or takes it.
+    RoleMember(UserId, bool),
     Reset,
     Save,
     AskDelete,
@@ -104,6 +155,22 @@ pub enum RoleDone {
         user: UserId,
         result: Result<String, String>,
     },
+    Moved {
+        guild: GuildId,
+        moves: Vec<(RoleId, i32)>,
+        result: Result<(), String>,
+    },
+    Members {
+        role: RoleId,
+        result: Result<Vec<UserId>, String>,
+    },
+    RoleMember {
+        guild: GuildId,
+        role: RoleId,
+        user: UserId,
+        on: bool,
+        result: Result<(), String>,
+    },
 }
 
 /// The role being edited.
@@ -115,7 +182,9 @@ pub struct RoleForm {
     pub name: String,
     pub color: u32,
     pub permissions: u64,
-    original: (String, u32, u64),
+    pub hoist: bool,
+    pub mentionable: bool,
+    original: (String, u32, u64, bool, bool),
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -128,20 +197,30 @@ impl RoleForm {
             name: r.name.clone(),
             color: r.color,
             permissions: r.permissions,
-            original: (r.name.clone(), r.color, r.permissions),
+            hoist: r.hoist,
+            mentionable: r.mentionable,
+            original: (
+                r.name.clone(),
+                r.color,
+                r.permissions,
+                r.hoist,
+                r.mentionable,
+            ),
             busy: false,
             error: None,
         }
     }
 
     pub fn edit(&self) -> RoleEdit {
-        let (name, color, perms) = &self.original;
+        let (name, color, perms, hoist, mentionable) = &self.original;
         RoleEdit {
             name: (!self.everyone && self.name.trim() != name.trim())
                 .then(|| self.name.trim().to_owned()),
             color: (!self.everyone && self.color != *color).then_some(self.color),
             permissions: (self.permissions != *perms).then_some(self.permissions),
-            ..Default::default()
+            hoist: (!self.everyone && self.hoist != *hoist).then_some(self.hoist),
+            mentionable: (!self.everyone && self.mentionable != *mentionable)
+                .then_some(self.mentionable),
         }
     }
 
@@ -158,7 +237,9 @@ impl RoleForm {
     }
 
     pub fn reset(&mut self) {
-        let (name, color, perms) = self.original.clone();
+        let (name, color, perms, hoist, mentionable) = self.original.clone();
+        self.hoist = hoist;
+        self.mentionable = mentionable;
         self.name = name;
         self.color = color;
         self.permissions = perms;
@@ -174,6 +255,20 @@ pub struct RolesPage {
     /// The delete confirmation is open.
     pub confirm_delete: bool,
     pub deleting: bool,
+    /// A new order is on its way.
+    pub moving: bool,
+    /// Who has the edited role, once asked.
+    pub members: Option<RoleMembers>,
+}
+
+/// The "Manage Members" list of one role.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoleMembers {
+    pub role: RoleId,
+    /// `None` while loading.
+    pub ids: Option<Vec<UserId>>,
+    /// Changes in flight.
+    pub pending: Vec<UserId>,
 }
 
 /// A member dialog opened from the user menu.
@@ -216,6 +311,32 @@ impl ModForm {
             },
         }
     }
+}
+
+/// The positions to send so that `role` trades places with the role above
+/// (`up`) or below it. `None` at either end.
+pub fn moved_positions(g: &Guild, role: RoleId, up: bool) -> Option<Vec<(RoleId, i32)>> {
+    // Lowest first, without `@everyone`.
+    let mut order: Vec<&Role> = sorted_roles(g)
+        .into_iter()
+        .filter(|r| r.id != g.id)
+        .collect();
+    order.reverse();
+    let i = order.iter().position(|r| r.id == role)?;
+    let j = if up {
+        (i + 1 < order.len()).then_some(i + 1)?
+    } else {
+        i.checked_sub(1)?
+    };
+    order.swap(i, j);
+    Some(
+        order
+            .iter()
+            .zip(1..)
+            .filter(|(r, pos)| r.position != *pos)
+            .map(|(r, pos)| (r.id, pos))
+            .collect(),
+    )
 }
 
 /// The roles of `g` in list order (highest first, `@everyone` last).
@@ -307,18 +428,15 @@ impl App {
                 let Some(g) = self.settings_guild() else {
                     return Task::none();
                 };
-                let allowed = match p {
-                    SettingsPage::Overview => self.can_manage_guild(g),
-                    SettingsPage::Roles => self.can_manage_roles(g),
-                };
-                if allowed {
+                if self.can_open_page(g, p) {
                     self.admin.page = p;
                     self.admin.roles = RolesPage::default();
-                    if p == SettingsPage::Overview
+                    if matches!(p, SettingsPage::Overview | SettingsPage::Safety)
                         && let Some(f) = self.admin.settings.as_mut()
                     {
                         f.reset();
                     }
+                    return self.load_page(g, p);
                 }
                 Task::none()
             }
@@ -368,6 +486,21 @@ impl App {
                 }
                 Task::none()
             }
+            RoleUi::Hoist(on) => {
+                if let Some(f) = self.admin.roles.form.as_mut() {
+                    f.hoist = on;
+                }
+                Task::none()
+            }
+            RoleUi::Mentionable(on) => {
+                if let Some(f) = self.admin.roles.form.as_mut() {
+                    f.mentionable = on;
+                }
+                Task::none()
+            }
+            RoleUi::Move(up) => self.move_role(up),
+            RoleUi::ShowMembers => self.show_role_members(),
+            RoleUi::RoleMember(user, on) => self.set_role_member(user, on),
             RoleUi::Reset => {
                 if let Some(f) = self.admin.roles.form.as_mut() {
                     f.reset();
@@ -453,6 +586,102 @@ impl App {
         }
     }
 
+    /// The server and the role being edited, when the user may change it.
+    fn edited_role(&self) -> Option<(GuildId, RoleId)> {
+        let g = self.settings_guild()?;
+        let role = self.admin.roles.form.as_ref().filter(|f| !f.everyone)?.role;
+        self.can_edit_role(g, role).then_some((g, role))
+    }
+
+    /// The new order for moving `role`, when every role it touches is
+    /// within reach.
+    pub fn role_move(&self, g: GuildId, role: RoleId, up: bool) -> Option<Vec<(RoleId, i32)>> {
+        let moves = moved_positions(self.chat.guild(g)?, role, up)?;
+        (!moves.is_empty() && moves.iter().all(|(r, _)| self.can_edit_role(g, *r))).then_some(moves)
+    }
+
+    fn move_role(&mut self, up: bool) -> Task<Message> {
+        let Some((g, role)) = self.edited_role() else {
+            return Task::none();
+        };
+        if self.admin.roles.moving {
+            return Task::none();
+        }
+        let Some(moves) = self.role_move(g, role, up) else {
+            return Task::none();
+        };
+        self.admin.roles.moving = true;
+        let done = move |moves, result| {
+            Message::Done(Done::Roles(RoleDone::Moved {
+                guild: g,
+                moves,
+                result,
+            }))
+        };
+        if self.cfg.mock {
+            return Task::done(done(moves, Ok(())));
+        }
+        let rest = self.rest.clone();
+        let sent = moves.clone();
+        Task::perform(
+            async move { rest.reorder_roles(g, &sent).await },
+            move |r| done(moves.clone(), r.map_err(|e| admin_error_text(&e))),
+        )
+    }
+
+    fn show_role_members(&mut self) -> Task<Message> {
+        let Some((g, role)) = self.edited_role() else {
+            return Task::none();
+        };
+        self.admin.roles.members = Some(RoleMembers {
+            role,
+            ids: None,
+            pending: vec![],
+        });
+        let done = move |result| Message::Done(Done::Roles(RoleDone::Members { role, result }));
+        if self.cfg.mock {
+            return Task::done(done(Ok(vec![Snowflake(2)])));
+        }
+        let rest = self.rest.clone();
+        Task::perform(
+            async move { rest.role_member_ids(g, role).await },
+            move |r| done(r.map_err(|e| admin_error_text(&e))),
+        )
+    }
+
+    fn set_role_member(&mut self, user: UserId, on: bool) -> Task<Message> {
+        let Some((g, role)) = self.edited_role() else {
+            return Task::none();
+        };
+        let Some(m) = self
+            .admin
+            .roles
+            .members
+            .as_mut()
+            .filter(|m| m.role == role && !m.pending.contains(&user))
+        else {
+            return Task::none();
+        };
+        m.pending.push(user);
+        let done = move |result| {
+            Message::Done(Done::Roles(RoleDone::RoleMember {
+                guild: g,
+                role,
+                user,
+                on,
+                result,
+            }))
+        };
+        if self.cfg.mock {
+            return Task::done(done(Ok(())));
+        }
+        let rest = self.rest.clone();
+        Task::perform(
+            async move { rest.set_member_role(g, user, role, on).await },
+            move |r| done(r.map_err(|e| admin_error_text(&e))),
+        )
+    }
+
     fn create_role(&mut self) -> Task<Message> {
         let Some(g) = self.settings_guild() else {
             return Task::none();
@@ -476,6 +705,8 @@ impl App {
                     color: 0,
                     position: 1,
                     permissions: 0,
+                    hoist: false,
+                    mentionable: false,
                 }),
             })));
         }
@@ -671,6 +902,82 @@ impl App {
     pub(super) fn on_roles_done(&mut self, d: RoleDone) -> Task<Message> {
         let ctx = self.ctx();
         match d {
+            RoleDone::Moved {
+                guild,
+                moves,
+                result,
+            } => {
+                self.admin.roles.moving = false;
+                match result {
+                    Ok(()) => {
+                        // GUILD_ROLE_UPDATE follows; show the order now.
+                        for (id, position) in moves {
+                            let role = self
+                                .chat
+                                .guild(guild)
+                                .and_then(|g| g.roles.iter().find(|r| r.id == id))
+                                .cloned();
+                            if let Some(mut role) = role {
+                                role.position = position;
+                                let _ = self.chat.apply_event(
+                                    &Event::RoleUpsert {
+                                        guild_id: guild,
+                                        role,
+                                    },
+                                    &ctx,
+                                );
+                            }
+                        }
+                    }
+                    Err(e) => self.toast = Some(e),
+                }
+            }
+            RoleDone::Members { role, result } => {
+                if self
+                    .admin
+                    .roles
+                    .members
+                    .as_ref()
+                    .is_some_and(|m| m.role == role)
+                {
+                    match result {
+                        Ok(ids) => {
+                            if let Some(m) = self.admin.roles.members.as_mut() {
+                                m.ids = Some(ids);
+                            }
+                        }
+                        Err(e) => {
+                            self.admin.roles.members = None;
+                            self.toast = Some(e);
+                        }
+                    }
+                }
+            }
+            RoleDone::RoleMember {
+                guild,
+                role,
+                user,
+                on,
+                result,
+            } => {
+                if let Some(m) = self.admin.roles.members.as_mut().filter(|m| m.role == role) {
+                    m.pending.retain(|u| *u != user);
+                    if result.is_ok()
+                        && let Some(ids) = m.ids.as_mut()
+                    {
+                        ids.retain(|u| *u != user);
+                        if on {
+                            ids.push(user);
+                        }
+                    }
+                }
+                match result {
+                    Ok(()) => self.set_member_role_local(guild, user, role, on),
+                    Err(e) => {
+                        self.toast = Some(trf(tr("Could not change the role: {e}"), &[("e", &e)]));
+                    }
+                }
+            }
             RoleDone::Created { guild, result } => {
                 self.admin.roles.creating = false;
                 match result {
@@ -714,6 +1021,12 @@ impl App {
                             }
                             if let Some(p) = edit.permissions {
                                 r.permissions = p;
+                            }
+                            if let Some(h) = edit.hoist {
+                                r.hoist = h;
+                            }
+                            if let Some(m) = edit.mentionable {
+                                r.mentionable = m;
                             }
                             if let Some(f) = form {
                                 let everyone = f.everyone;
@@ -813,6 +1126,20 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_a_role_swaps_it_with_its_neighbour() {
+        use crate::mock::{GUILD_GAMES, ROLE_GAMES_MODS, ROLE_GAMES_PLAYERS};
+        let a = App::boot(crate::config::Config::for_tests()).0;
+        let g = a.chat.guild(GUILD_GAMES).unwrap();
+        assert_eq!(
+            moved_positions(g, ROLE_GAMES_PLAYERS, true),
+            Some(vec![(ROLE_GAMES_MODS, 1), (ROLE_GAMES_PLAYERS, 2)])
+        );
+        assert_eq!(moved_positions(g, ROLE_GAMES_PLAYERS, false), None);
+        assert_eq!(moved_positions(g, ROLE_GAMES_MODS, true), None);
+        assert_eq!(moved_positions(g, GUILD_GAMES, true), None);
+    }
     use crate::app::Ui;
     use crate::app::guild_admin::AdminUi;
     use crate::mock;
@@ -895,6 +1222,8 @@ mod tests {
                 color: 0,
                 position: 1,
                 permissions: 0,
+                hoist: false,
+                mentionable: false,
             }),
         });
         assert_eq!(

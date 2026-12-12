@@ -19,6 +19,10 @@ feasibility pass for video. The short protocol tables live in
 | DM / group calls: phone button, ring, incoming call overlay, OS notification, tray attention, decline | done |
 | Call service messages ("X started a call that lasted …", missed calls) | done |
 | DAVE end-to-end encryption (mandatory since March 2026) | done (`davey`) |
+| Push to Talk, mute / deafen shortcuts (system wide on Windows, window only elsewhere) | done |
+| Noise suppression, automatic gain, automatic sensitivity (all off by default) | done |
+| Connection details: ping, incoming packet loss, DAVE voice privacy code | done |
+| Voice channel bitrate, user limit, region and text status | done |
 | Receiving camera video / Go Live | not done: see §6 |
 | Sending camera video / screen share | not done: see §6 |
 
@@ -102,7 +106,8 @@ v1). It is pure Rust and adds no system dependency. The opcode handling in
   ULEB128 nonce, `0xFAFA` marker); silence frames pass through.
 
 Identity keys are ephemeral (new per call), which the protocol allows.
-Persistent keys and the verification-code UI are not implemented.
+Persistent keys are not implemented; the call's voice privacy code is in
+the connection details popup.
 
 Tests: a two-member loopback with a fake voice gateway as external sender
 (proposal → commit/welcome → transition → encrypted Opus both ways, tamper
@@ -123,10 +128,21 @@ like other voice libraries do. Speaking rings for others come from voice
 activity in the received audio (250 ms hold), as the server sends op 5
 only once per SSRC.
 
-Not done: noise suppression, echo cancellation, automatic gain control,
-push-to-talk, and automatic sensitivity. The official client uses
-WebRTC's APM (plus Krisp) for these. A pure-Rust or statically linked APM
-would be the next audio step.
+Microphone processing (`net/voice/dsp.rs`) runs after "Input Volume" and
+is off by default: RNNoise (`nnnoiseless`, pure Rust) for noise
+suppression, a slow-up / fast-down automatic gain towards -18 dBFS with a
+peak limiter, and an automatic threshold 10 dB above the tracked noise
+floor. The mic test plays the processed signal.
+
+Shortcuts (`net/voice/keys.rs`): on Windows the media engine polls the
+bound keys with `GetAsyncKeyState` every 20 ms, so they work from other
+windows (and only those keys are read). Other systems have no portable
+global shortcut API: the window's own key events are used.
+
+Not done: echo cancellation (the official client uses WebRTC's APM plus
+Krisp; a pure-Rust or statically linked APM would be the next audio step),
+attenuation of other applications, QoS packet marking, global shortcuts
+on Linux and soundboard.
 
 ## 6. Video: feasibility pass
 

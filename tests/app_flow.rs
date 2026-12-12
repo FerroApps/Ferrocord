@@ -480,6 +480,7 @@ fn file(name: &str, size: u64) -> Result<(UploadFile, bool), String> {
             path: format!("/tmp/{name}").into(),
             name: name.into(),
             size,
+            description: None,
         },
         false,
     ))
@@ -1833,6 +1834,7 @@ fn image_copies_upload_as_an_attachment() {
             path,
             name: "iced_cube.png".into(),
             size: 9,
+            description: None,
         }),
     }));
     assert_eq!(a.uploads.len(), 1);

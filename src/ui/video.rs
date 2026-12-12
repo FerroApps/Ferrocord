@@ -13,7 +13,7 @@ use iced::{Alignment, Background, Border, ContentFit, Length, Padding};
 
 use super::icons::{Icon, icon};
 use super::theme::{self, INTER_MEDIUM, INTER_SEMIBOLD};
-use super::{El, empty, fit_size, human_size, ui};
+use super::{El, human_size, ui};
 use crate::app::video::{Phase, Playback};
 use crate::app::{App, Ui};
 use crate::media::clip::Clip;
@@ -46,7 +46,7 @@ pub fn inline<'a>(app: &'a App, clip: &Clip) -> El<'a> {
         && (clip.width.is_none() || clip.height.is_none())
         && pb.frame_size.0 > 0
     {
-        (w, h) = fit_size(pb.frame_size.0, pb.frame_size.1, 400, 300);
+        (w, h) = super::fit_media(pb.frame_size.0, pb.frame_size.1);
     }
     let (wf, hf) = (w as f32, h as f32);
     let base = picture(app, clip, active, wf, hf);
@@ -59,7 +59,6 @@ pub fn inline<'a>(app: &'a App, clip: &Clip) -> El<'a> {
                 hf,
                 play_circle(app, Icon::Play),
             ),
-            size_tag(clip, wf, hf),
         ],
         Some(pb) => match &pb.phase {
             Phase::Downloading { received, total } => {
@@ -224,28 +223,6 @@ fn indicator<'a>(app: &'a App, w: f32, h: f32, which: Icon) -> El<'a> {
         .center_x(w)
         .center_y(h)
         .into()
-}
-
-/// Size of the file at the bottom left of an idle poster.
-fn size_tag<'a>(clip: &Clip, w: f32, h: f32) -> El<'a> {
-    if clip.size == 0 {
-        return empty();
-    }
-    container(
-        container(
-            text(human_size(clip.size))
-                .size(12)
-                .font(INTER_MEDIUM)
-                .color(theme::video_fg()),
-        )
-        .padding(Padding::from([2, 6]))
-        .style(theme::rounded_bg(theme::video_scrim(), 4.0)),
-    )
-    .width(w)
-    .height(h)
-    .padding(8)
-    .align_y(Alignment::End)
-    .into()
 }
 
 fn status_box<'a>(_app: &'a App, w: f32, h: f32, content: El<'a>) -> El<'a> {

@@ -97,6 +97,19 @@ pub enum Container {
     Mp4,
     /// WebM / Matroska (EBML header).
     Webm,
+    /// Ogg (Opus voice messages, Vorbis), sound only.
+    Ogg,
+    /// RIFF WAVE, sound only.
+    Wav,
+    /// MPEG audio layer III, sound only.
+    Mp3,
+}
+
+impl Container {
+    /// Has no picture track.
+    pub fn sound_only(self) -> bool {
+        matches!(self, Container::Ogg | Container::Wav | Container::Mp3)
+    }
 }
 
 /// Decides the container from the first bytes, never from the file name
@@ -104,6 +117,18 @@ pub enum Container {
 pub fn sniff(head: &[u8]) -> Option<Container> {
     if head.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
         return Some(Container::Webm);
+    }
+    if head.starts_with(b"OggS") {
+        return Some(Container::Ogg);
+    }
+    if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
+        return Some(Container::Wav);
+    }
+    // An ID3 tag, or a layer III frame header.
+    if head.starts_with(b"ID3")
+        || matches!(head, [0xFF, b, ..] if b & 0xE0 == 0xE0 && (b >> 1) & 3 == 1)
+    {
+        return Some(Container::Mp3);
     }
     let tag = head.get(4..8)?;
     matches!(
@@ -121,8 +146,9 @@ pub fn detect(path: &Path) -> Result<Container, TrackError> {
     let n = f
         .read(&mut head)
         .map_err(|e| TrackError::Broken(format!("cannot read: {e}")))?;
-    sniff(&head[..n])
-        .ok_or_else(|| TrackError::Unsupported("a file format other than MP4 or WebM".to_string()))
+    sniff(&head[..n]).ok_or_else(|| {
+        TrackError::Unsupported("a file format other than MP4, WebM, Ogg, MP3 or WAV".to_string())
+    })
 }
 
 #[cfg(test)]
@@ -137,6 +163,11 @@ mod tests {
         );
         assert_eq!(sniff(b"\0\0\0\x20ftypisom"), Some(Container::Mp4));
         assert_eq!(sniff(b"\0\0\0\x08free\0\0\0\x08"), Some(Container::Mp4));
+        assert_eq!(sniff(b"OggS\0\x02......"), Some(Container::Ogg));
+        assert_eq!(sniff(b"RIFF....WAVEfmt "), Some(Container::Wav));
+        assert_eq!(sniff(b"ID3\x04\0\0......"), Some(Container::Mp3));
+        assert_eq!(sniff(&[0xFF, 0xFB, 0x90, 0x00]), Some(Container::Mp3));
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0]), None, "JPEG");
         assert_eq!(sniff(b"GIF89a......"), None);
         assert_eq!(sniff(b"RIFF....AVI "), None);
         assert_eq!(sniff(&[]), None);
