@@ -924,6 +924,7 @@ impl App {
             s.synced.u32(Synced::HourCycle),
             crate::net::identity::locale(),
         ));
+        crate::ui::clock::set_auto(!matches!(s.synced.u32(Synced::HourCycle), 1 | 2));
         self.prefs.autoplay_gifs = s.synced.bool(Synced::GifAutoPlay);
     }
 

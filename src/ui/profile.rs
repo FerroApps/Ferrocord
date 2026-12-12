@@ -453,7 +453,7 @@ fn activity<'a>(app: &'a App, a: &Activity) -> El<'a> {
 
 fn fmt_date(ms: i64) -> String {
     DateTime::from_timestamp_millis(ms)
-        .map(|d| d.with_timezone(&Local).format("%b %-d, %Y").to_string())
+        .map(|d| super::date_short(&d.with_timezone(&Local)))
         .unwrap_or_default()
 }
 

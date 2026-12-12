@@ -581,7 +581,7 @@ pub fn format_timestamp(ms: u64, now_ms: u64) -> String {
     match days {
         0 => trf(tr("Today at {time}"), &[("time", &time)]),
         1 => trf(tr("Yesterday at {time}"), &[("time", &time)]),
-        _ => format!("{} {time}", t.format("%m/%d/%Y")),
+        _ => format!("{} {time}", date_numeric(&t)),
     }
 }
 
@@ -595,8 +595,78 @@ pub fn format_time(ms: u64) -> String {
 /// Day divider label ("November 18, 2026").
 pub fn format_day(ms: u64) -> String {
     local(ms)
-        .map(|t| t.format("%B %-d, %Y").to_string())
+        .map(|t| date_long(&t))
         .unwrap_or_default()
+}
+
+const MONTHS_ES: [&str; 12] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+];
+const MONTHS_ES_SHORT: [&str; 12] = [
+    "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
+];
+const DAYS_ES: [&str; 7] = [
+    "lunes",
+    "martes",
+    "miércoles",
+    "jueves",
+    "viernes",
+    "sábado",
+    "domingo",
+];
+
+fn is_es() -> bool {
+    crate::i18n::lang() == crate::i18n::Lang::Es
+}
+
+/// "12/08/2026" in English, "08/12/2026" (day first) in Spanish.
+pub fn date_numeric<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
+    if is_es() {
+        t.format("%d/%m/%Y").to_string()
+    } else {
+        t.format("%m/%d/%Y").to_string()
+    }
+}
+
+/// "December 9, 2026" / "9 de diciembre de 2026".
+pub fn date_long<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
+    if is_es() {
+        let m = MONTHS_ES[t.month0() as usize];
+        format!("{} de {m} de {}", t.day(), t.year())
+    } else {
+        t.format("%B %-d, %Y").to_string()
+    }
+}
+
+/// "Dec 9, 2026" / "9 dic 2026".
+pub fn date_short<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
+    if is_es() {
+        let m = MONTHS_ES_SHORT[t.month0() as usize];
+        format!("{} {m} {}", t.day(), t.year())
+    } else {
+        t.format("%b %-d, %Y").to_string()
+    }
+}
+
+/// "Wednesday, December 9, 2026" / "miércoles, 9 de diciembre de 2026".
+fn date_full<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
+    if is_es() {
+        let d = DAYS_ES[t.weekday().num_days_from_monday() as usize];
+        format!("{d}, {}", date_long(t))
+    } else {
+        t.format("%A, %B %-d, %Y").to_string()
+    }
 }
 
 pub fn same_day(a_ms: u64, b_ms: u64) -> bool {
@@ -614,11 +684,11 @@ pub fn format_discord_timestamp(unix: i64, style: char, now_ms: u64) -> String {
     match style {
         't' => t.format(clock::hm()).to_string(),
         'T' => t.format(clock::hms()).to_string(),
-        'd' => t.format("%m/%d/%Y").to_string(),
-        'D' => t.format("%B %-d, %Y").to_string(),
-        'F' => format!("{} {}", t.format("%A, %B %-d, %Y"), t.format(clock::hm())),
+        'd' => date_numeric(&t),
+        'D' => date_long(&t),
+        'F' => format!("{} {}", date_full(&t), t.format(clock::hm())),
         'R' => relative(unix * 1000 - now_ms as i64),
-        _ => format!("{} {}", t.format("%B %-d, %Y"), t.format(clock::hm())),
+        _ => format!("{} {}", date_long(&t), t.format(clock::hm())),
     }
 }
 
