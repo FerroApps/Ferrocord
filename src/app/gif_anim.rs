@@ -769,12 +769,9 @@ impl App {
 
     /// The grid scrolled to `y`.
     pub(super) fn on_gif_scrolled(&mut self, y: f32) -> Task<Message> {
-        let old = self.gif_anims.scroll_y;
+        // The grid publishes this only when the tiles near the view change
+        // (`scroll_notify::gifs_changed`), so every call re-plans.
         self.gif_anims.scroll_y = y.max(0.0);
-        // Re-plan only when the view moved by a good part of a tile.
-        if (old - y).abs() < 24.0 {
-            return Task::none();
-        }
         self.request_gif_anims()
     }
 

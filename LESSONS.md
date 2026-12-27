@@ -118,3 +118,11 @@ Things learned while building Ferrocord that are worth remembering.
   heights so the visible window is plain arithmetic, and per-item lenient parsing that keeps every slot.
 - Group DMs change members through `CHANNEL_RECIPIENT_ADD/REMOVE`, not through the channel object: without them a
   person added to a group appeared only after a restart.
+- **Scrolling cost a full core (v0.24).** Three things, measured with `FERROCORD_BENCH_SCROLL`: every scroll step
+  published a message and rebuilt `view()` (about 66 per second), the smooth scroll redrew uncapped on X11/Windows
+  (`NextFrame` is not paced there: up to 120 fps under Xvfb), and tiny-skia repainted the whole chat every frame. Publish
+  only decisions (`on_scroll_maybe` + `app/scroll_notify.rs`), pace smooth scrolling on the shared 60 Hz grid, and let
+  ferroiced move the scrolled layer's pixels. Pixel-moving is only exact if drawing is shift-invariant: offsets are
+  whole physical pixels, clips inside scrolled layers are decided per touched pixel, every renderer path must honour the
+  translation (SVGs ignored it once: icons vanished from the chat), and primitives cut by the window edge are repainted.
+  Test any new primitive path with the `tiny_skia/src/scroll.rs` pixel tests (blit + damage == full repaint).

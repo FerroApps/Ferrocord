@@ -577,8 +577,13 @@ cosmetics on screen asks for no redraws.
   60 Hz grid shared by every image, so any number of animations cost at
   most 60 window redraws a second. Off-screen or unfocused images ask
   for nothing (the official client also pauses GIFs while unfocused).
-  `FERROCORD_FRAME_STATS=1` logs redraws, `view()` rebuilds, frame changes
-  and redraw lateness every 5 s. With the setting off, animated emoji play while their message is hovered and
+  `FERROCORD_FRAME_STATS=1` logs redraws, `view()` rebuilds, messages, frame
+  changes, redraw lateness and, from ferroiced's `present_stats`, presents,
+  render time, repainted pixels, blits and full repaints every 5 s.
+  `FERROCORD_BENCH_SCROLL=1` (with `--mock`) opens a 200-message channel and
+  scrolls it with simulated wheel notches, alternating up and down every 3 s,
+  then quits after `FERROCORD_BENCH_SECS` (default 30): run both together
+  to measure scrolling. With the setting off, animated emoji play while their message is hovered and
   GIFs show their first frame; "Reduce motion" stops everything.
 
 ### Display name styles
